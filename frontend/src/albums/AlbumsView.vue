@@ -602,8 +602,7 @@ useCommands([
                   :to="destination({ name: 'album', params: { id: album.id } })"
                   class="album-name"
                   :title="album.name"
-                  >{{ album.name }}</RouterLink
-                ><UBadge
+                  >{{ album.name }}</RouterLink><UBadge
                   v-if="album.kind === AlbumKind.AlbumSmart"
                   :icon="icons.smart"
                   color="neutral"

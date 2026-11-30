@@ -770,8 +770,9 @@ useCommands([
         <h3>{{ t('details.overview') }}</h3>
         <div class="overview-row">
           <div>
-            <b>{{ dateTime(detail.takenAt) }}</b
-            ><span>{{ t('details.taken') }} · {{ t(dateFromText[detail.dateFrom]) }}</span>
+            <b>{{ dateTime(detail.takenAt) }}</b><span
+              >{{ t('details.taken') }} · {{ t(dateFromText[detail.dateFrom]) }}</span
+            >
           </div>
           <UButton v-if="!lib.inTrash" data-edit-date variant="ghost" size="sm" @click="dateOpen = true">{{
             t('details.editDate')
@@ -779,8 +780,7 @@ useCommands([
         </div>
         <div class="overview-row">
           <div>
-            <b>{{ placeName || t('details.missing') }}</b
-            ><span
+            <b>{{ placeName || t('details.missing') }}</b><span
               >{{ t('details.location') }} ·
               {{
                 detail.lat !== null && detail.lon !== null
@@ -1084,8 +1084,7 @@ useCommands([
       ><div class="w-full flex justify-end gap-2">
         <UButton color="neutral" variant="ghost" :disabled="tagBusy" @click="tagOpen = false">{{
           t('common.cancel')
-        }}</UButton
-        ><UButton
+        }}</UButton><UButton
           color="primary"
           variant="solid"
           :loading="tagBusy"
@@ -1181,8 +1180,12 @@ useCommands([
     >
     <template #footer
       ><div class="w-full flex justify-end gap-2">
-        <UButton color="neutral" variant="ghost" @click="handoff = null">{{ t('common.close') }}</UButton
-        ><UButton :loading="handoffBusy" :disabled="handoffBusy" @click="runHandoff">{{ t('common.retry') }}</UButton>
+        <UButton color="neutral" variant="ghost" @click="handoff = null">{{ t('common.close') }}</UButton><UButton
+          :loading="handoffBusy"
+          :disabled="handoffBusy"
+          @click="runHandoff"
+          >{{ t('common.retry') }}</UButton
+        >
       </div></template
     >
   </UModal>

@@ -248,8 +248,7 @@ useCommands([
       <section v-if="named.length" :aria-label="t('people.named')" class="people-section">
         <div class="section-head">
           <h2 class="section-heading">{{ t('people.named') }}</h2>
-          <span>{{ formatNumber(named.length) }}</span
-          ><span class="section-note">{{ t('people.mostPhotos') }}</span>
+          <span>{{ formatNumber(named.length) }}</span><span class="section-note">{{ t('people.mostPhotos') }}</span>
         </div>
         <CardGrid class="people-grid">
           <CollectionCard
@@ -302,8 +301,7 @@ useCommands([
       <section v-if="unnamed.length" :aria-label="t('people.notNamed')" class="people-section">
         <div class="section-head">
           <h2 class="section-heading">{{ t('people.notNamed') }}</h2>
-          <span>{{ formatNumber(unnamed.length) }}</span
-          ><span class="section-note">{{ t('people.mergeHint') }}</span>
+          <span>{{ formatNumber(unnamed.length) }}</span><span class="section-note">{{ t('people.mergeHint') }}</span>
         </div>
         <CardGrid class="people-grid unnamed-grid">
           <CollectionCard
@@ -384,8 +382,7 @@ useCommands([
       <p class="w-full text-sm text-muted">{{ t('people.privacy') }}</p>
       <UButton :to="destination({ name: 'settings', query: { section: 'library' } })" color="primary" variant="solid">{{
         t('people.addFolder')
-      }}</UButton
-      ><CommandButton color="neutral" variant="ghost" :disabled="people.loading" command="people.refresh">{{
+      }}</UButton><CommandButton color="neutral" variant="ghost" :disabled="people.loading" command="people.refresh">{{
         t('people.refresh')
       }}</CommandButton>
     </FeatureState>

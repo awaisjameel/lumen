@@ -107,8 +107,7 @@ function only(index: number, name: string) {
       >
         <FaceThumb v-if="p.cover && p.cover.id" :face="p.cover" :size="20" round />
         <Icon v-else name="people" :size="14" />
-        <span class="name">{{ p.text }}</span
-        ><span class="kind">{{ p.kind }}</span>
+        <span class="name">{{ p.text }}</span><span class="kind">{{ p.kind }}</span>
         <Icon name="close" :size="14" />
       </Chip>
       <Chip
@@ -119,8 +118,7 @@ function only(index: number, name: string) {
         @click="without()"
       >
         <Icon name="search" :size="14" />
-        <span class="name">{{ info.description }}</span
-        ><span class="kind">{{ t('search.description') }}</span>
+        <span class="name">{{ info.description }}</span><span class="kind">{{ t('search.description') }}</span>
         <Icon name="close" :size="14" />
       </Chip>
     </div>

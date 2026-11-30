@@ -208,10 +208,11 @@ function renameTitle() {
           >
         </form>
         <div class="count-row">
-          <span>{{ tag.count ? t('status.items', { n: tag.count }) : t('things.noPhotos') }}</span
-          ><UBadge color="neutral" variant="soft" size="sm">{{
-            t(tag.kind === TagKind.TagBuiltin ? 'things.builtin' : 'things.yours')
-          }}</UBadge
+          <span>{{ tag.count ? t('status.items', { n: tag.count }) : t('things.noPhotos') }}</span><UBadge
+            color="neutral"
+            variant="soft"
+            size="sm"
+            >{{ t(tag.kind === TagKind.TagBuiltin ? 'things.builtin' : 'things.yours') }}</UBadge
           ><span v-if="fresh" class="fresh"><Icon name="smart" :size="12" />{{ t('things.fresh') }}</span
           ><span v-if="tag.pinned" data-pinned class="sr-only" :aria-label="t('things.pinned')">{{
             t('things.pinned')

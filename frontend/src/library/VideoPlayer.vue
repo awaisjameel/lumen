@@ -543,8 +543,7 @@ defineExpose({
       <div v-if="resumeAt !== undefined" class="resume-chip">
         <UButton variant="ghost" @click="resumePlayback">{{
           t('video.resumePosition', { time: duration(resumeAt) })
-        }}</UButton
-        ><IconButton
+        }}</UButton><IconButton
           :icon="icons.close"
           :label="t('video.dismissResume')"
           variant="ghost"

@@ -816,8 +816,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="comparing" class="comparison-controls glass">
-          <UButton :aria-pressed="linked" variant="ghost" @click="linked = !linked">{{ t('viewer.linked') }}</UButton
-          ><IconButton
+          <UButton :aria-pressed="linked" variant="ghost" @click="linked = !linked">{{
+            t('viewer.linked')
+          }}</UButton><IconButton
             :icon="icons.close"
             :label="t('viewer.stopComparing')"
             variant="ghost"
@@ -826,8 +827,11 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="!detail?.video" class="bottom-chrome">
           <div v-if="sliding" class="slideshow-status" role="status">
-            <span>{{ t('viewer.slideshowStatus', { n: viewing.slideshowSeconds }) }}</span
-            ><UButton variant="ghost" @click="sliding = false">{{ t('viewer.stopSlideshow') }}</UButton>
+            <span>{{ t('viewer.slideshowStatus', { n: viewing.slideshowSeconds }) }}</span><UButton
+              variant="ghost"
+              @click="sliding = false"
+              >{{ t('viewer.stopSlideshow') }}</UButton
+            >
             <div
               class="slide-progress"
               role="progressbar"

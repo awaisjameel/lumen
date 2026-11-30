@@ -537,8 +537,7 @@ onBeforeUnmount(() => {
             <p v-if="options.mode === CompressionMode.CompressConvert">{{ t('compression.conversion') }}</p>
             <div class="effort">
               <div class="field">
-                <span>{{ t('compression.effort') }}</span
-                ><Segmented
+                <span>{{ t('compression.effort') }}</span><Segmented
                   v-model="options.effort"
                   :items="efforts.map((item) => ({ ...item, disabled: submitting }))"
                   :label="t('compression.effort')"
@@ -597,8 +596,7 @@ onBeforeUnmount(() => {
             <div class="compression-actions">
               <UButton variant="ghost" :disabled="submitting" @click="resetOptions">{{
                 t('compression.reset')
-              }}</UButton
-              ><RouterLink :to="navigateTo({ name: 'settings', query: { section: 'files' } })">{{
+              }}</UButton><RouterLink :to="navigateTo({ name: 'settings', query: { section: 'files' } })">{{
                 t('compression.defaults')
               }}</RouterLink>
             </div>
@@ -662,12 +660,10 @@ onBeforeUnmount(() => {
             <p v-if="run?.state === CompressionState.CompressionCancelled">{{ t('compression.cancelledHint') }}</p>
             <div v-if="run?.state === CompressionState.CompressionDone" class="run-stats">
               <div>
-                <strong>{{ bytes(run.savedBytes) }}</strong
-                ><span>{{ t('compression.reduction') }}</span>
+                <strong>{{ bytes(run.savedBytes) }}</strong><span>{{ t('compression.reduction') }}</span>
               </div>
               <div>
-                <strong>{{ bytes(run.addedBytes) }}</strong
-                ><span>{{ t('compression.added') }}</span>
+                <strong>{{ bytes(run.addedBytes) }}</strong><span>{{ t('compression.added') }}</span>
               </div>
             </div>
             <ViewBar
@@ -820,8 +816,7 @@ onBeforeUnmount(() => {
               <UButton variant="ghost" :disabled="submitting" @click="inspect(item.id)"
                 ><strong>{{ t('compression.run', { n: item.id }) }} · {{ stateText(item.state) }}</strong
                 ><time :datetime="new Date(item.createdAt * 1000).toISOString()">{{ when(item.createdAt) }}</time>
-                <span>{{ t('compression.historyCounts', { n: item.total, done: item.done }) }}</span
-                ><span>{{
+                <span>{{ t('compression.historyCounts', { n: item.total, done: item.done }) }}</span><span>{{
                   t('compression.savings', { saved: bytes(item.savedBytes), added: bytes(item.addedBytes) })
                 }}</span></UButton
               >

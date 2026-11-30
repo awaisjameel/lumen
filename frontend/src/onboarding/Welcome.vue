@@ -128,8 +128,9 @@ useCommands([
                 :title="i > step ? t('welcome.completeStep') : t(key)"
                 @click="step = i"
               >
-                <span class="step-number" :class="{ current: i === step, done: i < step }">{{ i + 1 }}</span
-                >{{ t(key) }}
+                <span class="step-number" :class="{ current: i === step, done: i < step }">{{ i + 1 }}</span>{{
+                  t(key)
+                }}
               </UButton>
             </template>
           </nav>
