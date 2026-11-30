@@ -6,6 +6,7 @@ import type { DayBucket } from '../bridge'
 
 const HEADER_H = 48
 export const GAP = 4
+export const PREFETCH_ITEMS_PER_SIDE = 1024
 
 /** A day's header, or a row of cells: items [start, start+n) of that day. */
 export type Row =
@@ -66,6 +67,31 @@ export function buildLayout(
     }
   }
   return { rows, cols, cell, caption, offsets, total: y, headers, rowOfDay, countOfDay }
+}
+
+/** Limit speculative reads by the number of items a whole day would send. */
+export function prefetchDays(layout: Layout, first: number, last: number, from: number, to: number): string[] {
+  const wanted = new Set<string>()
+  for (let i = first; i <= last; i++) {
+    const row = layout.rows[i]
+    if (row) wanted.add(row.day)
+  }
+  function extend(start: number, stop: number, step: -1 | 1) {
+    let remaining = PREFETCH_ITEMS_PER_SIDE
+    for (let i = start; step < 0 ? i >= stop : i <= stop; i += step) {
+      const day = layout.rows[i]?.day
+      if (day === undefined || wanted.has(day)) continue
+      const count = layout.countOfDay.get(day) ?? 0
+      // Days reads one contiguous span. Stop here so it cannot fetch the
+      // skipped day between two requested ones.
+      if (count > remaining) break
+      wanted.add(day)
+      remaining -= count
+    }
+  }
+  extend(first - 1, Math.max(0, from), -1)
+  extend(last + 1, Math.min(layout.rows.length - 1, to), 1)
+  return [...wanted]
 }
 
 /** Index of the row containing y (binary search over offsets). */

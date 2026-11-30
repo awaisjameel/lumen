@@ -57,7 +57,7 @@ import SearchSummary from '../search/SearchSummary.vue'
 import SourcesNotice from './SourcesNotice.vue'
 import { useThings } from '../things/store'
 import { useAlbums } from '../albums/store'
-import { buildLayout, GAP, move, rowHeight, rowOfItem } from './layout'
+import { buildLayout, GAP, move, prefetchDays, PREFETCH_ITEMS_PER_SIDE, rowHeight, rowOfItem } from './layout'
 import type { Row } from './layout'
 import TrashBar from '../trash/TrashBar.vue'
 import TrashCaption from '../trash/TrashCaption.vue'
@@ -391,19 +391,28 @@ function daysOfRows(from: number, to: number): string[] {
 // fetched a few screens at a time: once the rows within a screen of the view
 // need a day not loaded yet, everything within three screens comes in one
 // request (fetching only what was on screen made a request every few rows).
+// Off-screen days with too many items wait until the viewport reaches them.
 let focusTimer = 0
 watch(
   [visible, () => lib.days],
   () => {
-    const days = [...new Set(visible.value.map((v) => v.row.day))]
+    if (lib.isSearch) return
+    // Small scopes already fit the speculative budget in their entirety.
+    const range = lib.total > PREFETCH_ITEMS_PER_SIDE ? virtualizer.value.range : null
+    const days = range
+      ? daysOfRows(range.startIndex, range.endIndex)
+      : [...new Set(visible.value.map((v) => v.row.day))]
     const [newest, oldest] = [days[0], days.at(-1)]
-    if (newest === undefined || oldest === undefined || lib.isSearch) return
+    if (newest === undefined || oldest === undefined) return
     const items = virtualizer.value.getVirtualItems()
     const first = items[0]?.index ?? 0
     const last = items.at(-1)?.index ?? first
     const screen = last - first + 1
-    const near = daysOfRows(first - screen, last + screen)
-    void lib.ensureDays(lib.needsDays(near) ? daysOfRows(first - 3 * screen, last + 3 * screen) : days)
+    const readDays = (from: number, to: number) =>
+      range ? prefetchDays(layout.value, range.startIndex, range.endIndex, from, to) : daysOfRows(from, to)
+    const near = readDays(first - screen, last + screen)
+    const want = lib.needsDays(near) ? readDays(first - 3 * screen, last + 3 * screen) : days
+    void lib.ensureDays(want)
     clearTimeout(focusTimer)
     // The Trash's days are when items were trashed, which says nothing of
     // what indexing should do first.
