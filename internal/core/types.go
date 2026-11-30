@@ -413,9 +413,10 @@ const (
 // one tag or one person, or one album instead.
 type View struct {
 	Filter Filter `json:"filter"`
+	Kind   Kind   `json:"kind,omitempty"`   // empty = either media kind
 	Tag    int64  `json:"tag,omitempty"`    // 0 = any
 	Person int64  `json:"person,omitempty"` // 0 = anyone
-	Album  int64  `json:"album,omitempty"`  // 0 = any; excludes other view filters
+	Album  int64  `json:"album,omitempty"`  // 0 = any; may be narrowed by Kind
 	Place  int64  `json:"place,omitempty"`  // 0 = anywhere
 	Event  int64  `json:"event,omitempty"`  // 0 = any event
 }

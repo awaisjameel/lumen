@@ -75,20 +75,14 @@ function resultGroups(items: GridItem[]): { buckets: DayBucket[]; days: Map<stri
 
 /** What the grid shows: part of the timeline, or search results (best first). */
 export type Scope =
-  | { kind: 'timeline'; view: View; media?: Filter }
+  | { kind: 'timeline'; view: View }
   | { kind: 'search'; query: string; media?: Filter; favourites?: boolean; from?: string; to?: string; place?: number }
 
 export function scopeKey(s: Scope): string {
-  const refine =
-    s.kind === 'search'
-      ? `:${s.media ?? Filter.FilterAll}:${s.favourites ?? false}:${s.from ?? ''}:${s.to ?? ''}:${s.place ?? 0}`
-      : `:${s.media ?? Filter.FilterAll}`
-  return (
-    (s.kind === 'search'
-      ? `search:${s.query}`
-      : `view:${s.view.filter}:${s.view.tag ?? 0}:${s.view.person ?? 0}:${s.view.album ?? 0}:${s.view.place ?? 0}:${s.view.event ?? 0}`) +
-    refine
-  )
+  if (s.kind === 'search')
+    return `search:${s.query}:${s.media ?? Filter.FilterAll}:${s.favourites ?? false}:${s.from ?? ''}:${s.to ?? ''}:${s.place ?? 0}`
+  const view = s.view
+  return `view:${view.filter}:${view.tag ?? 0}:${view.person ?? 0}:${view.album ?? 0}:${view.place ?? 0}:${view.event ?? 0}:${view.kind ?? ''}`
 }
 
 /** Whether a change in the library can change which days and assets a timeline view shows. */
@@ -309,10 +303,6 @@ export const useLibrary = defineStore('library', () => {
     if (current.kind === 'search') {
       const ids = resultItems().map((item) => item.id)
       return engine.selection({ filter: Filter.FilterAll }, ids, true)
-    }
-    if (current.media && (current.view.album || current.view.filter === Filter.FilterFavourites)) {
-      const ids = [...days.value.values()].flatMap((items) => items.map((item) => item.id))
-      return engine.selection(current.view, ids, true)
     }
     const kept = timelineIDs?.scope === current ? timelineIDs.result : null
     if (kept) {
@@ -563,29 +553,7 @@ export const useLibrary = defineStore('library', () => {
         }
         showResults(items)
       } else {
-        let b = await engine.timeline(s.view, signal)
-        if (s.media && (s.view.album || s.view.filter === Filter.FilterFavourites)) {
-          const projected = new Map<string, GridItem[]>()
-          const placed = new Map<string, string>()
-          const counts: DayBucket[] = []
-          for (const bucket of b) {
-            const rows = await engine.days(bucket.day, bucket.day, s.view, signal)
-            if (current !== generation || request !== loadRequest) return
-            const items = rows
-              .flatMap((row) => row.items)
-              .filter((item) => (s.media === Filter.FilterVideos ? !!item.v : !item.v))
-            if (items.length) {
-              projected.set(bucket.day, items)
-              const place = rows[0]?.place
-              if (place) placed.set(bucket.day, place)
-              counts.push({ day: bucket.day, count: items.length })
-              fresh.add(bucket.day)
-            }
-          }
-          days.value = projected
-          dayPlaces.value = placed
-          b = counts
-        }
+        const b = await engine.timeline(s.view, signal)
         if (current !== generation || request !== loadRequest) return
         buckets.value = b
         const present = new Set(b.map((bucket) => bucket.day))
@@ -810,14 +778,7 @@ export const useLibrary = defineStore('library', () => {
       const inSpan = new Set(missing)
       for (const d of got) {
         if (!inSpan.has(d.day)) continue // another request owns intervening days
-        const currentScope = scope.value
-        const items =
-          currentScope.kind === 'timeline' &&
-          currentScope.media &&
-          (view.album || view.filter === Filter.FilterFavourites)
-            ? d.items.filter((item) => (currentScope.media === Filter.FilterVideos ? !!item.v : !item.v))
-            : d.items
-        next.set(d.day, items)
+        next.set(d.day, d.items)
         if (d.place) nextPlaces.set(d.day, d.place)
         else nextPlaces.delete(d.day)
         fresh.add(d.day)

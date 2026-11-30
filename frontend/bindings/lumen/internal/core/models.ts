@@ -2354,6 +2354,11 @@ export interface View {
     "filter": Filter;
 
     /**
+     * empty = either media kind
+     */
+    "kind"?: Kind;
+
+    /**
      * 0 = any
      */
     "tag"?: number;
@@ -2364,7 +2369,7 @@ export interface View {
     "person"?: number;
 
     /**
-     * 0 = any; excludes other view filters
+     * 0 = any; may be narrowed by Kind
      */
     "album"?: number;
 

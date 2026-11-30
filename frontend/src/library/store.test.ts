@@ -6,6 +6,7 @@ import {
   engine,
   ErrorCode,
   Filter,
+  Kind,
   onLibraryChanged,
   onProgress,
   SourceAvailability,
@@ -15,6 +16,8 @@ import {
 import type * as Bridge from '../bridge'
 import type * as Errors from '../shared/errors'
 import type { Changes, DayBucket, DayItems, GridItem, Progress, SearchResults, Selection } from '../bridge'
+import { destination } from '../shared/navigation/contract'
+import { scopeOf } from './navigation'
 import { affects, scopeKey, useLibrary } from './store'
 import { reportError } from '../shared/errors'
 import { useFavouriteWrites } from '../shared/favouriteWrites'
@@ -147,24 +150,36 @@ it('does not apply a pending day selection after the scope changes', async () =>
   expect(lib.selectedIDs.size).toBe(0)
 })
 
-it('intersects media with Favourites and binds select-all to only those results', async () => {
+it.each([
+  { filter: Filter.FilterFavourites, kind: Kind.KindPhoto },
+  { filter: Filter.FilterAll, album: 5, kind: Kind.KindVideo },
+])('uses the same filtered collection for buckets, visible days and selection (%o)', async (view) => {
   const lib = shownLibrary()
-  vi.mocked(engine.days).mockResolvedValue([
-    {
-      day,
-      items: [
-        { id: 1, w: 1, h: 1, t: 1, f: true },
-        { id: 2, w: 1, h: 1, t: 1, f: true, v: true },
-      ],
-    },
+  vi.mocked(engine.timeline).mockResolvedValue([
+    { day, count: 1 },
+    { day: '2026-08-31', count: 2 },
   ])
-  vi.mocked(engine.selection).mockResolvedValue({ ids: [1], revision: 5 })
-  await lib.setScope({ ...favourites, media: Filter.FilterPhotos })
-  expect(lib.total).toBe(1)
+  vi.mocked(engine.days).mockResolvedValue(result(1))
+  vi.mocked(engine.selection).mockResolvedValue({ ids: [1, 2, 3], revision: 5 })
+  await lib.setScope({ kind: 'timeline', view })
+  expect(engine.timeline).toHaveBeenCalledWith(view, expect.anything())
+  expect(engine.days).not.toHaveBeenCalled()
+  expect(lib.total).toBe(3)
+  await lib.ensureDays([day])
+  expect(engine.days).toHaveBeenCalledExactlyOnceWith(day, day, view, expect.anything())
   expect(lib.days.get(day)?.map((item) => item.id)).toEqual([1])
   await lib.selectAllResults()
-  expect(engine.selection).toHaveBeenCalledWith({ filter: Filter.FilterFavourites }, [1], true)
-  expect([...lib.selectedIDs]).toEqual([1])
+  expect(engine.selection).toHaveBeenCalledWith(view, [], false)
+  expect([...lib.selectedIDs]).toEqual([1, 2, 3])
+})
+
+it('translates the existing collection media routes into store filters', () => {
+  expect(scopeOf(destination({ name: 'album', params: { id: 5 }, query: { media: 'photos' } }))).toMatchObject({
+    view: { filter: Filter.FilterAll, album: 5, kind: Kind.KindPhoto },
+  })
+  expect(scopeOf(destination({ name: 'favourites', query: { media: 'videos' } }))).toMatchObject({
+    view: { filter: Filter.FilterFavourites, kind: Kind.KindVideo },
+  })
 })
 
 it('refines search hits by media and favourites while preserving relevance', async () => {
