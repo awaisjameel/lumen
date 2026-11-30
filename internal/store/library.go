@@ -63,7 +63,7 @@ func (s *Store) DayBuckets(ctx context.Context, v core.View, minScore float64) (
 	if trashView(v) {
 		return s.trashDayBuckets(ctx, v, minScore)
 	}
-	if v.Tag == 0 && v.Person == 0 && v.Album == 0 && v.Place == 0 && v.Event == 0 &&
+	if v.Kind == "" && v.Tag == 0 && v.Person == 0 && v.Album == 0 && v.Place == 0 && v.Event == 0 &&
 		(v.Filter == core.FilterAll || v.Filter == core.FilterPhotos || v.Filter == core.FilterFavourites || v.Filter == core.FilterVideos) {
 		return keptDayBuckets(ctx, s.r, v.Filter)
 	}
@@ -200,6 +200,9 @@ func (s *Store) viewSQL(ctx context.Context, v core.View, minScore float64) (whe
 	default:
 		return "", nil, ErrInvalidFilter
 	}
+	if v.Kind != "" && v.Kind != core.KindPhoto && v.Kind != core.KindVideo {
+		return "", nil, ErrInvalidFilter
+	}
 	targets := []struct {
 		kind core.BlockKind
 		id   int64
@@ -219,6 +222,11 @@ func (s *Store) viewSQL(ctx context.Context, v core.View, minScore float64) (whe
 	where, args, err = s.viewFilterSQL(ctx, v, minScore)
 	if err != nil {
 		return "", nil, err
+	}
+	// The view's kind intersects the base filter, including a smart album's own rule.
+	if v.Kind != "" {
+		where += " AND kind = ?"
+		args = append(args, v.Kind)
 	}
 	// A label-only block can be committed after the checks above, before the
 	// grid query runs. Check its targets again in that query's snapshot.

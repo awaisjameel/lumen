@@ -1,4 +1,4 @@
-import { Filter } from '../bridge'
+import { Filter, Kind } from '../bridge'
 import { destination } from '../shared/navigation/contract'
 import type { Destination } from '../shared/navigation/contract'
 import type { Scope } from './store'
@@ -26,12 +26,16 @@ export function scopeOf(target: GridDestination | undefined): Scope | undefined 
       to: target.query.to ?? '',
       place: target.query.place ?? 0,
     }
+  const filter =
+    target.name === 'favourites' ? Filter.FilterFavourites : target.name === 'trash' ? Filter.FilterTrash : media
+  const collection = target.name === 'album' || target.name === 'favourites'
+  const kind =
+    media === Filter.FilterPhotos ? Kind.KindPhoto : media === Filter.FilterVideos ? Kind.KindVideo : undefined
   return {
     kind: 'timeline',
-    media: media === Filter.FilterAll ? undefined : media,
     view: {
-      filter:
-        target.name === 'favourites' ? Filter.FilterFavourites : target.name === 'trash' ? Filter.FilterTrash : media,
+      filter: target.name === 'album' ? Filter.FilterAll : filter,
+      kind: collection ? kind : undefined,
       tag: target.name === 'thing' ? target.params.id : 0,
       person: target.name === 'person' ? target.params.id : 0,
       album: target.name === 'album' ? target.params.id : 0,

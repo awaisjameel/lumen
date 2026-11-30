@@ -3,11 +3,71 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"lumen/internal/core"
 )
+
+func TestCollectionMediaFiltersAgreeOnDaysItemsAndSelection(t *testing.T) {
+	st, ctx := placedLibrary(t)
+	check(t, errOf(st.w.ExecContext(ctx, `UPDATE assets SET kind = 'video' WHERE id IN (2, 3, 6)`)))
+	for _, id := range []int64{1, 3, 5, 6} {
+		check(t, st.SetFavourite(ctx, id, true))
+	}
+	manual, err := st.CreateAlbum(ctx, "Mixed", core.AlbumManual, core.AlbumRule{}, []int64{1, 2, 3, 5})
+	check(t, err)
+	smart, err := st.CreateAlbum(ctx, "Favourite videos", core.AlbumSmart, core.AlbumRule{Kind: core.KindVideo, Favourites: true}, nil)
+	check(t, err)
+	_, err = st.SetBlock(ctx, core.BlockPlace, 2, "", core.BlockLabel)
+	check(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		view  core.View
+		ids   []int64
+		days  []core.DayBucket
+		place string
+	}{
+		{"manual photos", core.View{Album: manual, Kind: core.KindPhoto}, []int64{1, 5}, []core.DayBucket{{Day: "2026-10-03", Count: 1}, {Day: "2026-10-02", Count: 1}}, "Paris"},
+		{"manual videos", core.View{Album: manual, Kind: core.KindVideo}, []int64{2, 3}, []core.DayBucket{{Day: "2026-10-03", Count: 2}}, ""},
+		{"smart videos", core.View{Album: smart, Kind: core.KindVideo}, []int64{3, 6}, []core.DayBucket{{Day: "2026-10-03", Count: 1}, {Day: "2026-10-02", Count: 1}}, ""},
+		{"smart rule conflict", core.View{Album: smart, Kind: core.KindPhoto}, nil, nil, ""},
+		{"favourite photos", core.View{Filter: core.FilterFavourites, Kind: core.KindPhoto}, []int64{1, 5}, []core.DayBucket{{Day: "2026-10-03", Count: 1}, {Day: "2026-10-02", Count: 1}}, "Paris"},
+		{"favourite videos", core.View{Filter: core.FilterFavourites, Kind: core.KindVideo}, []int64{3, 6}, []core.DayBucket{{Day: "2026-10-03", Count: 1}, {Day: "2026-10-02", Count: 1}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buckets, err := st.DayBuckets(ctx, tc.view, core.TagConfidenceDefault)
+			check(t, err)
+			if !slices.Equal(buckets, tc.days) {
+				t.Fatalf("day buckets = %v, want %v", buckets, tc.days)
+			}
+			days, err := st.DayItems(ctx, "2026-10-02", "2026-10-03", tc.view, core.TagConfidenceDefault)
+			check(t, err)
+			var ids []int64
+			for _, day := range days {
+				for _, it := range day.Items {
+					ids = append(ids, it.ID)
+				}
+			}
+			if !slices.Equal(ids, tc.ids) || (len(days) > 0 && days[0].Place != tc.place) {
+				t.Fatalf("day items = %+v, want IDs %v and first place %q", days, tc.ids, tc.place)
+			}
+			selection, err := st.Selection(ctx, tc.view, nil, false)
+			check(t, err)
+			if !slices.Equal(selection.IDs, tc.ids) {
+				t.Fatalf("selection = %v, want %v", selection.IDs, tc.ids)
+			}
+		})
+	}
+	view := core.View{Album: manual, Kind: core.KindVideo}
+	_, err = st.SetBlock(ctx, core.BlockAlbum, manual, "", core.BlockLabel)
+	check(t, err)
+	if _, err := st.Selection(ctx, view, nil, false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("blocked album selection: %v", err)
+	}
+}
 
 func TestManualAlbumsKeepAssetIdentityAndRespectVisibility(t *testing.T) {
 	st, ctx := openTest(t), context.Background()
