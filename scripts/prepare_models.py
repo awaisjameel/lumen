@@ -52,7 +52,7 @@ CHECKPOINT = (
     "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2/model.safetensors"
 )
 LOGIT_BYTES = {"logit_scale": bytes.fromhex("b92e9740"), "logit_bias": bytes.fromhex("7e2c86c1")}
-VERSION = "siglip2-base-p16-224-fp16-1"  # bump when the prepared files change
+VERSION = "siglip2-base-p16-224-fp16-1"  # bump when the model or tokenizer changes
 
 FACES_VERSION = "yunet-2023mar+sface-2021dec-1"  # bump when the prepared files change
 DETECT_SIZE = 640  # YuNet's input side
@@ -63,10 +63,10 @@ FACE_DIM = 128
 def siglip2(src: Path, dst: Path, fixtures: Path | None) -> None:
     dst.mkdir(parents=True, exist_ok=True)
     vision(src / "vision_model_fp16.onnx", dst / "vision.onnx")
-    text(src / "text_model_fp16.onnx", dst / "text.onnx")
+    text_io = text(src / "text_model_fp16.onnx", dst / "text.onnx")
     tokenizer(src / "tokenizer.json", dst / "tokenizer.bin", fixtures)
     scale, bias = logit_params()
-    (dst / "siglip2.json").write_text(
+    (dst / "siglip2.json").write_bytes(
         json.dumps(
             {
                 "version": VERSION,
@@ -76,10 +76,11 @@ def siglip2(src: Path, dst: Path, fixtures: Path | None) -> None:
                 "dim": DIM,
                 "logitScale": scale,
                 "logitBias": bias,
+                "textIO": text_io,
             },
             indent=2,
-        )
-        + "\n"
+        ).encode()
+        + b"\n"
     )
     print("prepared", dst)
 
@@ -103,9 +104,11 @@ def vision(src: Path, dst: Path) -> None:
     print(f"vision: {dst.stat().st_size >> 20} MB")
 
 
-def text(src: Path, dst: Path) -> None:
+def text(src: Path, dst: Path) -> dict[str, str]:
     m = keep_output(onnx.load(src), "pooler_output")
     g = m.graph
+    if len(g.input) != 1:
+        sys.exit("text model: expected one input")
     table = next(t for t in g.initializer if t.name == "text_model.embeddings.token_embedding.weight")
     users = [n for n in g.node if table.name in n.input]
     if len(users) != 1 or users[0].op_type != "Gather":
@@ -140,6 +143,7 @@ def text(src: Path, dst: Path) -> None:
     onnx.checker.check_model(m)
     onnx.save(m, dst)
     print(f"text: {dst.stat().st_size >> 20} MB (token table int8, max abs error {err:.2e})")
+    return {"input": g.input[0].name, "output": g.output[0].name}
 
 
 def tokenizer(src: Path, dst: Path, fixtures: Path | None) -> None:

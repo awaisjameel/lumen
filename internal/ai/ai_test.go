@@ -76,7 +76,7 @@ func TestShrunkTextModelAgrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer shipped.Close()
-	orig, err := openTextEncoder(m, src)
+	orig, err := openTextEncoder(m, src, textModelIO{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +96,49 @@ func TestShrunkTextModelAgrees(t *testing.T) {
 	t.Logf("int8 token table vs fp16: worst cosine %.5f over %d texts", worst, len(texts))
 	if worst < 0.995 {
 		t.Errorf("worst cosine %.4f, want >= 0.995", worst)
+	}
+}
+
+func TestPreparedTextNamesSkipDiscoveryAndPreserveEmbeddings(t *testing.T) {
+	m := model(t)
+	path := filepath.Join(m.Dir, "text.onnx")
+	input, outputs, err := modelIO(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := textModelIO{Input: input, Output: outputs[0]}
+	if m.TextIO != (textModelIO{}) && m.TextIO != want {
+		t.Fatalf("prepared text names = %+v, want %+v", m.TextIO, want)
+	}
+	modelNames.Delete(path)
+	m.TextIO = want
+	texts := []string{"a dog in the snow", "a receipt", "a group photo", "東京タワー"}
+	encode := func() [][]float32 {
+		t.Helper()
+		encoder, err := OpenTextEncoder(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer encoder.Close()
+		vectors, err := encoder.Encode(texts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return vectors
+	}
+	prepared := encode()
+	if _, discovered := modelNames.Load(path); discovered {
+		t.Fatal("the prepared text model opened a discovery session")
+	}
+	m.TextIO = textModelIO{}
+	legacy := encode()
+	if _, discovered := modelNames.Load(path); !discovered {
+		t.Fatal("the legacy text model did not discover its names")
+	}
+	for i, vector := range prepared {
+		if !slices.Equal(vector, legacy[i]) {
+			t.Errorf("prepared and discovered embeddings differ for %q", texts[i])
+		}
 	}
 }
 
