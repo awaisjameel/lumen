@@ -236,10 +236,7 @@ func (s *Store) Things(ctx context.Context, minScore float64) ([]core.Tag, error
 	var out []core.Tag
 	err := s.read(ctx, func(tx *sql.Tx) (err error) {
 		out, err = thingsIn(ctx, tx, minScore)
-		if err != nil {
-			return err
-		}
-		return addTagCovers(ctx, tx, out, minScore)
+		return err
 	})
 	return out, err
 }
@@ -251,17 +248,19 @@ func thingsIn(ctx context.Context, tx *sql.Tx, minScore float64) ([]core.Tag, er
 	if err := tx.QueryRowContext(ctx, "SELECT "+tagConfidenceSQL).Scan(&threshold); err != nil {
 		return nil, err
 	}
+	from := ` FROM tags t JOIN tag_counts c ON c.tag_id = t.id`
 	if math.Float64bits(threshold) != math.Float64bits(minScore) {
-		return thingsCounted(ctx, tx, minScore)
+		from = tagCountFrom("?1")
 	}
 	return queryAll(ctx, tx, func(r *sql.Rows) (t core.Tag, err error) {
-		err = r.Scan(&t.ID, &t.Name, &t.Kind, &t.Count, &t.Pinned, &t.Original)
+		err = r.Scan(&t.ID, &t.Name, &t.Kind, &t.Count, &t.Pinned, &t.Original, &t.Cover, &t.CoverThumb)
 		return t, err
-	}, `SELECT t.id, t.name, t.kind, c.n, t.pinned_at IS NOT NULL,
-		CASE WHEN t.vocab_name IS NOT NULL AND t.vocab_name != t.name THEN t.vocab_name ELSE '' END
-		FROM tags t JOIN tag_counts c ON c.tag_id = t.id
-		WHERE t.hidden = 0 AND NOT `+labelBlocked(core.BlockTag, "t.id")+`
-		ORDER BY t.pinned_at IS NOT NULL DESC, t.pinned_at DESC, c.n DESC, `+byName("t.name"))
+	}, `SELECT t.id, t.name, t.kind, COALESCE(c.n, 0), t.pinned_at IS NOT NULL,
+				CASE WHEN t.vocab_name IS NOT NULL AND t.vocab_name != t.name THEN t.vocab_name ELSE '' END,
+				COALESCE(cover.id, 0), COALESCE(cover.thumb_version, 0)`+
+		from+tagCoverJoin+`
+			WHERE t.hidden = 0 AND NOT `+labelBlocked(core.BlockTag, "t.id")+`
+			ORDER BY t.pinned_at IS NOT NULL DESC, t.pinned_at DESC, COALESCE(c.n, 0) DESC, `+byName("t.name"), minScore)
 }
 
 // tagCountFrom shares the matching and visibility rules with every count query.
@@ -274,50 +273,14 @@ func tagCountFrom(threshold string) string {
 var recountTagCountsSQL = `DELETE FROM tag_counts;
 	INSERT INTO tag_counts(tag_id, n) SELECT t.id, COALESCE(c.n, 0)` + tagCountFrom(tagConfidenceSQL) + `;`
 
-// thingsCounted is the original count query for callers using another threshold.
-func thingsCounted(ctx context.Context, tx *sql.Tx, minScore float64) ([]core.Tag, error) {
-	return queryAll(ctx, tx, func(r *sql.Rows) (t core.Tag, err error) {
-		err = r.Scan(&t.ID, &t.Name, &t.Kind, &t.Count, &t.Pinned, &t.Original)
-		return t, err
-	}, `SELECT t.id, t.name, t.kind, COALESCE(c.n, 0), t.pinned_at IS NOT NULL,
-				CASE WHEN t.vocab_name IS NOT NULL AND t.vocab_name != t.name THEN t.vocab_name ELSE '' END
-			`+tagCountFrom("?")+`
-			WHERE t.hidden = 0 AND NOT `+labelBlocked(core.BlockTag, "t.id")+`
-			ORDER BY t.pinned_at IS NOT NULL DESC, t.pinned_at DESC, COALESCE(c.n, 0) DESC, `+byName("t.name"), minScore)
-}
+// Cover probes start with the tag's index range and stop at the first asset
+// with a visible thumbnail. A user-tagged asset takes precedence over an AI match.
+var tagCoverProbe = `SELECT a.id FROM asset_tags x CROSS JOIN assets a ON a.id = x.asset_id
+	WHERE x.tag_id = t.id AND ` + visibleA + ` AND a.thumb_version > 0 AND `
 
-// addTagCovers picks each tag's cover: a photo the user tagged, else the
-// AI's surest. Each probe walks asset_tags_by_tag (tag, source, score) in
-// order and stops at the first photo that can be shown, rather than sorting
-// every row of a tag the whole library carries.
-func addTagCovers(ctx context.Context, tx *sql.Tx, tags []core.Tag, minScore float64) error {
-	pick := `SELECT a.id, a.thumb_version FROM asset_tags x JOIN assets a ON a.id = x.asset_id
-		WHERE x.tag_id = ?1 AND ` + visibleA + ` AND a.thumb_version > 0 AND `
-	byUser, err := tx.PrepareContext(ctx, pick+`x.source = 'user' LIMIT 1`)
-	if err != nil {
-		return err
-	}
-	defer byUser.Close()
-	byAI, err := tx.PrepareContext(ctx, pick+`x.source = 'ai' AND x.score >= ?2 ORDER BY x.score DESC LIMIT 1`)
-	if err != nil {
-		return err
-	}
-	defer byAI.Close()
-	for i := range tags {
-		t := &tags[i]
-		if t.Count == 0 {
-			continue
-		}
-		err := byUser.QueryRowContext(ctx, t.ID).Scan(&t.Cover, &t.CoverThumb)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = byAI.QueryRowContext(ctx, t.ID, minScore).Scan(&t.Cover, &t.CoverThumb)
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-	}
-	return nil
-}
+var tagCoverJoin = ` LEFT JOIN assets cover ON cover.id = CASE WHEN c.n > 0 THEN COALESCE(
+	(` + tagCoverProbe + `x.source = 'user' LIMIT 1),
+	(` + tagCoverProbe + `x.source = 'ai' AND x.score >= ?1 ORDER BY x.score DESC LIMIT 1)) END`
 
 // CreateTag makes a new user tag. A label (TagLabel) has prompts the AI
 // looks for; a manual tag (TagManual) has none.

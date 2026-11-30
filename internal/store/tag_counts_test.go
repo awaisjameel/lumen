@@ -40,14 +40,85 @@ func assertTagCounts(ctx context.Context, t *testing.T, tx *sql.Tx) {
 	for _, score := range []float64{threshold, math.Nextafter(threshold, math.Inf(1)), 0.7} {
 		kept, err := thingsIn(ctx, tx, score)
 		check(t, err)
-		check(t, addTagCovers(ctx, tx, kept, score))
-		reference, err := thingsCounted(ctx, tx, score)
+		reference, err := referenceThingsCounts(ctx, tx, tagCountFrom("?"), score)
 		check(t, err)
-		check(t, addTagCovers(ctx, tx, reference, score))
+		check(t, referenceThingsCovers(ctx, tx, reference, score))
 		if !slices.Equal(kept, reference) {
 			t.Fatalf("threshold %.18g: kept %+v, reference %+v", score, kept, reference)
 		}
 	}
+}
+
+func referenceThingsCounts(ctx context.Context, tx *sql.Tx, from string, args ...any) ([]core.Tag, error) {
+	return queryAll(ctx, tx, func(r *sql.Rows) (t core.Tag, err error) {
+		err = r.Scan(&t.ID, &t.Name, &t.Kind, &t.Count, &t.Pinned, &t.Original)
+		return t, err
+	}, `SELECT t.id, t.name, t.kind, COALESCE(c.n, 0), t.pinned_at IS NOT NULL,
+		CASE WHEN t.vocab_name IS NOT NULL AND t.vocab_name != t.name THEN t.vocab_name ELSE '' END`+from+`
+		WHERE t.hidden = 0 AND NOT `+labelBlocked(core.BlockTag, "t.id")+`
+		ORDER BY t.pinned_at IS NOT NULL DESC, t.pinned_at DESC, COALESCE(c.n, 0) DESC, `+byName("t.name"), args...)
+}
+
+// Keep the previous per-tag reads as the reference for the batched query.
+func referenceThingsCovers(ctx context.Context, tx *sql.Tx, tags []core.Tag, minScore float64) error {
+	pick := `SELECT a.id, a.thumb_version FROM asset_tags x JOIN assets a ON a.id = x.asset_id
+		WHERE x.tag_id = ?1 AND ` + visibleA + ` AND a.thumb_version > 0 AND `
+	byUser, err := tx.PrepareContext(ctx, pick+`x.source = 'user' LIMIT 1`)
+	if err != nil {
+		return err
+	}
+	defer byUser.Close()
+	byAI, err := tx.PrepareContext(ctx, pick+`x.source = 'ai' AND x.score >= ?2 ORDER BY x.score DESC LIMIT 1`)
+	if err != nil {
+		return err
+	}
+	defer byAI.Close()
+	for i := range tags {
+		t := &tags[i]
+		if t.Count == 0 {
+			continue
+		}
+		err := byUser.QueryRowContext(ctx, t.ID).Scan(&t.Cover, &t.CoverThumb)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = byAI.QueryRowContext(ctx, t.ID, minScore).Scan(&t.Cover, &t.CoverThumb)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestThingCoverFollowsThumbnailAvailabilityAndVisibility(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	seedBlockedOracle(ctx, t, st)
+	writeInTx(t, st, `INSERT INTO asset_tags(asset_id, tag_id, source, score) VALUES
+		(1, 1, 'user', NULL), (2, 1, 'ai', 0.9), (3, 1, 'ai', 0.1), (4, 1, 'rejected', 1.0)`)
+	writeInTx(t, st, "UPDATE assets SET thumb_version = id WHERE id IN (2, 3, 4)")
+	assertCover := func(score float64, count int, cover int64, version int) {
+		t.Helper()
+		tags, err := st.Things(ctx, score)
+		check(t, err)
+		for _, tag := range tags {
+			if tag.ID == 1 {
+				if tag.Count != count || tag.Cover != cover || tag.CoverThumb != version {
+					t.Fatalf("Things at score %.2f = %+v, want count %d, cover %d version %d", score, tag, count, cover, version)
+				}
+				return
+			}
+		}
+		t.Fatal("Thing disappeared")
+	}
+	assertCover(core.TagConfidenceDefault, 3, 2, 2)
+	writeInTx(t, st, "UPDATE assets SET thumb_version = 7 WHERE id = 1")
+	assertCover(core.TagConfidenceDefault, 3, 1, 7)
+	block, err := st.SetBlock(ctx, core.BlockAsset, 1, "", core.BlockPhotos)
+	check(t, err)
+	assertCover(0.2, 1, 2, 2)
+	check(t, st.SetFloat(ctx, core.SettingTagConfidence, 0.2))
+	assertCover(0.2, 1, 2, 2)
+	check(t, st.RemoveBlock(ctx, block))
+	assertCover(0.2, 2, 1, 7)
 }
 
 func tagCountChanges() []blockedOracleChange {
