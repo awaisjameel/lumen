@@ -17,14 +17,20 @@ import (
 // Model describes the prepared SigLIP 2 files (siglip2.json, written by
 // scripts/prepare_models.py).
 type Model struct {
-	Dir        string  `json:"-"`
-	Version    string  `json:"version"`   // stored with every embedding; a change re-runs the stage
-	Batch      int     `json:"batch"`     // images per vision run (fixed input shape)
-	ImageSize  int     `json:"imageSize"` // square input side
-	MaxTokens  int     `json:"maxTokens"` // text input length
-	Dim        int     `json:"dim"`       // embedding size
-	LogitScale float64 `json:"logitScale"`
-	LogitBias  float64 `json:"logitBias"`
+	Dir        string      `json:"-"`
+	Version    string      `json:"version"`   // stored with every embedding; a change re-runs the stage
+	Batch      int         `json:"batch"`     // images per vision run (fixed input shape)
+	ImageSize  int         `json:"imageSize"` // square input side
+	MaxTokens  int         `json:"maxTokens"` // text input length
+	Dim        int         `json:"dim"`       // embedding size
+	LogitScale float64     `json:"logitScale"`
+	LogitBias  float64     `json:"logitBias"`
+	TextIO     textModelIO `json:"textIO"`
+}
+
+type textModelIO struct {
+	Input  string `json:"input"`
+	Output string `json:"output"`
 }
 
 // LoadModel reads the model description in dir.
@@ -181,15 +187,20 @@ type TextEncoder struct {
 
 // OpenTextEncoder loads the text tower and tokenizer.
 func OpenTextEncoder(m Model) (*TextEncoder, error) {
-	return openTextEncoder(m, filepath.Join(m.Dir, "text.onnx"))
+	return openTextEncoder(m, filepath.Join(m.Dir, "text.onnx"), m.TextIO)
 }
 
-func openTextEncoder(m Model, model string) (*TextEncoder, error) {
+func openTextEncoder(m Model, model string, names textModelIO) (*TextEncoder, error) {
 	tok, err := LoadTokenizer(filepath.Join(m.Dir, "tokenizer.bin"))
 	if err != nil {
 		return nil, err
 	}
-	s, err := openSession(model, CPU, 0)
+	var input string
+	var outputs []string
+	if names.Input != "" && names.Output != "" {
+		input, outputs = names.Input, []string{names.Output}
+	}
+	s, err := openSessionWithInput(model, CPU, 0, input, outputs...)
 	if err != nil {
 		return nil, err
 	}

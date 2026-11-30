@@ -82,6 +82,12 @@ type session struct {
 // none it returns the model's embedding (pooler_output when the model has
 // one, else its first output).
 func openSession(path string, device Device, threads int, outputs ...string) (*session, error) {
+	return openSessionWithInput(path, device, threads, "", outputs...)
+}
+
+// A prepared model can supply its input and output names to avoid a separate
+// session just to discover them. An empty input keeps the discovery path.
+func openSessionWithInput(path string, device Device, threads int, input string, outputs ...string) (*session, error) {
 	opts, err := ort.NewSessionOptions()
 	if err != nil {
 		return nil, err
@@ -119,21 +125,23 @@ func openSession(path string, device Device, threads int, outputs ...string) (*s
 			return nil, fmt.Errorf("DirectML: %w", err)
 		}
 	}
-	in, out, err := modelIO(path)
-	if err != nil {
-		return nil, err
-	}
-	if len(outputs) == 0 {
-		// Prepared models have one output; a raw export also has the hidden
-		// states, and only the pooled embedding is wanted.
-		outputs = []string{out[0]}
-		for _, o := range out {
-			if o == "pooler_output" {
-				outputs[0] = o
+	if input == "" {
+		in, out, err := modelIO(path)
+		if err != nil {
+			return nil, err
+		}
+		input = in
+		if len(outputs) == 0 {
+			// A raw export also has hidden states. It is the pooled embedding we need.
+			outputs = []string{out[0]}
+			for _, o := range out {
+				if o == "pooler_output" {
+					outputs[0] = o
+				}
 			}
 		}
 	}
-	s, err := ort.NewDynamicAdvancedSession(path, []string{in}, outputs, opts)
+	s, err := ort.NewDynamicAdvancedSession(path, []string{input}, outputs, opts)
 	if err != nil {
 		return nil, fmt.Errorf("load model %s: %w", filepath.Base(path), err)
 	}
