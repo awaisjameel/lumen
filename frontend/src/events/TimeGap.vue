@@ -178,8 +178,7 @@ async function retryReload() {
         <footer>
           <UButton variant="ghost" color="neutral" :disabled="working" @click="draft = EVENT_GAP_DEFAULT">{{
             t('events.gapReset', { n: EVENT_GAP_DEFAULT })
-          }}</UButton
-          ><UButton
+          }}</UButton><UButton
             color="primary"
             variant="solid"
             :loading="working"

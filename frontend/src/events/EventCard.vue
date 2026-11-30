@@ -231,8 +231,7 @@ function renameTitle() {
               :title="t('events.rename', { name: event.name })"
               @click="renameTitle"
             >
-              <span class="truncate">{{ event.name }}</span
-              ><Icon name="pencil" :size="16" class="pencil" />
+              <span class="truncate">{{ event.name }}</span><Icon name="pencil" :size="16" class="pencil" />
             </button>
             <form
               v-else
@@ -255,8 +254,7 @@ function renameTitle() {
               <p v-else-if="error" class="text-xs text-error" role="alert">{{ error }}</p>
               <UButton type="submit" size="sm" :loading="saving" :disabled="busy || nameTooLong(draft)">{{
                 t('events.save')
-              }}</UButton
-              ><UButton type="button" size="sm" variant="ghost" :disabled="busy" @click="editor.close()">{{
+              }}</UButton><UButton type="button" size="sm" variant="ghost" :disabled="busy" @click="editor.close()">{{
                 t('common.cancel')
               }}</UButton
               ><CommandButton

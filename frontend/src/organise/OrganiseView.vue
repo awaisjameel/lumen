@@ -496,8 +496,9 @@ useCommands(() =>
         <div class="actions">
           <UButton color="primary" variant="solid" :disabled="busy" @click="filesOpen = true">{{
             t('organise.openFiles')
-          }}</UButton
-          ><UButton :to="destination({ name: 'library' })" variant="ghost">{{ t('organise.changeSelection') }}</UButton>
+          }}</UButton><UButton :to="destination({ name: 'library' })" variant="ghost">{{
+            t('organise.changeSelection')
+          }}</UButton>
         </div>
       </section>
     </section>
@@ -600,8 +601,7 @@ useCommands(() =>
             <p v-else id="organise-scheme-check" class="hint">{{ t('organise.tokenHint') }}</p>
           </div>
           <div class="field scheme-source">
-            <label for="organise-source">{{ t('organise.source') }}</label
-            ><USelect
+            <label for="organise-source">{{ t('organise.source') }}</label><USelect
               id="organise-source"
               v-model="sourceId"
               :items="sourceChoices"
@@ -682,8 +682,7 @@ useCommands(() =>
             :title="stat.title"
             @click="filter = stat.value"
           >
-            <strong>{{ formatNumber(stat.n) }}</strong
-            ><span>{{ stat.label }}</span>
+            <strong>{{ formatNumber(stat.n) }}</strong><span>{{ stat.label }}</span>
           </button>
         </div>
         <div class="preview-columns">
@@ -751,8 +750,9 @@ useCommands(() =>
                 :disabled="page === 0"
                 :title="page === 0 ? t('organise.firstPage') : undefined"
                 @click="page--"
-                >{{ t('organise.previousFiles') }}</UButton
-              ><span>{{ t('organise.pageOf', { page: page + 1, pages }) }}</span
+                >{{ t('organise.previousFiles') }}</UButton><span>{{
+                t('organise.pageOf', { page: page + 1, pages })
+              }}</span
               ><UButton
                 data-organise-next
                 variant="ghost"

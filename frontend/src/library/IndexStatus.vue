@@ -240,12 +240,10 @@ watch(expanded, (open) => {
           </div>
           <div v-if="p.ai.error || p.ai.facesError" class="notice">
             <p v-if="p.ai.error">
-              <strong>{{ t('status.aiOff') }}</strong
-              ><span>{{ p.ai.error }}</span>
+              <strong>{{ t('status.aiOff') }}</strong><span>{{ p.ai.error }}</span>
             </p>
             <p v-if="p.ai.facesError">
-              <strong>{{ t('status.peopleOff') }}</strong
-              ><span>{{ p.ai.facesError }}</span>
+              <strong>{{ t('status.peopleOff') }}</strong><span>{{ p.ai.facesError }}</span>
             </p>
             <p>{{ t('status.aiHint') }}</p>
             <UButton

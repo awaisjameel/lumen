@@ -167,8 +167,9 @@ function customise() {
       ><div class="foot">
         <UButton color="neutral" variant="ghost" size="sm" :icon="icons.command" @click="back">{{
           t('shortcuts.back')
+        }}</UButton><UButton color="primary" variant="solid" size="sm" @click="customise">{{
+          t('shortcuts.customise')
         }}</UButton
-        ><UButton color="primary" variant="solid" size="sm" @click="customise">{{ t('shortcuts.customise') }}</UButton
         ><UButton color="neutral" variant="ghost" size="sm" @click="open = false"
           ><kbd class="lumen-kbd">Esc</kbd>{{ t('common.close') }}</UButton
         >

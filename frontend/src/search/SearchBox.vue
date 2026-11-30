@@ -316,8 +316,13 @@ async function clearRecent() {
           </template>
         </ul>
         <div v-if="error" class="status" role="alert">
-          <span>{{ t('search.suggestionError') }}</span
-          ><UButton color="neutral" variant="ghost" size="xs" @click="retry">{{ t('common.retry') }}</UButton>
+          <span>{{ t('search.suggestionError') }}</span><UButton
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            @click="retry"
+            >{{ t('common.retry') }}</UButton
+          >
         </div>
         <p
           v-else-if="text.trim() && !loading && !found[0].length && !found[1].length && !recentOptions.length"

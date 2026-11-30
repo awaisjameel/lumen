@@ -336,8 +336,9 @@ useCommands([
       }}</span>
     </div>
     <div v-if="error" class="load-error" role="alert">
-      <span>{{ error }}</span
-      ><UButton :disabled="loading" color="neutral" variant="outline" @click="load">{{ t('common.retry') }}</UButton>
+      <span>{{ error }}</span><UButton :disabled="loading" color="neutral" variant="outline" @click="load">{{
+        t('common.retry')
+      }}</UButton>
     </div>
   </div>
 </template>

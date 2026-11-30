@@ -64,8 +64,9 @@ const fraction = computed(() => {
         <Icon v-if="stage.done" name="check" :size="16" /><span
           v-else-if="stage.current"
           class="lumen-light-dot"
-        /><span v-else class="number">{{ stage.number }}</span> <span>{{ t(`status.${stage.kind}`) }}</span
-        ><small>{{ stage.done ? t('status.done') : stage.current ? t('status.now') : t('status.next') }}</small>
+        /><span v-else class="number">{{ stage.number }}</span> <span>{{ t(`status.${stage.kind}`) }}</span><small>{{
+          stage.done ? t('status.done') : stage.current ? t('status.now') : t('status.next')
+        }}</small>
       </li>
     </ol>
     <div

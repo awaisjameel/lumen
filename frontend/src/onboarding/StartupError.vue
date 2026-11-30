@@ -41,8 +41,7 @@ async function save() {
       <div class="actions">
         <UButton color="primary" variant="solid" :loading="busy" :disabled="busy" @click="emit('retry')">{{
           busy ? t('onboarding.retrying') : t('welcome.retry')
-        }}</UButton
-        ><UButton :disabled="saving" :loading="saving" color="neutral" variant="outline" @click="save">{{
+        }}</UButton><UButton :disabled="saving" :loading="saving" color="neutral" variant="outline" @click="save">{{
           saving ? t('crash.saving') : saveError ? t('crash.retry') : t('crash.save')
         }}</UButton>
       </div>

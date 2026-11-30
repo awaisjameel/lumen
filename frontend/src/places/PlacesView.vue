@@ -158,8 +158,7 @@ useCommands([refreshCommand])
     <template v-if="list.length" #toolbar
       ><ViewBar :label="t('places.country')"
         ><div class="country-chips">
-          <span>{{ t('places.country') }}</span
-          ><Chip :pressed="!country" data-country="" @click="country = ''"
+          <span>{{ t('places.country') }}</span><Chip :pressed="!country" data-country="" @click="country = ''"
             >{{ t('places.allCountries') }} <span class="count">{{ formatNumber(list.length) }}</span></Chip
           ><Chip
             v-for="name in countries"
@@ -207,8 +206,7 @@ useCommands([refreshCommand])
             /><Icon v-else name="places" :size="32" />
           </button>
           <div class="flex min-w-0 items-baseline gap-2">
-            <strong class="truncate">{{ activePlace.name }}</strong
-            ><span>{{ activePlace.country }}</span>
+            <strong class="truncate">{{ activePlace.name }}</strong><span>{{ activePlace.country }}</span>
           </div>
           <span>{{ t('status.items', { n: formatNumber(activePlace.count) }) }}</span>
           <UButton
@@ -240,8 +238,12 @@ useCommands([refreshCommand])
           <UButton
             :to="destination({ name: 'place', params: { id: selectedPlace.id } })"
             :trailing-icon="icons['arrow-right']"
-            >{{ t('places.openAll') }}</UButton
-          ><IconButton :icon="icons.close" :label="t('places.closePreview')" variant="ghost" @click="closePreview" />
+            >{{ t('places.openAll') }}</UButton><IconButton
+            :icon="icons.close"
+            :label="t('places.closePreview')"
+            variant="ghost"
+            @click="closePreview"
+          />
         </header>
         <p v-if="preview.loading.value" role="status">{{ t('places.loadingPhotos') }}</p>
         <div v-else-if="preview.error.value" role="alert">

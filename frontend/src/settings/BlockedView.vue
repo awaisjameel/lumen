@@ -706,8 +706,9 @@ watch(
                 <Icon v-else name="blocked" :size="20" />
               </span>
               <div class="item-name">
-                <strong :title="row.item.name">{{ row.item.name }}</strong
-                ><small>{{ kindName(row.kind) }} · {{ t('covered.count', { n: row.item.count }) }}</small>
+                <strong :title="row.item.name">{{ row.item.name }}</strong><small
+                  >{{ kindName(row.kind) }} · {{ t('covered.count', { n: row.item.count }) }}</small
+                >
               </div>
               <span class="scope">{{
                 t(row.item.mode === BlockMode.BlockPhotos ? 'blocked.labelPhotos' : 'blocked.labelOnly')
