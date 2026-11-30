@@ -6,6 +6,7 @@ import { createTestNavigation } from '../shared/navigation/testing'
 import { Device, engine, Filter, onLibraryChanged, WaitReason } from '../bridge'
 import type * as Bridge from '../bridge'
 import type { Changes, Event, Progress } from '../bridge'
+import { runCommand } from '../shared/commands'
 import { bytes } from '../shared/format'
 import { t } from '../shared/i18n'
 import { mountInApp } from '../shared/testing'
@@ -387,6 +388,29 @@ async function mountedLibrary(path = '/') {
   await flushPromises()
   return { wrapper, router, lib: useLibrary() }
 }
+
+it('mounts file and batch tools only when their commands first open them', async () => {
+  const router = createTestNavigation()
+  await router.visit('/')
+  const wrapper = mountInApp(LibraryView, {
+    plugins: [createPinia(), router],
+    stubs: { SearchBox: true, FileTools: true, BatchTools: true },
+  })
+  const lib = useLibrary()
+  await flushPromises()
+  lib.selectVisible([1, 2])
+  await vi.dynamicImportSettled()
+  expect(wrapper.find('file-tools-stub').exists()).toBe(false)
+  expect(wrapper.find('batch-tools-stub').exists()).toBe(false)
+  await runCommand('library.files')
+  await vi.dynamicImportSettled()
+  expect(wrapper.get('file-tools-stub').attributes('open')).toBe('true')
+  expect(wrapper.find('batch-tools-stub').exists()).toBe(false)
+  await runCommand('library.batch')
+  await vi.dynamicImportSettled()
+  expect(wrapper.get('batch-tools-stub').attributes('open')).toBe('true')
+  wrapper.unmount()
+})
 
 it('keeps view controls below the search header and hides the dock until selection', async () => {
   const { wrapper, lib } = await mountedLibrary()
