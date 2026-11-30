@@ -608,8 +608,19 @@ func (s *Store) CountPending(ctx context.Context, stages ...core.Stage) (int, er
 		return 0, err
 	}
 	var n int
-	err = s.r.QueryRowContext(ctx, `SELECT count(DISTINCT j.asset_id) FROM asset_jobs j JOIN assets a ON a.id = j.asset_id
-		WHERE j.status IN `+unfinished+` AND j.stage IN (SELECT value FROM json_each(?)) AND `+visibleA, string(list)).Scan(&n)
+	// One stage has at most one job per asset, so its kept count is exact.
+	// With several active stages, deduplicate before checking asset visibility so
+	// a photo waiting for more than one stage needs only one visibility check.
+	err = s.r.QueryRowContext(ctx, `WITH active AS (
+		SELECT stage, sum(n) AS n FROM job_counts
+		WHERE status = 'pending' AND n > 0 AND stage IN (SELECT value FROM json_each(?))
+		GROUP BY stage
+	) SELECT CASE WHEN count(*) <= 1 THEN COALESCE(sum(n), 0) ELSE (
+		SELECT count(*) FROM (
+			SELECT DISTINCT asset_id FROM asset_jobs
+			WHERE status IN `+unfinished+` AND stage IN (SELECT stage FROM active)
+		) j CROSS JOIN assets a ON a.id = j.asset_id WHERE `+visibleA+`
+	) END FROM active`, string(list)).Scan(&n)
 	return n, err
 }
 

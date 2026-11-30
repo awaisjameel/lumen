@@ -194,6 +194,98 @@ func TestJobCountsReadOnlyTheMaintainedRows(t *testing.T) {
 	check(t, errOf(st.JobCounts(ctx)))
 }
 
+func TestCountPendingSkipsTheQueueWhenAtMostOneStageHasVisibleWork(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	seedBlockedOracle(ctx, t, st)
+	writeInTx(t, st, `INSERT INTO asset_jobs(asset_id, stage, status, kind, updated_at) VALUES
+		(3, 'embedding', 'pending', 'photo', 0), (4, 'embedding', 'waiting', 'video', 0),
+		(5, 'ocr', 'pending', 'photo', 0), (6, 'ocr', 'error', 'photo', 0)`)
+	check(t, errOf(st.SetBlock(ctx, core.BlockAsset, 5, "", core.BlockPhotos)))
+	st.r.SetMaxOpenConns(1)
+	conn, err := st.r.Conn(ctx)
+	check(t, err)
+	defer func() { _ = conn.Close() }()
+	check(t, errOf(conn.ExecContext(ctx, `PRAGMA query_only = OFF;
+		CREATE TEMP VIEW asset_jobs AS SELECT * FROM main.asset_jobs WHERE json_extract('invalid', '$') = 1;
+		PRAGMA query_only = ON;`)))
+	check(t, conn.Close())
+	for _, tc := range []struct {
+		stages []core.Stage
+		want   int
+	}{
+		{nil, 0},
+		{[]core.Stage{core.StageOCR, core.StageFaces}, 0},
+		{[]core.Stage{core.StageEmbedding}, 2},
+		{[]core.Stage{core.StageEmbedding, core.StageOCR, core.StageEmbedding}, 2},
+	} {
+		got, err := st.CountPending(ctx, tc.stages...)
+		check(t, err)
+		if got != tc.want {
+			t.Fatalf("pending %v = %d, want %d", tc.stages, got, tc.want)
+		}
+	}
+}
+
+func TestCountPendingCountsEachVisibleAssetOnceAcrossStages(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	seedBlockedOracle(ctx, t, st)
+	writeInTx(t, st, `INSERT INTO asset_jobs(asset_id, stage, status, kind, updated_at) VALUES
+		(3, 'embedding', 'pending', 'photo', 0), (3, 'faces', 'waiting', 'photo', 0),
+		(4, 'embedding', 'waiting', 'video', 0), (5, 'ocr', 'pending', 'photo', 0),
+		(6, 'ocr', 'pending', 'photo', 0), (7, 'faces', 'pending', 'photo', 0),
+		(8, 'embedding', 'pending', 'photo', 0), (9, 'ocr', 'skipped', 'photo', 0);
+		UPDATE assets SET hidden=1 WHERE id=6;
+		UPDATE assets SET trashed_at=1 WHERE id=7;
+		UPDATE assets SET missing_since=1 WHERE id=8;`)
+	stages := []core.Stage{core.StageEmbedding, core.StageFaces, core.StageOCR, core.StageFaces}
+	checkCount := func(want int) {
+		t.Helper()
+		got, err := st.CountPending(ctx, stages...)
+		check(t, err)
+		if got != want {
+			t.Fatalf("pending %v = %d, want %d", stages, got, want)
+		}
+	}
+	checkCount(3)
+	block, err := st.SetBlock(ctx, core.BlockAsset, 5, "", core.BlockPhotos)
+	check(t, err)
+	checkCount(2)
+	writeInTx(t, st, `UPDATE asset_jobs SET status = 'done' WHERE stage = 'faces'`)
+	checkCount(2)
+	check(t, st.RemoveBlock(ctx, block))
+	checkCount(3)
+}
+
+func TestCountPendingStaysExactWhileAnAssetMovesBetweenStages(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	seedBlockedOracle(ctx, t, st)
+	writeInTx(t, st, `INSERT INTO asset_jobs(asset_id, stage, status, kind, updated_at) VALUES
+		(3, 'embedding', 'pending', 'photo', 0), (3, 'faces', 'done', 'photo', 0),
+		(4, 'embedding', 'waiting', 'photo', 0)`)
+	done := make(chan struct{})
+	var reader sync.WaitGroup
+	reader.Go(func() {
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			got, err := st.CountPending(ctx, core.StageEmbedding, core.StageFaces)
+			if err != nil || got != 2 {
+				t.Errorf("pending = %d, %v; both assets must count in every snapshot", got, err)
+				return
+			}
+		}
+	})
+	defer func() { close(done); reader.Wait() }()
+	for range 100 {
+		// There are two unfinished assets whether one or two stages are active.
+		writeInTx(t, st, `UPDATE asset_jobs SET status = CASE status WHEN 'pending' THEN 'done' ELSE 'pending' END
+			WHERE asset_id = 3 AND stage IN ('embedding', 'faces')`)
+	}
+}
+
 func TestJobCountsCountOnlyTheFirstAndLastFailedOrSkippedStage(t *testing.T) {
 	st, ctx := openTest(t), t.Context()
 	seedJobCounts(ctx, t, st)
