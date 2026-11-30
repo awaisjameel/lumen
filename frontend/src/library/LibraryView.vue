@@ -64,7 +64,6 @@ import TrashCaption from '../trash/TrashCaption.vue'
 import { BEST, isResults, scopeKey, useLibrary } from './store'
 import type { Sel } from './store'
 import TimelineScrubber from './TimelineScrubber.vue'
-import DetailsPanel from './DetailsPanel.vue'
 import VideoThumb from './VideoThumb.vue'
 import LibraryThumb from './LibraryThumb.vue'
 import SelectionDock from '../shared/SelectionDock.vue'
@@ -86,6 +85,10 @@ const lib = useLibrary()
 const FirstScan = defineAsyncComponent(() => import('../onboarding/FirstScan.vue'))
 const scanDismissed = ref(false)
 const Viewer = defineAsyncComponent(() => import('./Viewer.vue'))
+const DetailsPanel = defineAsyncComponent(() => import('./DetailsPanel.vue'))
+// Keep each dialog mounted after its first use so closing it can finish normally.
+const filesUsed = ref(false)
+const batchUsed = ref(false)
 const filesOpen = ref(false)
 const batchOpen = ref(false)
 const fileOperation = ref<ExportFormat | 'move' | 'rename'>(ExportFormat.ExportOriginal)
@@ -150,10 +153,12 @@ function addToAlbum() {
 }
 function openFiles(operation: ExportFormat | 'move' | 'rename') {
   fileOperation.value = operation
+  filesUsed.value = true
   filesOpen.value = true
 }
 function openBatch(operation: BatchAction | 'tag' | 'block' | 'delete') {
   batchOperation.value = operation
+  batchUsed.value = true
   batchOpen.value = true
 }
 
@@ -1229,6 +1234,7 @@ function resultsHead(day: string): [string, string] {
     <DetailsPanel v-if="lib.showDetails && !lib.viewer" :sel="lib.selected" />
     <Viewer v-if="lib.viewer" />
     <FileTools
+      v-if="filesUsed"
       :key="fileOperation"
       v-model:open="filesOpen"
       :initial-operation="fileOperation"
@@ -1237,6 +1243,7 @@ function resultsHead(day: string): [string, string] {
       @changed="lib.refresh()"
     />
     <BatchTools
+      v-if="batchUsed"
       :key="batchOperation"
       v-model:open="batchOpen"
       :initial-operation="batchOperation"
