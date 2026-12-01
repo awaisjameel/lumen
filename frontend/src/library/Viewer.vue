@@ -772,6 +772,7 @@ onBeforeUnmount(() => {
             />
             <template v-else-if="!detail?.video">
               <ImageSurface
+                v-if="item.t || detail?.caps.original || detail?.caps.render"
                 :id="item.id"
                 ref="image"
                 :key="item.id"
@@ -788,7 +789,7 @@ onBeforeUnmount(() => {
                 @step="go"
               />
               <FeatureState
-                v-if="!item.t && !detail?.caps.original"
+                v-else
                 :kind="loading ? 'loading' : 'empty'"
                 icon="image-off"
                 :title="loading ? t('details.loading') : t('viewer.noPreview')"

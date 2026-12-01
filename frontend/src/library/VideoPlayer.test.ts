@@ -94,6 +94,21 @@ it('shows each buffered range and clears it when retrying a failed source', asyn
   expect(body().find('[role="alert"]').exists()).toBe(false)
 })
 
+it('keeps Play available after pausing with autoplay enabled', async () => {
+  wrapper = mountPlayer()
+  await flushPromises()
+  const video = body().get<HTMLVideoElement>('video')
+  expect(video.attributes('autoplay')).toBeDefined()
+  const paused = vi.spyOn(video.element, 'paused', 'get').mockReturnValue(false)
+  await video.trigger('play')
+  await body().get('button[aria-label="Pause"]').trigger('click')
+  paused.mockReturnValue(true)
+  await video.trigger('pause')
+
+  expect(body().find('button[aria-label="Play video"]').exists()).toBe(true)
+  expect(body().text()).not.toContain('Autoplay is off')
+})
+
 it('keeps speed and track controls in the playback settings popover', async () => {
   wrapper = mountPlayer()
   await flushPromises()

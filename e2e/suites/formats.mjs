@@ -17,7 +17,15 @@ const media = (page, method, ...args) => mediaService(page, method, ...args)
 const app = await launch({ exe: s.exe, dataDir: join(s.run, 'data'), port: s.port })
 const page = app.page
 const external = []
-s.watch(page)
+const checkedRawOriginals = new Set()
+let probe = ''
+s.watch(page, {
+  context: () => probe,
+  expected: (row) =>
+    row.kind === 'response' &&
+    ((row.status === 404 && checkedRawOriginals.has(row.url)) ||
+      (row.context === 'out-of-range TIFF page' && row.status === 422 && row.method === 'RenderPage')),
+})
 page.on('request', (r) => {
   const host = new URL(r.url()).hostname
   if (
@@ -99,7 +107,9 @@ await guard('raw', async () => {
       },
       `/media/render/${a.id}/4096?v=${encodeURIComponent(info.revision)}`,
     )
-    const original = await page.evaluate(async (url) => (await fetch(url)).status, `/media/original/${a.id}`)
+    const originalURL = new URL(`/media/original/${a.id}?probe=raw-original`, page.url()).href
+    checkedRawOriginals.add(originalURL)
+    const original = await page.evaluate(async (url) => (await fetch(url)).status, originalURL)
     const shape = (w, h) => (w / h).toFixed(2)
     const ok =
       a.width > 600 &&
@@ -183,10 +193,14 @@ await guard('formats', async () => {
     JSON.stringify({ pages: inspection.pages, colours }),
   )
   let refused = ''
+  probe = 'out-of-range TIFF page'
   try {
     await media(page, 'RenderPage', tiff.id, 4096, 3)
   } catch (e) {
     refused = String(e).slice(0, 120)
+  } finally {
+    await s.settleErrors()
+    probe = ''
   }
   check('a page the file does not hold is refused', !!refused, refused)
   for (const v of byName(/\.(mpg|mpeg|ts|ogv|asf)$/i))
@@ -227,8 +241,16 @@ await guard('viewer', async () => {
   await page.keyboard.press('Enter')
   await page.waitForSelector('.viewer[aria-modal="true"]')
   const seen = new Map()
+  const unviewable = byName(/lossy/i)[0]
+  if (!unviewable) throw new Error('the RAW with no preview is missing')
+  let sawUnavailable = false
   for (let i = 0; i < assets.length + 4; i++) {
     await sleep(700)
+    if (!sawUnavailable) {
+      sawUnavailable = await page.$eval('.viewer[aria-modal="true"]', (viewer, name) =>
+        viewer.textContent.includes(name) && viewer.textContent.includes('No preview is available for this photo.'),
+      unviewable.name)
+    }
     const id = await page.evaluate(() => {
       const src =
         document.querySelector('[aria-modal="true"] img.preview')?.src ??
@@ -365,6 +387,7 @@ await guard('viewer', async () => {
   }
   const shown = assets.filter((a) => a.thumb).length
   check('the viewer stepped through every asset that has a preview', seen.size === shown, `${seen.size} of ${shown}`)
+  check('a photo without a supported render has an honest viewer state', sawUnavailable)
   await page.keyboard.press('Escape')
 })
 

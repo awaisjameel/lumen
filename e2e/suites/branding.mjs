@@ -24,8 +24,9 @@ const shot = async (name) => {
 const prefs = async (patch) => {
   const p = await lib(page, 'Preferences')
   await lib(page, 'SetPreferences', { ...p, ...patch })
+  await page.waitForNetworkIdle()
   await page.reload()
-  await sleep(800)
+  await page.waitForNetworkIdle()
 }
 const mark = (selector) =>
   page.$eval(selector, (e) => ({

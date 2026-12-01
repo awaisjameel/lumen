@@ -103,6 +103,32 @@ it('says when a RAW file shows only its embedded camera preview', async () => {
   }
 })
 
+it.each([
+  { thumb: 0, status: 'No preview is available for this photo.' },
+  { thumb: 1, status: 'Only the thumbnail is available for this photo.' },
+])('explains when a file cannot be rendered and has thumbnail version $thumb', async ({ thumb, status }) => {
+  vi.mocked(engine.render).mockClear()
+  const file = detail(1)
+  const wrapper = mount(ImageSurface, {
+    props: {
+      id: 1,
+      thumb,
+      width: 6000,
+      height: 4000,
+      detail: { ...file, caps: { ...file.caps, render: false, preview: thumb > 0 } },
+    },
+  })
+  try {
+    await flushPromises()
+    expect(engine.render).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="status"]').text()).toBe(status)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('.preview').exists()).toBe(thumb > 0)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('cancels navigation and refuses a late render from the previous asset', async () => {
   const first = deferred<RenderInfo>(),
     second = deferred<RenderInfo>()

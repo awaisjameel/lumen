@@ -171,7 +171,7 @@ export function suite(name) {
       check(label, false, `threw: ${String(e).slice(0, 400)}`)
     }
   }
-  const cancellableReads = new Set(['Timeline', 'Days', 'PreviewCollection', 'Search', 'Hits', 'TopPlaces', 'PreviewAlbum', 'Inspect'])
+  const cancellableReads = new Set(['Timeline', 'Days', 'PreviewCollection', 'Search', 'Hits', 'TopPlaces', 'PreviewAlbum', 'Inspect', 'RenderPage'])
   /** Only cancelled reads are normal globally; fault suites identify their own refusals. */
   const watch = (page, options = {}) => diagnostics.watch(page, {
     ...options,

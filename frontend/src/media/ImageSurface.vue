@@ -95,6 +95,7 @@ const original = computed(() =>
 // Only the original animates: while it plays it is shown, not the still copy.
 const full = computed(() => (playing.value && original.value ? original.value : (rendered.value ?? original.value)))
 const ready = computed(() => !!full.value && loadedSource.value === full.value)
+const previewOnly = computed(() => !!detail.value && !detail.value.caps.render && inspected.value && !full.value)
 const scale = computed(() => Math.round(viewport.value.scale * 100))
 const canZoomIn = computed(() => viewport.value.scale < 8)
 const canZoomOut = computed(() => viewport.value.scale > Math.min(fitScale(viewport.value), 0.1))
@@ -147,6 +148,7 @@ function pixelScale() {
   return info.value ? info.value.width / Math.max(1, detail.value?.width ?? props.width) : 1
 }
 async function renderCopy(current: number) {
+  if (!detail.value?.caps.render) return
   try {
     const result = await engine.render(props.id, abort?.signal, page.value, props.side)
     if (request === current) {
@@ -386,6 +388,9 @@ defineExpose({
       <span v-if="!thumb || previewFailed">{{ t('video.failureHint') }}</span>
       <UButton variant="ghost" @click.stop="retryCopy">{{ t('common.retry') }}</UButton>
     </div>
+    <p v-else-if="previewOnly" class="resolution" role="status">
+      {{ t(thumb && !previewFailed ? 'viewer.thumbnailOnly' : 'viewer.noPreview') }}
+    </p>
     <div v-else-if="!ready && !previewLoaded && !previewFailed && (thumb || full)" class="loading-image" role="status">
       <div class="lumen-skeleton" />
       {{ t('details.loading') }}
