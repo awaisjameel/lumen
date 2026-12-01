@@ -27,14 +27,14 @@ const hashBytes = 8
 type duplicateKey struct {
 	id            int64
 	width, height int
-	ext           string
 	hash          uint64
 	copies        bool // more than one file holds these bytes
 	hashed        bool // a photo with a thumbnail pHash and known dimensions
+	raw           bool
 }
 
 func (k duplicateKey) item() core.DuplicateItem {
-	return core.DuplicateItem{ID: k.id, Width: k.width, Height: k.height, Ext: k.ext}
+	return core.DuplicateItem{ID: k.id, Width: k.width, Height: k.height}
 }
 
 type duplicateRevision struct {
@@ -93,12 +93,7 @@ func cloneDuplicateGroups(groups []core.DuplicateGroup) []core.DuplicateGroup {
 func duplicateGroups(ctx context.Context, tx *sql.Tx) ([]core.DuplicateGroup, error) {
 	// Most candidates never form a group. Read their display metadata only
 	// after grouping, while this transaction still holds the same snapshot.
-	rows, err := tx.QueryContext(ctx, `SELECT a.id, COALESCE(a.phash, 0), COALESCE(a.width, 0), COALESCE(a.height, 0), a.ext,
-		(count(*) > 1) | CASE WHEN a.kind = ? AND a.phash IS NOT NULL AND a.thumb_version > 0
-			AND a.width > 0 AND a.height > 0 THEN 2 ELSE 0 END AS flags
-		FROM assets a JOIN files f ON f.asset_id = a.id
-		WHERE `+visibleA+` GROUP BY a.id HAVING flags != 0`, core.KindPhoto)
-	candidates, err := scanDuplicateCandidates(ctx, rows, err)
+	candidates, err := duplicateCandidates(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +109,15 @@ func duplicateGroups(ctx context.Context, tx *sql.Tx) ([]core.DuplicateGroup, er
 	return groups, nil
 }
 
+func duplicateCandidates(ctx context.Context, tx *sql.Tx) ([]duplicateKey, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT a.id, COALESCE(a.phash, 0), COALESCE(a.width, 0), COALESCE(a.height, 0), a.ext,
+		(count(*) > 1) | CASE WHEN a.kind = ? AND a.phash IS NOT NULL AND a.thumb_version > 0
+			AND a.width > 0 AND a.height > 0 THEN 2 ELSE 0 END AS flags
+		FROM assets a JOIN files f ON f.asset_id = a.id
+		WHERE `+visibleA+` GROUP BY a.id HAVING flags != 0`, core.KindPhoto)
+	return scanDuplicateCandidates(ctx, rows, err)
+}
+
 // scanDuplicateCandidates reuses the scan destinations and reads SQLite integers
 // directly, avoiding decimal conversion for every dimension.
 func scanDuplicateCandidates(ctx context.Context, rows *sql.Rows, err error) ([]duplicateKey, error) {
@@ -124,17 +128,19 @@ func scanDuplicateCandidates(ctx context.Context, rows *sql.Rows, err error) ([]
 	candidates := []duplicateKey{}
 	var c duplicateKey
 	var hash, width, height, flags int64
+	var ext string
 	for rows.Next() {
 		if len(candidates)%1024 == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		if err := rows.Scan(&c.id, &hash, &width, &height, &c.ext, &flags); err != nil {
+		if err := rows.Scan(&c.id, &hash, &width, &height, &ext, &flags); err != nil {
 			return nil, err
 		}
 		c.hash, c.width, c.height = uint64(hash), int(width), int(height)
 		c.copies, c.hashed = flags&1 != 0, flags&2 != 0
+		c.raw = isRaw(ext)
 		candidates = append(candidates, c)
 	}
 	return candidates, rows.Err()
@@ -281,8 +287,8 @@ func sortDuplicateGroups(groups []core.DuplicateGroup) {
 // linkDuplicatePhotos pairs each distinct hash once. Equal hashes retain all
 // their shapes, so a wide crop cannot hide a near match to a narrower one.
 func linkDuplicatePhotos(ctx context.Context, photos []duplicateKey, join func(int, int)) error {
-	type shapes struct{ normal, raw []int }
 	type heads struct{ normal, raw int }
+	type spans struct{ start, middle, end int }
 	hashes := make([]uint64, 0, len(photos))
 	byHash := make(map[uint64]int, len(photos))
 	lists := make([]heads, 0, len(photos))
@@ -301,7 +307,7 @@ func linkDuplicatePhotos(ctx context.Context, photos []duplicateKey, join func(i
 			lists = append(lists, heads{-1, -1})
 		}
 		// A RAW file and its JPEG remain separate suggestions for review.
-		if isRaw(p.ext) {
+		if p.raw {
 			next[i], lists[h].raw = lists[h].raw, i
 		} else {
 			next[i], lists[h].normal = lists[h].normal, i
@@ -309,7 +315,7 @@ func linkDuplicatePhotos(ctx context.Context, photos []duplicateKey, join func(i
 	}
 	// One backing array avoids a separate allocation for every singleton hash.
 	ordered := make([]int, 0, len(photos))
-	members := make([]shapes, len(hashes))
+	members := make([]spans, len(hashes))
 	for h, list := range lists {
 		start := len(ordered)
 		for i := list.normal; i >= 0; i = next[i] {
@@ -319,13 +325,16 @@ func linkDuplicatePhotos(ctx context.Context, photos []duplicateKey, join func(i
 		for i := list.raw; i >= 0; i = next[i] {
 			ordered = append(ordered, i)
 		}
-		members[h] = shapes{ordered[start:middle:middle], ordered[middle:len(ordered):len(ordered)]}
+		members[h] = spans{start, middle, len(ordered)}
 	}
 	ratio := func(a, b int) int {
 		return cmp.Compare(int64(photos[a].width)*int64(photos[b].height), int64(photos[b].width)*int64(photos[a].height))
 	}
 	for _, m := range members {
-		for _, ids := range [][]int{m.normal, m.raw} {
+		for _, ids := range [][]int{ordered[m.start:m.middle], ordered[m.middle:m.end]} {
+			if len(ids) < 2 {
+				continue
+			}
 			slices.SortFunc(ids, ratio)
 			// Adjacent compatible ratios connect exactly the same components as
 			// every compatible pair, even when similarity is not transitive.
@@ -350,8 +359,9 @@ func linkDuplicatePhotos(ctx context.Context, photos []duplicateKey, join func(i
 		}
 	}
 	return linkNear(ctx, hashes, func(a, b int) {
-		linkShapes(members[a].normal, members[b].normal)
-		linkShapes(members[a].raw, members[b].raw)
+		x, y := members[a], members[b]
+		linkShapes(ordered[x.start:x.middle], ordered[y.start:y.middle])
+		linkShapes(ordered[x.middle:x.end], ordered[y.middle:y.end])
 	})
 }
 
@@ -369,6 +379,7 @@ func linkNear(ctx context.Context, hashes []uint64, fn func(a, b int)) error {
 		return ctx.Err()
 	}
 	const buckets = 1 << 16
+	const denseBucketSize = 64
 	order := make([]int, len(hashes))
 	sorted := make([]uint64, len(hashes)) // hashes in bucket order, read contiguously
 	start := make([]int, buckets+1)
@@ -398,8 +409,26 @@ func linkNear(ctx context.Context, hashes []uint64, fn func(a, b int)) error {
 						return err
 					}
 				}
-				for x := start[k]; x < start[k+1]; x++ {
-					for y := x + 1; y < start[k+1]; y++ {
+				first, end := start[k], start[k+1]
+				dense := end-first >= denseBucketSize
+				if dense {
+					// A dense bucket can share earlier bytes as well. If no
+					// pair can have this bucket as its first match, skip it.
+					var varying uint64
+					for _, h := range sorted[first+1 : end] {
+						varying |= h ^ sorted[first]
+					}
+					if !firstHashBytePair(varying, p, q) {
+						continue
+					}
+				}
+				for x := first; x+1 < end; x++ {
+					if dense && (x-first)%denseBucketSize == 0 {
+						if err := ctx.Err(); err != nil {
+							return err
+						}
+					}
+					for y := x + 1; y < end; y++ {
 						difference := sorted[x] ^ sorted[y]
 						if bits.OnesCount64(difference) <= nearBits && firstHashBytePair(difference, p, q) {
 							fn(order[x], order[y])

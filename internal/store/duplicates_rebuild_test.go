@@ -22,7 +22,8 @@ func TestDuplicateRebuildPreservesEveryFieldAndTheReadSnapshot(t *testing.T) {
 			(6, 'f', 'photo', '.jpg', 600, 66, 2000, 1000, 1, -1, NULL, 'file', NULL, NULL, 1),
 			(7, 'g', 'photo', '.jpg', 700, 77, 2000, 1000, 1, -1, NULL, 'file', NULL, NULL, 0),
 			(8, 'h', 'photo', '.jpg', 800, 88, 2000, 1000, 1, 0, NULL, 'file', NULL, NULL, 0),
-			(9, 'i', 'photo', '.png', 900, 99, 2000, 1000, 2, 1, NULL, 'exif', NULL, 2, 0);
+			(9, 'i', 'photo', '.png', 900, 99, 2000, 1000, 2, 1, NULL, 'exif', NULL, 2, 0),
+			(10, 'fileless', 'photo', '.jpg', 1000, 110, 2000, 1000, 1, -1, NULL, 'file', NULL, NULL, 0);
 			INSERT INTO files(asset_id, source_id, path, size, mtime) VALUES
 			(1, 1, 'C:\Photos\a-copy.jpg', 101, 9000000001), (1, 1, 'C:\Photos\a.jpg', 101, 4000000001),
 			(2, 1, 'C:\Photos\b.jpg', 202, 5000000001),

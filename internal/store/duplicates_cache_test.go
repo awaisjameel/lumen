@@ -150,6 +150,27 @@ func TestDuplicateCacheReusesAnUnchangedAnswer(t *testing.T) {
 	}
 }
 
+func TestDuplicateGroupsDropCopiesWhenTheirSourceIsRemoved(t *testing.T) {
+	st, ctx := duplicateCacheFixture(t), t.Context()
+	before, err := st.DuplicateGroups(ctx)
+	check(t, err)
+	backup, err := st.AddSource(ctx, `C:\Backup`)
+	check(t, err)
+	check(t, errOf(st.Ingest(ctx, []IngestItem{item(backup.ID, `C:\Backup\b.jpg`, "b")})))
+	added, err := st.DuplicateGroups(ctx)
+	check(t, err)
+	if len(added) != len(before)+1 || added[0].Kind != core.DuplicateExact || added[0].Items[0].ID != 2 ||
+		len(added[0].Items[0].Paths) != 2 || !added[0].Items[0].Best {
+		t.Fatalf("backup did not add an exact group for the copied photo: %+v", added)
+	}
+	check(t, st.RemoveSource(ctx, backup.ID))
+	removed, err := st.DuplicateGroups(ctx)
+	check(t, err)
+	if !reflect.DeepEqual(removed, before) {
+		t.Fatalf("after source removal = %+v, want %+v", removed, before)
+	}
+}
+
 func TestDuplicateCacheDoesNotExposeItsSlicesToCallers(t *testing.T) {
 	st := duplicateCacheFixture(t)
 	want := freshDuplicateGroups(t, st)

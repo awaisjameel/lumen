@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"math/bits"
 	"math/rand/v2"
 	"testing"
@@ -127,9 +128,15 @@ func TestLinkNearFindsEveryNearPair(t *testing.T) {
 
 func TestLinkNearVisitsEachNearPairOnce(t *testing.T) {
 	photos := randomPhotos(200)
-	hashes := make([]uint64, len(photos))
+	const dense = 256
+	hashes := make([]uint64, len(photos)+dense)
 	for i, p := range photos {
 		hashes[i] = p.hash
+	}
+	// These distinct hashes share more than two bytes and sit beside unrelated
+	// hashes. The dense buckets still have to visit each canonical pair.
+	for i := range dense {
+		hashes[len(photos)+i] = uint64(i*7919)&0xffff | 0x5500000000000000
 	}
 	type pair struct{ a, b int }
 	visits := map[pair]int{}
@@ -144,6 +151,23 @@ func TestLinkNearVisitsEachNearPairOnce(t *testing.T) {
 				t.Fatalf("pair %d,%d visited %d times, want %d", i, j, got, want)
 			}
 		}
+	}
+}
+
+func TestLinkNearStopsDuringADenseBucketAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hashes := make([]uint64, 512)
+	for i := range hashes {
+		hashes[i] = uint64(i) << 16
+	}
+	visited := 0
+	err := linkNear(ctx, hashes, func(_, _ int) {
+		visited++
+		cancel()
+	})
+	if !errors.Is(err, context.Canceled) || visited < 1 || visited >= 64*len(hashes) {
+		t.Fatalf("visited %d pairs after cancelling during the first pair: %v", visited, err)
 	}
 }
 
