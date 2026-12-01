@@ -35,8 +35,7 @@ vi.mock('../bridge', async (importOriginal) => ({
       reads++
       return places()
     },
-    timeline: vi.fn().mockResolvedValue([{ day: '2026-10-01', count: 1 }]),
-    days: vi.fn().mockResolvedValue([{ day: '2026-10-01', items: [{ id: 4, w: 100, h: 100, t: 1 }] }]),
+    previewCollection: vi.fn().mockResolvedValue([{ day: '2026-10-01', id: 4, w: 100, h: 100, t: 1 }]),
   },
 }))
 
@@ -100,7 +99,7 @@ it('shows the place a place page sent to the map, with its preview open, once', 
   wrapper = mountInApp(PlacesView, { plugins: [router, createPinia()] })
   await flushPromises()
   expect(wrapper.get('#place-preview').text()).toContain('Paris')
-  expect(engine.timeline).toHaveBeenCalledWith({ filter: '', place: 2 }, expect.any(AbortSignal))
+  expect(engine.previewCollection).toHaveBeenCalledWith({ filter: '', place: 2 }, true, expect.any(AbortSignal))
   expect(Object.fromEntries(new URLSearchParams(router.fullPath.value.split('?')[1])).place).toBeUndefined()
 })
 
@@ -112,7 +111,7 @@ it('opens a visibility-checked preview, closes it on Escape and returns focus', 
   await trigger.trigger('click')
   await flushPromises()
   expect(document.activeElement).toBe(wrapper.get('#place-preview').element)
-  expect(engine.timeline).toHaveBeenCalledWith({ filter: '', place: 1 }, expect.any(AbortSignal))
+  expect(engine.previewCollection).toHaveBeenCalledWith({ filter: '', place: 1 }, true, expect.any(AbortSignal))
   expect(wrapper.get('button[aria-label="Open photo 4"] img').attributes('src')).toContain('4')
   expect(wrapper.get('#place-preview a').attributes('href')).toBe('/places/1')
   await wrapper.get('#place-preview').trigger('keydown', { key: 'Escape' })

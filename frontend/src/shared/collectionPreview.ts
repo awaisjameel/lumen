@@ -1,14 +1,12 @@
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import type { GridItem, View } from '../bridge'
+import type { CollectionPreviewItem, View } from '../bridge'
 import { engine, isCancelled } from '../bridge'
 import { onBlocksChanged } from './block'
 import { errorText } from './errors'
 
-export type PreviewItem = GridItem & { day: string }
-
 /** A small, on-demand sample from a collection's newest day, using visibility-checked reads. */
 export function useCollectionPreview(view: () => View) {
-  const items = shallowRef<PreviewItem[]>([])
+  const items = shallowRef<CollectionPreviewItem[]>([])
   const loading = ref(false)
   const error = ref('')
   let request: AbortController | undefined
@@ -33,12 +31,9 @@ export function useCollectionPreview(view: () => View) {
     loading.value = true
     error.value = ''
     try {
-      const scope = view()
-      const buckets = await engine.timeline(scope, signal)
-      const day = buckets[0]?.day
-      const days = day ? await engine.days(day, day, scope, signal) : []
+      const result = await engine.previewCollection(view(), true, signal)
       if (current !== revision) return
-      items.value = days.flatMap((d) => d.items.map((item) => ({ ...item, day: d.day }))).slice(0, 5)
+      items.value = result
       loaded = true
     } catch (e) {
       if (current === revision && !isCancelled(e)) error.value = errorText(e)

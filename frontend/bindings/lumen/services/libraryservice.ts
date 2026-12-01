@@ -352,6 +352,13 @@ export function PreviewAlbum(rule: core$0.AlbumRule): $CancellablePromise<core$0
 }
 
 /**
+ * PreviewCollection reads a cover sample or a preview from just the newest day.
+ */
+export function PreviewCollection(view: core$0.View, newestDayOnly: boolean): $CancellablePromise<core$0.CollectionPreviewItem[] | null> {
+    return $Call.ByID(2475801631, view, newestDayOnly);
+}
+
+/**
  * Progress returns the current indexing state.
  */
 export function Progress(): $CancellablePromise<core$0.Progress> {

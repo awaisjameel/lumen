@@ -62,6 +62,7 @@ export type {
     BlockRef,
     Changes,
     CityMatch,
+    CollectionPreviewItem,
     CompressionInput,
     CompressionJob,
     CompressionOptions,

@@ -382,6 +382,12 @@ type GridItem struct {
 	Files int    `json:"files,omitempty"`
 }
 
+// CollectionPreviewItem carries a small preview tile and its day in the grid.
+type CollectionPreviewItem struct {
+	GridItem
+	Day string `json:"day"`
+}
+
 // CoveredItem is a photo a block covers, as the Blocked screen's browser
 // lists it: its grid cell and the other photo-mode blocks that also hide it.
 type CoveredItem struct {

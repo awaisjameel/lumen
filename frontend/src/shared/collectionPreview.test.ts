@@ -10,10 +10,15 @@ import { mountInApp } from './testing'
 
 vi.mock('../bridge', async (importOriginal) => ({
   ...(await importOriginal<typeof Bridge>()),
-  engine: { timeline: vi.fn(), days: vi.fn() },
+  engine: { previewCollection: vi.fn() },
 }))
 let wrapper: ReturnType<typeof mountInApp> | undefined
-afterEach(() => wrapper?.unmount())
+afterEach(() => {
+  wrapper?.unmount()
+  vi.mocked(engine.previewCollection).mockReset()
+})
+
+const item = { day: '2026-10-01', id: 1, w: 100, h: 100, t: 1 }
 
 function mounted() {
   let sample: ReturnType<typeof useCollectionPreview> | undefined
@@ -30,33 +35,25 @@ function mounted() {
   return { sample, scope }
 }
 
-it('reads only the newest day on demand and keeps at most five distinct photo choices', async () => {
-  vi.mocked(engine.timeline).mockResolvedValue([
-    { day: '2026-10-01', count: 8 },
-    { day: '2026-09-01', count: 2 },
-  ])
-  vi.mocked(engine.days).mockResolvedValue([
-    { day: '2026-10-01', items: Array.from({ length: 8 }, (_, i) => ({ id: i + 1, w: 100, h: 100, t: 1 })) },
-  ])
+it('uses one on-demand read for the newest-day sample and retains the navigation dates', async () => {
+  const items = Array.from({ length: 5 }, (_, i) => ({ ...item, id: i + 1 }))
+  vi.mocked(engine.previewCollection).mockResolvedValue(items)
   const { sample } = mounted()
-  expect(engine.days).not.toHaveBeenCalled()
+  expect(engine.previewCollection).not.toHaveBeenCalled()
   await sample.load()
-  expect(engine.days).toHaveBeenCalledWith(
-    '2026-10-01',
-    '2026-10-01',
+  expect(engine.previewCollection).toHaveBeenCalledExactlyOnceWith(
     { filter: Filter.FilterAll, place: 1 },
+    true,
     expect.any(AbortSignal),
   )
-  expect(sample.items.value).toHaveLength(5)
-  expect(sample.items.value[0]?.day).toBe('2026-10-01')
+  expect(sample.items.value).toEqual(items)
   await sample.load()
-  expect(engine.days).toHaveBeenCalledTimes(1)
+  expect(engine.previewCollection).toHaveBeenCalledTimes(1)
 })
 
 it('drops an older response when its collection changes', async () => {
-  let finish: ((value: Bridge.DayItems[]) => void) | undefined
-  vi.mocked(engine.timeline).mockResolvedValue([{ day: '2026-10-01', count: 1 }])
-  vi.mocked(engine.days).mockImplementation(
+  let finish: ((value: Bridge.CollectionPreviewItem[]) => void) | undefined
+  vi.mocked(engine.previewCollection).mockImplementation(
     () =>
       new Promise((resolve) => {
         finish = resolve
@@ -67,15 +64,15 @@ it('drops an older response when its collection changes', async () => {
   await flushPromises()
   scope.value = { filter: Filter.FilterAll, place: 2 }
   await flushPromises()
-  finish?.([{ day: '2026-10-01', items: [{ id: 1, w: 100, h: 100, t: 1 }] }])
+  expect(vi.mocked(engine.previewCollection).mock.calls[0]?.[2]?.aborted).toBe(true)
+  finish?.([item])
   await pending
   expect(sample.items.value).toEqual([])
   expect(sample.loading.value).toBe(false)
 })
 
 it('clears private previews immediately when blocks change', async () => {
-  vi.mocked(engine.timeline).mockResolvedValue([{ day: '2026-10-01', count: 1 }])
-  vi.mocked(engine.days).mockResolvedValue([{ day: '2026-10-01', items: [{ id: 1, w: 100, h: 100, t: 1 }] }])
+  vi.mocked(engine.previewCollection).mockResolvedValue([item])
   const { sample } = mounted()
   await sample.load()
   expect(sample.items.value).toHaveLength(1)
@@ -84,13 +81,12 @@ it('clears private previews immediately when blocks change', async () => {
 })
 
 it('keeps a loaded mosaic when a card payload is replaced with the same scope', async () => {
-  vi.mocked(engine.timeline).mockResolvedValue([{ day: '2026-10-01', count: 1 }])
-  vi.mocked(engine.days).mockResolvedValue([{ day: '2026-10-01', items: [{ id: 1, w: 100, h: 100, t: 1 }] }])
+  vi.mocked(engine.previewCollection).mockResolvedValue([item])
   const { sample, scope } = mounted()
   await sample.load()
   scope.value = { filter: Filter.FilterAll, place: 1 }
   await flushPromises()
   expect(sample.items.value).toHaveLength(1)
   await sample.load()
-  expect(engine.days).toHaveBeenCalledTimes(1)
+  expect(engine.previewCollection).toHaveBeenCalledTimes(1)
 })

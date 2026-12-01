@@ -246,6 +246,8 @@ try {
   await s.guard('restart', async () => {
     const restarted = await lib(app.page, 'Event', event.id)
     s.check('automatic naming survives an application restart', !restarted.nameOverride, restarted)
+    // Bridge readiness precedes the shell and its navigation handlers.
+    await app.page.waitForSelector('aside.sidebar', { visible: true })
     await recovery(app.page, '/places', 'restart recovery')
     await go(app.page, '/settings/blocked')
     await app.page.waitForSelector('input[type="password"]', { visible: true })

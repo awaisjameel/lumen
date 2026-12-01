@@ -81,6 +81,7 @@ import type {
   AssetDetail as RawAssetDetail,
   AssetTag,
   Changes,
+  CollectionPreviewItem,
   CompressionInput,
   CompressionJob,
   CompressionOptions,
@@ -173,6 +174,7 @@ export {
   WaitReason,
 }
 export type {
+  CollectionPreviewItem,
   CityMatch,
   LibraryCounts,
   OriginalDate,
@@ -634,6 +636,12 @@ export const engine = {
       ...d,
       items: d.items ?? [],
     })),
+  previewCollection: async (
+    view: View,
+    newestDayOnly: boolean,
+    signal?: AbortSignal,
+  ): Promise<CollectionPreviewItem[]> =>
+    (await cancellable(LibraryService.PreviewCollection(view, newestDayOnly), signal)) ?? [],
   focus: (from: string, to: string): Promise<void> => LibraryService.Focus(from, to),
 
   /** Kept sidebar/caption totals; refresh after mutations and onLibraryChanged. */

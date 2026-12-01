@@ -4,11 +4,12 @@
 // before they arrive, it shows the collection's own cover, else its icon.
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { engine, isCancelled, thumbUrl } from '../bridge'
-import type { GridItem, View } from '../bridge'
+import type { CollectionPreviewItem, View } from '../bridge'
 import type { IconName } from '../design/icons'
 import Icon from './Icon.vue'
 import { onBlocksChanged } from './block'
 import { logError } from './errors'
+import { useLiveReload } from './liveReload'
 
 const props = defineProps<{
   /** Which photos the collection holds. */
@@ -18,65 +19,79 @@ const props = defineProps<{
   coverThumb?: number
   icon: IconName
 }>()
-/** How many photos the mosaic shows, as the design draws it. */
-const MOSAIC = 3
-
 const root = ref<HTMLElement | null>(null)
-const items = shallowRef<GridItem[]>([])
+const items = shallowRef<CollectionPreviewItem[]>([])
 let observer: IntersectionObserver | undefined
 let controller: AbortController | undefined
 let visible = false
+let dirty = true
 let revision = 0
 
-async function load() {
-  const mine = ++revision
+function invalidate() {
+  revision++
   controller?.abort()
-  items.value = []
-  if (!visible || props.count < 2) return
+  dirty = true
+}
+
+async function load() {
+  if (!visible || !dirty || props.count < 2) return
+  const mine = ++revision
+  dirty = false
   const request = new AbortController()
   controller = request
-  const view = props.view
   try {
-    const days = await engine.timeline(view, request.signal)
-    if (mine !== revision) return
-    const covers: GridItem[] = []
-    for (const day of days) {
-      const result = await engine.days(day.day, day.day, view, request.signal)
-      if (mine !== revision) return
-      covers.push(...result.flatMap((row) => row.items).slice(0, MOSAIC - covers.length))
-      if (covers.length === MOSAIC) break
-    }
+    const covers = await engine.previewCollection(props.view, false, request.signal)
     if (mine === revision) items.value = covers
   } catch (e) {
-    if (mine === revision && !isCancelled(e)) logError(e)
+    if (mine !== revision) return
+    dirty = true
+    if (!isCancelled(e)) logError(e)
+  } finally {
+    if (controller === request) controller = undefined
   }
 }
 
 onMounted(() => {
   if (!root.value || typeof IntersectionObserver === 'undefined') return
   observer = new IntersectionObserver((entries) => {
-    if (!entries.some((entry) => entry.isIntersecting)) return
-    visible = true
-    observer?.disconnect()
-    void load()
+    const entry = entries.at(-1)
+    if (!entry) return
+    visible = entry.isIntersecting
+    if (visible) void load()
   })
   observer.observe(root.value)
 })
 watch(
   () => [JSON.stringify(props.view), props.count, props.cover, props.coverThumb],
-  () => void load(),
+  () => {
+    invalidate()
+    items.value = []
+    void load()
+  },
+)
+// Dates and membership can change the secondary tiles with the same count and cover.
+useLiveReload(
+  async () => {
+    invalidate()
+    await load()
+  },
+  (c) =>
+    props.count > 1 &&
+    (visible || !dirty) &&
+    (c.assets ||
+      c.thumbs ||
+      (c.tags && (Boolean(props.view.tag) || Boolean(props.view.album))) ||
+      (c.people && (Boolean(props.view.person) || Boolean(props.view.album)))),
 )
 // A block can hide any photo shown here: they go at once, before the
 // collection is read again and its new count or cover loads them afresh.
 const stopBlocks = onBlocksChanged(() => {
-  revision++
-  controller?.abort()
+  invalidate()
   items.value = []
   return Promise.resolve()
 })
 onBeforeUnmount(() => {
-  revision++
-  controller?.abort()
+  invalidate()
   observer?.disconnect()
   stopBlocks()
 })
