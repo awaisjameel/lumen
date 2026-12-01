@@ -87,6 +87,32 @@ func TestVideoPipeline(t *testing.T) {
 	if converted.Len() == 0 {
 		t.Fatal("empty converted video")
 	}
+	t.Run("explicit audio is validated by the playback probe", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		// FFprobe leaves the latest command in the report, so a second,
+		// streams-only probe would hide the playback probe with its format data.
+		t.Setenv("FFREPORT", "file=probe.log:level=32")
+		convert, err := d.ConvertMP4(t.Context(), src, 2000, 1)
+		if err != nil || convert == nil {
+			t.Fatalf("prepare conversion with audio stream 1: %v", err)
+		}
+		report, err := os.ReadFile(filepath.Join(dir, "probe.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, command, found := strings.Cut(strings.ReplaceAll(string(report), "\r\n", "\n"), "Command line:\n")
+		line, _, _ := strings.Cut(command, "\n")
+		if !found || !strings.Contains(line, "-show_format -show_streams") {
+			t.Fatalf("last probe was not the playback probe: %q", line)
+		}
+		for _, index := range []int{0, 2} {
+			convert, err := d.ConvertMP4(t.Context(), src, 2000, index)
+			if convert != nil || !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("prepare conversion with non-audio stream %d: %v", index, err)
+			}
+		}
+	})
 	out := filepath.Join(t.TempDir(), "converted.mp4")
 	if err := os.WriteFile(out, converted.Bytes(), 0o600); err != nil {
 		t.Fatal(err)

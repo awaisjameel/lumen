@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-
-	"lumen/internal/core"
 )
 
 // ConvertMP4 prepares converting a video to fragmented H.264/AAC MP4 while
@@ -19,15 +17,12 @@ func (d Decoders) ConvertMP4(ctx context.Context, path string, at int64, audio i
 	if d.FFmpeg == "" || d.FFprobe == "" {
 		return nil, ErrUnsupported
 	}
-	v, err := d.probe(ctx, path)
+	v, err := d.probeForAudio(ctx, path, audio)
 	if err != nil {
 		return nil, err
 	}
 	audioMap := "0:a:0?"
 	if audio >= 0 {
-		if _, err := d.track(ctx, path, audio, core.TrackAudio); err != nil {
-			return nil, err
-		}
 		audioMap = "0:" + strconv.Itoa(audio)
 	}
 	at = max(0, at)
