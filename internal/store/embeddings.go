@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -78,7 +80,8 @@ func (s *Store) SaveEmbeddingVersions(ctx context.Context, model string, version
 			return err
 		}
 		defer job.Close()
-		var tagged []int64 // photos whose tags changed: some may now be screenshots or documents
+		// OCR still reconciles every saved asset, including those with unchanged tags.
+		var tagged []int64
 		for _, r := range rs {
 			if r.Err == "" && !r.Skipped {
 				if _, err := emb.ExecContext(ctx, r.AssetID, model, r.Scale, int8Bytes(r.Vec)); err != nil {
@@ -164,26 +167,53 @@ func (s *Store) ReplaceAITags(ctx context.Context, sets []AssetTagSet) error {
 }
 
 // aiTagStmts replaces one asset's AI tags inside a transaction.
-type aiTagStmts struct{ del, add *sql.Stmt }
+type aiTagStmts struct{ del, upsert *sql.Stmt }
+
+const aiTagWriteBatch = 16
 
 func prepareAITags(ctx context.Context, tx *sql.Tx) (*aiTagStmts, error) {
-	del, err := tx.PrepareContext(ctx, "DELETE FROM asset_tags WHERE asset_id = ? AND source = 'ai'")
+	del, err := tx.PrepareContext(ctx, `DELETE FROM asset_tags WHERE asset_id = ? AND source = 'ai'
+		AND tag_id NOT IN (SELECT value FROM json_each(?))`)
 	if err != nil {
 		return nil, err
 	}
-	add, err := prepareAddAI(ctx, tx) // on failure the transaction ends, closing del
+	upsert, err := tx.PrepareContext(ctx, `WITH desired(tag_id, score) AS (VALUES (?, ?)`+strings.Repeat(", (?, ?)", aiTagWriteBatch-1)+`)
+		INSERT INTO asset_tags (asset_id, tag_id, source, score)
+		SELECT ?, t.id, 'ai', desired.score FROM desired JOIN tags t ON t.id = desired.tag_id WHERE 1
+		ON CONFLICT (asset_id, tag_id) DO UPDATE SET score = excluded.score
+		WHERE asset_tags.source = 'ai' AND asset_tags.score IS NOT excluded.score`)
 	if err != nil {
+		// The transaction closes del on rollback.
 		return nil, err
 	}
-	return &aiTagStmts{del: del, add: add}, nil
+	return &aiTagStmts{del: del, upsert: upsert}, nil
 }
 
 func (a *aiTagStmts) set(ctx context.Context, assetID int64, tags []TagScore) error {
-	if _, err := a.del.ExecContext(ctx, assetID); err != nil {
+	ids := make([]int64, 0, len(tags))
+	scores := make(map[int64]float32, len(tags))
+	for _, tag := range tags {
+		if _, seen := scores[tag.TagID]; !seen {
+			// The first score wins, as when inserting a complete replacement.
+			ids = append(ids, tag.TagID)
+			scores[tag.TagID] = tag.Score
+		}
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
 		return err
 	}
-	for _, t := range tags {
-		if _, err := a.add.ExecContext(ctx, assetID, t.TagID, t.Score); err != nil {
+	if _, err := a.del.ExecContext(ctx, assetID, string(list)); err != nil {
+		return err
+	}
+	// Reuse one statement for a whole transaction. NULL padding matches no tag.
+	for lo := 0; lo < len(ids); lo += aiTagWriteBatch {
+		var args [2*aiTagWriteBatch + 1]any
+		for i, id := range ids[lo:min(lo+aiTagWriteBatch, len(ids))] {
+			args[2*i], args[2*i+1] = id, scores[id]
+		}
+		args[len(args)-1] = assetID
+		if _, err := a.upsert.ExecContext(ctx, args[:]...); err != nil {
 			return err
 		}
 	}
@@ -192,7 +222,7 @@ func (a *aiTagStmts) set(ctx context.Context, assetID int64, tags []TagScore) er
 
 func (a *aiTagStmts) close() {
 	_ = a.del.Close()
-	_ = a.add.Close()
+	_ = a.upsert.Close()
 }
 
 // prepareAddAI inserts an AI tag (asset, tag, score) unless the user already
