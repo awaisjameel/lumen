@@ -63,6 +63,12 @@ type ffprobeOutput struct {
 
 // probe reads a video's streams and tags with ffprobe.
 func (d Decoders) probe(ctx context.Context, path string) (videoInfo, error) {
+	return d.probeForAudio(ctx, path, -1)
+}
+
+// probeForAudio validates an explicit playback stream against the same probe
+// that supplies the video's dimensions and duration.
+func (d Decoders) probeForAudio(ctx context.Context, path string, audio int) (videoInfo, error) {
 	if d.FFprobe == "" {
 		return videoInfo{}, ErrUnsupported
 	}
@@ -77,7 +83,16 @@ func (d Decoders) probe(ctx context.Context, path string) (videoInfo, error) {
 	if err := json.Unmarshal(out.Bytes(), &p); err != nil {
 		return videoInfo{}, fmt.Errorf("ffprobe: %w", err)
 	}
-	return parseProbe(p, time.Now())
+	v, err := parseProbe(p, time.Now())
+	if err != nil || audio < 0 {
+		return v, err
+	}
+	for _, s := range p.Streams {
+		if s.Index == audio && core.TrackKind(s.CodecType) == core.TrackAudio {
+			return v, nil
+		}
+	}
+	return videoInfo{}, ErrUnsupported
 }
 
 // parseProbe turns ffprobe's output into videoInfo. A file without a
