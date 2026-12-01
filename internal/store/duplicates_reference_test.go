@@ -18,7 +18,7 @@ type duplicateCandidate struct {
 }
 
 func (c duplicateCandidate) key() duplicateKey {
-	return duplicateKey{id: c.ID, width: c.Width, height: c.Height, ext: c.Ext, hash: c.hash, copies: c.copies > 1, hashed: c.hashed}
+	return duplicateKey{id: c.ID, width: c.Width, height: c.Height, hash: c.hash, copies: c.copies > 1, hashed: c.hashed, raw: isRaw(c.Ext)}
 }
 
 func groupCandidates(ctx context.Context, candidates []duplicateCandidate) ([]core.DuplicateGroup, error) {

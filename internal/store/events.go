@@ -17,8 +17,6 @@ import (
 
 type eventAsset struct {
 	id, at, place int64
-	thumb         int
-	video         bool
 	lat, lon      sql.NullFloat64
 }
 
@@ -310,7 +308,7 @@ func groupEvents(ctx context.Context, tx *sql.Tx, gapHours int, window *[2]int64
 	defer rows.Close()
 	split := eventSplitter{gap: int64(gapHours) * 3600}
 	var current core.Event
-	var placeCounts map[int64]int
+	placeCounts := make(map[int64]int)
 	var pinnedAt int64 // the newest pin the event holds
 	var customName string
 	var blocked bool // the event holds a photo of a label-mode event block
@@ -333,15 +331,17 @@ func groupEvents(ctx context.Context, tx *sql.Tx, gapHours int, window *[2]int64
 		out = append(out, current)
 		pins = append(pins, pinnedAt)
 	}
+	// Reuse scan destinations and read SQLite integers without per-row conversions.
+	var a eventAsset
+	var thumb, video int64
 	for rows.Next() {
-		var a eventAsset
-		if err := rows.Scan(&a.id, &a.at, &a.lat, &a.lon, &a.place, &a.thumb, &a.video); err != nil {
+		if err := rows.Scan(&a.id, &a.at, &a.lat, &a.lon, &a.place, &thumb, &video); err != nil {
 			return nil, err
 		}
 		if split.next(a) {
 			finish()
 			current = core.Event{ID: a.id, FirstID: a.id, StartAt: a.at}
-			placeCounts = map[int64]int{}
+			clear(placeCounts)
 			pinnedAt, customName, blocked = 0, "", false
 		}
 		// The event shows the name of its earliest photo that has one (the
@@ -361,11 +361,11 @@ func groupEvents(ctx context.Context, tx *sql.Tx, gapHours int, window *[2]int64
 		}
 		current.LastID, current.EndAt = a.id, a.at
 		current.Count++
-		if a.video {
+		if video != 0 {
 			current.Videos++
 		}
-		if a.thumb > 0 {
-			current.Cover, current.CoverThumb = a.id, a.thumb
+		if thumb > 0 {
+			current.Cover, current.CoverThumb = a.id, int(thumb)
 		}
 		if _, named := places[a.place]; named {
 			placeCounts[a.place]++
@@ -466,6 +466,9 @@ func locationJump(a, b eventAsset) bool {
 	if !a.lat.Valid || !a.lon.Valid || !b.lat.Valid || !b.lon.Valid {
 		return false
 	}
+	if a.lat.Float64 == b.lat.Float64 && a.lon.Float64 == b.lon.Float64 {
+		return false
+	}
 	x := math.Sin((b.lat.Float64 - a.lat.Float64) * math.Pi / 360)
 	y := math.Sin((b.lon.Float64 - a.lon.Float64) * math.Pi / 360)
 	h := x*x + math.Cos(a.lat.Float64*math.Pi/180)*math.Cos(b.lat.Float64*math.Pi/180)*y*y
@@ -475,7 +478,9 @@ func locationJump(a, b eventAsset) bool {
 func eventName(place string, start, end int64) string {
 	a, b := time.Unix(start, 0).UTC(), time.Unix(end, 0).UTC()
 	date := a.Format("2 Jan 2006")
-	if a.Format(time.DateOnly) != b.Format(time.DateOnly) {
+	startYear, startMonth, startDay := a.Date()
+	endYear, endMonth, endDay := b.Date()
+	if startYear != endYear || startMonth != endMonth || startDay != endDay {
 		date += " – " + b.Format("2 Jan 2006")
 	}
 	if place != "" {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -37,6 +38,21 @@ func BenchmarkDuplicateOrdinaryHashes(b *testing.B) {
 	}
 }
 
+func BenchmarkDuplicateDenseHashes(b *testing.B) {
+	photos := identicalDuplicatePhotos(4096)
+	for i := range photos {
+		photos[i].hash = uint64(i*7919) & 0xffff
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		groups, err := groupCandidates(b.Context(), photos)
+		mustBench(b, err)
+		if len(groups) != 1 || len(groups[0].Items) != len(photos) {
+			b.Fatalf("got %d groups, want one with %d photos", len(groups), len(photos))
+		}
+	}
+}
+
 func seedDuplicateBenchmark(ctx context.Context, b *testing.B, st *Store) {
 	b.Helper()
 	mustBench(b, st.tx(ctx, func(tx *sql.Tx) error {
@@ -68,4 +84,59 @@ func BenchmarkDuplicateUnchangedLibrary(b *testing.B) {
 	for b.Loop() {
 		mustBench(b, errOf(st.DuplicateGroups(b.Context())))
 	}
+}
+
+func BenchmarkDuplicateRebuildStages(b *testing.B) {
+	st, err := Open(filepath.Join(b.TempDir(), "library.db"))
+	mustBench(b, err)
+	b.Cleanup(func() { mustBench(b, st.Close()) })
+	ctx := b.Context()
+	seedDuplicateBenchmark(ctx, b, st)
+	var candidates []duplicateKey
+	read := func() error {
+		return st.read(ctx, func(tx *sql.Tx) error {
+			var err error
+			candidates, err = duplicateCandidates(ctx, tx)
+			return err
+		})
+	}
+	mustBench(b, read())
+	item := func(i int) core.DuplicateItem { return candidates[i].item() }
+	groups, err := groupDuplicates(ctx, candidates, item)
+	mustBench(b, err)
+	hydrate := func() error {
+		return st.read(ctx, func(tx *sql.Tx) error {
+			return duplicatePaths(ctx, tx, groups)
+		})
+	}
+	b.Run("candidates", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			mustBench(b, read())
+		}
+	})
+	b.Run("link", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			mustBench(b, errOf(groupDuplicates(ctx, candidates, item)))
+		}
+	})
+	b.Run("hydrate", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			mustBench(b, hydrate())
+		}
+	})
+	b.Run("payload", func(b *testing.B) {
+		mustBench(b, hydrate())
+		sortDuplicateGroups(groups)
+		markBest(groups)
+		b.ReportAllocs()
+		var payload []byte
+		for b.Loop() {
+			payload, err = json.Marshal(groups)
+			mustBench(b, err)
+		}
+		b.ReportMetric(float64(len(payload)), "payload_B")
+	})
 }
