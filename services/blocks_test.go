@@ -559,6 +559,25 @@ func TestLockedBlockedItemsAnswerWithTheCodeTheScreenRelocksOn(t *testing.T) {
 	}
 }
 
+func TestBlockedItemsPageChecksThePINBeforeServingThePageOrCheckingTheCursor(t *testing.T) {
+	ctx := t.Context()
+	s, _, block := coveredLibrary(t)
+	if _, err := s.BlockedItemsPage(ctx, block, nil); codeOf(t, err) != CodeBlocksLocked {
+		t.Fatalf("the first page did not require the PIN: %v", err)
+	}
+	if err := s.UnlockBlocks(ctx, "123456"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.BlockedItemsPage(ctx, block, nil)
+	if err != nil || len(page.Items) != 2 || page.Next != nil {
+		t.Fatalf("unlocked page = %+v, %v", page, err)
+	}
+	s.LockBlocks()
+	if _, err := s.BlockedItemsPage(ctx, block, &core.CoverageCursor{BlockID: block}); codeOf(t, err) != CodeBlocksLocked {
+		t.Fatalf("checked the cursor before honouring the lock: %v", err)
+	}
+}
+
 func TestBrowsingCoveredPhotosKeepsTheUnlockOpenUntilTheIdleTimeout(t *testing.T) {
 	ctx := t.Context()
 	s, _, block := coveredLibrary(t)

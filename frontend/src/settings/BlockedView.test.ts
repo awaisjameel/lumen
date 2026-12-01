@@ -114,7 +114,7 @@ beforeEach(() => {
   vi.mocked(engine.unblock).mockReset().mockResolvedValue(77)
   vi.mocked(engine.undoUnblock).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.resetBlockPIN).mockReset().mockResolvedValue(undefined)
-  vi.mocked(engine.blockedItems).mockReset().mockResolvedValue([])
+  vi.mocked(engine.blockedItems).mockReset().mockResolvedValue({ items: [], next: null })
   vi.mocked(engine.trashCovered).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.restoreAssets).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.asset).mockReset().mockResolvedValue(photoDetail(1))
@@ -379,7 +379,7 @@ function giveTheGridASize() {
 async function browsing(items: CoveredItem[], blocks = [privateBlock]) {
   giveTheGridASize()
   vi.mocked(engine.blocks).mockResolvedValue(blocks)
-  vi.mocked(engine.blockedItems).mockResolvedValue(items)
+  vi.mocked(engine.blockedItems).mockResolvedValue({ items, next: null })
   wrapper = mountView()
   await flushPromises()
   await wrapper.get('input').setValue('123456')
@@ -412,7 +412,7 @@ it('offers the covered photos only once the PIN has unlocked the screen', async 
 
 it('lists the photos of the block that Show photos opens', async () => {
   const view = await browsing([covered(1), covered(2)])
-  expect(engine.blockedItems).toHaveBeenCalledExactlyOnceWith(privateBlock.id)
+  expect(engine.blockedItems).toHaveBeenCalledExactlyOnceWith(privateBlock.id, null, expect.any(AbortSignal))
   expect(view.text()).toContain(t('covered.title', { name: 'Private name' }))
   expect(view.text()).toContain(t('covered.count', { n: 2 }))
   expect(cells().map((c) => c.find('img').attributes('src'))).toEqual([

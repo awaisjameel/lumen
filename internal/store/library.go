@@ -187,10 +187,14 @@ func (s *Store) trashDayItems(ctx context.Context, from, to time.Time, v core.Vi
 
 // viewOrder is the order a view's grid shows its assets in.
 func viewOrder(v core.View) string {
+	return viewDateColumn(v) + " DESC, id DESC"
+}
+
+func viewDateColumn(v core.View) string {
 	if trashView(v) {
-		return "trashed_at DESC, id DESC"
+		return "trashed_at"
 	}
-	return "taken_at DESC, id DESC"
+	return "taken_at"
 }
 
 // viewSQL is the WHERE clause (and its arguments) selecting a view's assets.

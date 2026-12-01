@@ -44,6 +44,7 @@ vi.mock('../bridge', async (importOriginal) => ({
     setPaused: vi.fn(),
     counts: vi.fn(),
     selection: vi.fn(),
+    selectionRange: vi.fn(),
     validateSelection: vi.fn(),
   },
   onLibraryChanged: vi.fn(),
@@ -276,29 +277,47 @@ it('reads every id of the view once, then asks only whether membership changed',
     .mockReset()
     .mockResolvedValue({ ids: [1, 2, 3, 4], revision: 7 })
   vi.mocked(engine.validateSelection).mockReset().mockResolvedValue(undefined)
-  await lib.selectItems({ day, id: 1 }, false, false)
-  await lib.selectItems({ day, id: 3 }, false, true)
-  await lib.selectItems({ day, id: 4 }, false, true)
+  await lib.selectAllResults()
+  await lib.selectAllResults()
   expect(engine.selection).toHaveBeenCalledTimes(1)
   expect(engine.validateSelection).toHaveBeenCalledExactlyOnceWith({ ids: [1, 2, 3, 4], revision: 7 })
   expect([...lib.selectedIDs]).toEqual([1, 2, 3, 4])
 
-  // A photo left the view: the range is taken from what is there now.
+  // A photo left the view. Select all resolves current membership.
   vi.mocked(engine.validateSelection).mockRejectedValueOnce(
     new Error('changed', { cause: { code: ErrorCode.SelectionChanged } }),
   )
   vi.mocked(engine.selection).mockResolvedValueOnce({ ids: [1, 3, 4], revision: 8 })
-  await lib.selectItems({ day, id: 3 }, false, true)
+  await lib.selectAllResults()
   expect(engine.selection).toHaveBeenCalledTimes(2)
-  expect([...lib.selectedIDs]).toEqual([1, 3])
-  expect(lib.selectionSnapshot).toEqual({ ids: [1, 3], revision: 8 })
+  expect([...lib.selectedIDs]).toEqual([1, 3, 4])
+  expect(lib.selectionSnapshot).toEqual({ ids: [1, 3, 4], revision: 8 })
 
   // Any other failure of the check is reported, and nothing is selected by guesswork.
   vi.mocked(engine.validateSelection).mockRejectedValueOnce(new Error('the database could not be read'))
-  await lib.selectItems({ day, id: 4 }, false, true)
+  await lib.selectAllResults()
   expect(engine.selection).toHaveBeenCalledTimes(2)
   expect(reportError).toHaveBeenCalledOnce()
-  expect([...lib.selectedIDs]).toEqual([1, 3])
+  expect([...lib.selectedIDs]).toEqual([1, 3, 4])
+})
+
+it('resolves only the Shift range in the timeline and ignores a superseded range', async () => {
+  const lib = useLibrary()
+  const pending = deferred<Selection>()
+  vi.mocked(engine.selection).mockClear()
+  vi.mocked(engine.selectionRange)
+    .mockReset()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ ids: [3, 2, 1], revision: 8 })
+  await lib.selectItems({ day, id: 1 }, false, false)
+  const older = lib.selectItems({ day, id: 4 }, false, true)
+  await lib.selectItems({ day, id: 3 }, false, true)
+  pending.resolve({ ids: [4, 3, 2, 1], revision: 7 })
+  await older
+  expect(engine.selectionRange).toHaveBeenLastCalledWith({ filter: Filter.FilterAll }, 1, 3)
+  expect(engine.selection).not.toHaveBeenCalled()
+  expect([...lib.selectedIDs]).toEqual([3, 2, 1])
+  expect(lib.selectionSnapshot).toEqual({ ids: [3, 2, 1], revision: 8 })
 })
 
 it('keeps the visible selection when an older select-all request finishes', async () => {

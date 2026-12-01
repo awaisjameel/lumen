@@ -85,6 +85,13 @@ export function BlockedItems(blockID: number): $CancellablePromise<core$0.Covere
 }
 
 /**
+ * BlockedItemsPage pages the Blocked browser under the same PIN gate.
+ */
+export function BlockedItemsPage(blockID: number, after: core$0.CoverageCursor | null): $CancellablePromise<core$0.CoveragePage> {
+    return $Call.ByID(2132690318, blockID, after);
+}
+
+/**
  * Blocks lists the user's visibility rules after PIN unlock.
  */
 export function Blocks(): $CancellablePromise<core$0.Block[] | null> {
@@ -478,6 +485,13 @@ export function SaveAlbum(edit: core$0.AlbumEdit): $CancellablePromise<core$0.Al
  */
 export function Selection(view: core$0.View, ids: number[] | null, search: boolean): $CancellablePromise<core$0.Selection> {
     return $Call.ByID(1651945517, view, ids, search);
+}
+
+/**
+ * SelectionRange resolves just the inclusive range in the supplied timeline view.
+ */
+export function SelectionRange(view: core$0.View, $from: number, to: number): $CancellablePromise<core$0.Selection> {
+    return $Call.ByID(2946056410, view, $from, to);
 }
 
 /**

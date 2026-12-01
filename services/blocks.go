@@ -271,6 +271,16 @@ func (s *LibraryService) BlockedItems(ctx context.Context, blockID int64) ([]cor
 	return s.store.BlockCoverage(ctx, blockID)
 }
 
+// BlockedItemsPage pages the Blocked browser under the same PIN gate.
+func (s *LibraryService) BlockedItemsPage(ctx context.Context, blockID int64, after *core.CoverageCursor) (core.CoveragePage, error) {
+	s.blocked.Lock()
+	defer s.blocked.Unlock()
+	if !s.unlockedNow() {
+		return core.CoveragePage{}, ErrBlockLocked
+	}
+	return s.store.BlockCoveragePage(ctx, blockID, after)
+}
+
 // TrashCovered moves photos a block covers to the Trash, from the Blocked
 // screen's browser; it needs the PIN unlock. Like TrashAssets, it leaves the
 // files where they are.

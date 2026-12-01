@@ -69,6 +69,7 @@ import type {
   BatchOutcome,
   Block,
   BlockChange,
+  CoverageCursor,
   CoveredItem as RawCoveredItem,
   OrganiseMove,
   OrganisePlan as RawOrganisePlan,
@@ -254,7 +255,12 @@ export type DiskDeletion = NonNullLists<RawDiskDeletion, 'kept'>
 /** Trashed assets and how many files they have: what Delete from disk asks the user to confirm. */
 export type TrashSelection = NonNullLists<RawTrashSelection, 'assets'>
 /** A photo a block covers, with the other blocks that also hide it. */
+export type { CoverageCursor }
 export type CoveredItem = NonNullLists<RawCoveredItem, 'hiddenBy'>
+export interface CoveragePage {
+  items: CoveredItem[]
+  next: CoverageCursor | null
+}
 /** What a file says about itself, with the audio and subtitle tracks it has. */
 export type MediaInspection = NonNullLists<RawMediaInspection, 'tracks'>
 /** Resolved ids and the library revision they were resolved at. */
@@ -587,6 +593,10 @@ export const engine = {
     const result = await LibraryService.Selection(view, ids, search)
     return { ...result, ids: result.ids ?? [] }
   },
+  selectionRange: async (view: View, from: number, to: number): Promise<Selection> => {
+    const result = await LibraryService.SelectionRange(view, from, to)
+    return { ...result, ids: result.ids ?? [] }
+  },
   // Store.ValidateSelection admits only the revision; resolved IDs remain with their UI owner.
   validateSelection: (sel: Selection): Promise<void> =>
     LibraryService.ValidateSelection({ ids: [], revision: sel.revision }),
@@ -788,8 +798,10 @@ export const engine = {
   blockFace: (faceID: number, mode: BlockMode, lookalikes: boolean): Promise<BlockChange> =>
     LibraryService.BlockFace(faceID, mode, lookalikes),
   /** The photos a block covers (needs the PIN unlock). */
-  blockedItems: async (blockID: number): Promise<CoveredItem[]> =>
-    ((await LibraryService.BlockedItems(blockID)) ?? []).map((it) => ({ ...it, hiddenBy: it.hiddenBy ?? [] })),
+  blockedItems: async (blockID: number, after: CoverageCursor | null, signal?: AbortSignal): Promise<CoveragePage> => {
+    const { items, next } = await cancellable(LibraryService.BlockedItemsPage(blockID, after), signal)
+    return { items: (items ?? []).map((it) => ({ ...it, hiddenBy: it.hiddenBy ?? [] })), next }
+  },
   trashCovered: (ids: number[]): Promise<void> => LibraryService.TrashCovered(ids),
   /** Recycles the listed files of an asset, keeping keep: the extra files of exact copies. */
   deleteCopies: async (assetID: number, keep: string, recycle: string[]): Promise<DiskDeletion> => {

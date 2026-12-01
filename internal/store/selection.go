@@ -14,6 +14,15 @@ var ErrSelectionChanged = errors.New("the selection changed; select the results 
 
 // Selection resolves stable visible IDs and their membership revision.
 func (s *Store) Selection(ctx context.Context, view core.View, ids []int64, search bool) (core.Selection, error) {
+	return s.resolveSelection(ctx, view, ids, search, nil)
+}
+
+// SelectionRange resolves the inclusive range between two visible timeline assets.
+func (s *Store) SelectionRange(ctx context.Context, view core.View, from, to int64) (core.Selection, error) {
+	return s.resolveSelection(ctx, view, nil, false, &[2]int64{from, to})
+}
+
+func (s *Store) resolveSelection(ctx context.Context, view core.View, ids []int64, search bool, endpoints *[2]int64) (core.Selection, error) {
 	var before int64
 	if err := s.r.QueryRowContext(ctx, selectionRevisionSQL).Scan(&before); err != nil {
 		return core.Selection{}, err
@@ -47,10 +56,37 @@ func (s *Store) Selection(ctx context.Context, view core.View, ids []int64, sear
 			return ErrSelectionChanged
 		}
 		var err error
+		if endpoints != nil {
+			sel.IDs, err = rangeIDs(ctx, tx, viewDateColumn(view), order, where, args, *endpoints)
+			return err
+		}
 		sel.IDs, err = queryAll(ctx, tx, scanID, "SELECT id FROM assets WHERE "+where+" ORDER BY "+order, args...)
 		return err
 	})
 	return sel, err
+}
+
+func rangeIDs(ctx context.Context, tx *sql.Tx, date, order, where string, args []any, endpoints [2]int64) ([]int64, error) {
+	type endpoint struct{ date, id int64 }
+	bounds, err := queryAll(ctx, tx, func(r *sql.Rows) (p endpoint, err error) {
+		err = r.Scan(&p.date, &p.id)
+		return p, err
+	}, "SELECT "+date+", id FROM assets WHERE "+where+" AND id IN (?, ?) ORDER BY "+order,
+		append(args, endpoints[0], endpoints[1])...)
+	if err != nil || len(bounds) == 0 {
+		return nil, err
+	}
+	if endpoints[0] == endpoints[1] {
+		return []int64{endpoints[0]}, nil
+	}
+	if len(bounds) != 2 {
+		return nil, nil
+	}
+	start, end := bounds[1], bounds[0]
+	key := "(" + date + ", id)"
+	return queryAll(ctx, tx, scanID,
+		"SELECT id FROM assets WHERE "+where+" AND "+key+" >= (?, ?) AND "+key+" <= (?, ?) ORDER BY "+order,
+		append(args, start.date, start.id, end.date, end.id)...)
 }
 
 // ValidateSelection rejects stale query selections before batch admission.

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { BlockKind, BlockMode, engine, ErrorCode } from '../bridge'
 import type * as Bridge from '../bridge'
-import type { Block, CoveredItem } from '../bridge'
+import type { Block, CoveragePage, CoveredItem } from '../bridge'
 import { confirm } from '../shared/confirm'
 import { ERROR_NOTIFICATION } from '../shared/errors'
 import { recordNotifications } from '../shared/testing'
@@ -30,6 +30,8 @@ const block = (id: number): Block => ({
   face: { ...faceFixture, id: 0 },
 })
 const item = (id: number): CoveredItem => ({ id, w: 4, h: 3, t: 1, hiddenBy: [] })
+const page = (...ids: number[]): CoveragePage => ({ items: ids.map(item), next: null })
+const cursor = { blockId: 5, takenAt: 100, id: 2, revision: 7 }
 const locked = () => new Error('locked', { cause: { code: ErrorCode.BlocksLocked } })
 
 let notifications: RecordedNotifications
@@ -43,7 +45,7 @@ beforeEach(() => {
   hooks.failed.mockReset()
   vi.mocked(engine.blockedItems)
     .mockReset()
-    .mockResolvedValue([item(1), item(2), item(3)])
+    .mockResolvedValue(page(1, 2, 3))
   vi.mocked(engine.trashCovered).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.restoreAssets).mockReset().mockResolvedValue(undefined)
   vi.mocked(confirm).mockReset().mockResolvedValue(true)
@@ -62,7 +64,7 @@ it('loads the photos of the block it is opened on, and counts that as a use', as
   const loading = covered.open(block(5))
   expect(covered.loading).toBe(true)
   await loading
-  expect(engine.blockedItems).toHaveBeenCalledExactlyOnceWith(5)
+  expect(engine.blockedItems).toHaveBeenCalledExactlyOnceWith(5, null, expect.any(AbortSignal))
   expect(covered.block?.id).toBe(5)
   expect(covered.items.map((it) => it.id)).toEqual([1, 2, 3])
   expect(covered.loading).toBe(false)
@@ -70,14 +72,14 @@ it('loads the photos of the block it is opened on, and counts that as a use', as
 })
 
 it('drops the answer for a block that was left before it arrived', async () => {
-  let finish: (items: CoveredItem[]) => void = () => {
+  let finish: (result: CoveragePage) => void = () => {
     throw new Error('the load has no resolver')
   }
   vi.mocked(engine.blockedItems).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
   const covered = useCoveredPhotos(hooks)
   const loading = covered.open(block(5))
   covered.close()
-  finish([item(9)])
+  finish(page(9))
   await loading
   expect(covered.items).toEqual([])
   expect(covered.block).toBeNull()
@@ -92,6 +94,59 @@ it('closes and hands the failure to the screen when the photos cannot be read', 
   expect(covered.block).toBeNull()
   expect(covered.loading).toBe(false)
   expect(hooks.failed).toHaveBeenCalledExactlyOnceWith(failure)
+})
+
+it('loads a continuation once when the Viewer and the grid need it at the same time', async () => {
+  vi.mocked(engine.blockedItems)
+    .mockResolvedValueOnce({ ...page(1, 2), next: cursor })
+    .mockResolvedValueOnce(page(3, 4))
+  const covered = await opened()
+  expect(covered.hasMore).toBe(true)
+  covered.select(1, true)
+  covered.view(2)
+  const window = covered.source.window?.()
+  await covered.loadMore()
+  expect((await window)?.map((item) => item.id)).toEqual([1, 2, 3, 4])
+  expect(engine.blockedItems).toHaveBeenCalledTimes(2)
+  expect(engine.blockedItems).toHaveBeenLastCalledWith(5, cursor, expect.any(AbortSignal))
+  expect([...covered.selected]).toEqual([1])
+  expect(covered.total).toBe(4)
+  expect(covered.hasMore).toBe(false)
+  await covered.source.step(1)
+  expect(covered.source.id).toBe(3)
+})
+
+it('aborts a pending continuation when closed and drops any late private results', async () => {
+  let finish: (result: CoveragePage) => void = () => {
+    throw new Error('the continuation has no resolver')
+  }
+  vi.mocked(engine.blockedItems)
+    .mockResolvedValueOnce({ ...page(1, 2), next: cursor })
+    .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+  const covered = await opened()
+  const loading = covered.loadMore()
+  const signal = vi.mocked(engine.blockedItems).mock.lastCall?.[2]
+  covered.close()
+  expect(signal?.aborted).toBe(true)
+  finish(page(3, 4))
+  await loading
+  expect(covered.items).toEqual([])
+  expect(covered.hasMore).toBe(false)
+})
+
+it('starts at the first page again when coverage changed between reads', async () => {
+  vi.mocked(engine.blockedItems)
+    .mockResolvedValueOnce({ ...page(1, 2), next: cursor })
+    .mockRejectedValueOnce(new Error('changed', { cause: { code: ErrorCode.SelectionChanged } }))
+    .mockResolvedValueOnce(page(4, 5))
+  const covered = await opened()
+  await covered.loadMore()
+  expect(covered.items).toEqual(page(1, 2).items)
+  expect(covered.error).toBeTruthy()
+  await covered.retry()
+  expect(covered.error).toBe('')
+  expect(covered.items).toEqual(page(4, 5).items)
+  expect(engine.blockedItems).toHaveBeenLastCalledWith(5, null, expect.any(AbortSignal))
 })
 
 it('forgets the photos and the open photo when closed', async () => {
@@ -152,7 +207,7 @@ it.each([
 })
 
 it('closes the Viewer when the photo moved to the Trash was the last', async () => {
-  vi.mocked(engine.blockedItems).mockResolvedValue([item(1)])
+  vi.mocked(engine.blockedItems).mockResolvedValue(page(1))
   const covered = await opened()
   covered.view(1)
   covered.source.actions.moveToTrash?.()
