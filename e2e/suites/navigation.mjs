@@ -19,7 +19,7 @@ const consoleReads = []
 const responseReads = []
 const runtimeResponses = []
 const runtimeMethods = new Map([
-  ...['Timeline', 'Days', 'Blocks'].map(name => [bindingID('libraryservice', name), name]),
+  ...['Timeline', 'Days', 'Blocks', 'PreviewCollection'].map(name => [bindingID('libraryservice', name), name]),
   ...['Search', 'Hits'].map(name => [bindingID('searchservice', name), name]),
   [bindingID('peopleservice', 'Person'), 'Person'],
 ])
@@ -68,7 +68,7 @@ function watch(page) {
 }
 function expectedRefusal(row) {
   if (row.status !== 422 || row.kind !== 'RuntimeError') return false
-  if (['Search', 'Hits', 'Timeline', 'Days'].includes(row.method) && row.cancelled) return true
+  if (['Search', 'Hits', 'Timeline', 'Days', 'PreviewCollection'].includes(row.method) && row.cancelled) return true
   if (row.phase === 'malformed incoming locations' && row.staleFixture && row.code === 'not_found') return true
   return row.phase === 'privacy and navigation-away relock' && row.code === 'blocks_locked' &&
     ['Blocks', 'lumen/services.LibraryService.Blocks'].includes(row.method)
@@ -193,6 +193,7 @@ try {
     } else await app.page.locator(`a[href="${url}"]`).click()
     await path(url)
     await header(title)
+    await app.page.waitForSelector('.scroller .cell', { visible: true })
     s.check(`${name}: the collection control reaches the exact entity`, await app.page.$$eval('.scroller .cell', rows => rows.length > 0))
     visited.add(name)
   }
