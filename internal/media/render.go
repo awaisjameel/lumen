@@ -1,7 +1,9 @@
 package media
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -188,7 +190,10 @@ func RenderWorker(ctx context.Context, input io.Reader, output io.Writer) error 
 // previewMark is the JPEG comment a render carries when it shows a RAW
 // file's embedded preview. It travels with the cached file, so a render read
 // back from the cache still says what it is.
-const previewMark = "lumen:embedded-preview"
+const (
+	previewMark       = "lumen:embedded-preview"
+	previewMarkOffset = 2 + 4 // the first marker, then the comment's marker and length
+)
 
 // markPreview adds previewMark to a JPEG, straight after its first marker.
 func markPreview(jpeg []byte) []byte {
@@ -204,9 +209,8 @@ func markPreview(jpeg []byte) []byte {
 
 // markedPreview reports whether a render carries previewMark.
 func markedPreview(jpeg []byte) bool {
-	const head = 2 + 4 // the first marker, then the comment's marker and length
-	return len(jpeg) >= head+len(previewMark) && jpeg[2] == 0xff && jpeg[3] == 0xfe &&
-		string(jpeg[head:head+len(previewMark)]) == previewMark
+	return len(jpeg) >= previewMarkOffset+len(previewMark) && jpeg[2] == 0xff && jpeg[3] == 0xfe &&
+		string(jpeg[previewMarkOffset:previewMarkOffset+len(previewMark)]) == previewMark
 }
 
 // Inspect uses the same admission slot as image rendering. Metadata requests
@@ -286,13 +290,14 @@ func (c *Cache) RenderPage(ctx context.Context, id int64, path string, orientati
 	info.Revision = hex.EncodeToString(key[:])
 	dir := filepath.Join(c.Dir, "render")
 	dst := filepath.Join(dir, fmt.Sprintf("%d-%s.jpg", id, info.Revision))
-	jpeg, err := readRender(dst, side)
+	header, err := readRender(ctx, dst, side)
 	if errors.Is(err, os.ErrNotExist) {
-		jpeg, err = render(ctx)
+		jpeg, err := render(ctx)
 		if err != nil {
 			return "", info, err
 		}
-		if err := validRender(jpeg, side); err != nil {
+		header, err = inspectRender(ctx, bytes.NewReader(jpeg), int64(len(jpeg)), side)
+		if err != nil {
 			return "", info, err
 		}
 		after, err := os.Stat(path)
@@ -314,80 +319,90 @@ func (c *Cache) RenderPage(ctx context.Context, id int64, path string, orientati
 	} else if err != nil {
 		return "", info, err
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(jpeg))
-	if err != nil {
-		return "", info, err
-	}
-	info.Width, info.Height = cfg.Width, cfg.Height
-	info.Preview = markedPreview(jpeg)
+	info.Width, info.Height, info.Preview = header.width, header.height, header.preview
 	return dst, info, nil
 }
 
-func readRender(path string, side int) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, renderBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	return data, validRender(data, side)
+type renderHeader struct {
+	width, height int
+	preview       bool
 }
 
-func validRender(data []byte, side int) error {
-	if len(data) > renderBytes {
-		return ErrUnsupported
-	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+func readRender(ctx context.Context, path string, side int) (renderHeader, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return renderHeader{}, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return renderHeader{}, err
+	}
+	return inspectRender(ctx, f, fi.Size(), side)
+}
+
+// inspectRender checks the byte and dimension limits without reading the
+// cached pixels. JPEG headers carry both the dimensions and the preview mark.
+func inspectRender(ctx context.Context, src io.Reader, size int64, side int) (renderHeader, error) {
+	if err := ctx.Err(); err != nil {
+		return renderHeader{}, err
+	}
+	if size > renderBytes {
+		return renderHeader{}, ErrUnsupported
+	}
+	r := bufio.NewReader(io.LimitReader(src, size))
+	prefix, err := r.Peek(previewMarkOffset + len(previewMark))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return renderHeader{}, err
+	}
+	preview := markedPreview(prefix)
+	cfg, format, err := image.DecodeConfig(r)
+	if err != nil {
+		return renderHeader{}, err
 	}
 	if format != "jpeg" || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > side || cfg.Height > side {
-		return ErrUnsupported
+		return renderHeader{}, ErrUnsupported
 	}
-	return nil
+	return renderHeader{width: cfg.Width, height: cfg.Height, preview: preview}, nil
 }
 
 func (c *Cache) trimRenders(ctx context.Context, dir string, incoming int64) error {
-	entries, err := os.ReadDir(dir)
+	d, err := os.Open(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	defer d.Close()
+	// File info from the directory is enough to budget and order these copies.
+	files, err := d.Readdir(-1)
+	if err != nil {
+		return err
+	}
 	var total int64
-	for _, entry := range entries {
-		fi, err := entry.Info()
-		if err != nil {
-			return err
-		}
+	for _, fi := range files {
 		total += fi.Size()
 	}
-	slices.SortFunc(entries, func(a, b os.DirEntry) int {
-		ai, ae := a.Info()
-		bi, be := b.Info()
-		if ae != nil || be != nil {
-			return 0
+	if total+incoming <= renderCacheBytes {
+		return nil
+	}
+	slices.SortFunc(files, func(a, b os.FileInfo) int {
+		if order := a.ModTime().Compare(b.ModTime()); order != 0 {
+			return order
 		}
-		return ai.ModTime().Compare(bi.ModTime())
+		return cmp.Compare(a.Name(), b.Name())
 	})
 	// A small bounded cache evicts the oldest published copy. Originals and the
 	// thumbnail cache are outside this directory and cannot be removed here.
-	for _, entry := range entries {
+	for _, fi := range files {
 		if total+incoming <= renderCacheBytes {
 			break
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		fi, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+		if err := os.Remove(filepath.Join(dir, fi.Name())); err != nil {
 			return err
 		}
 		total -= fi.Size()

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"image"
 	"image/jpeg"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"lumen/internal/core"
 )
@@ -98,6 +100,88 @@ func TestRenderCacheIsKeyedBySourceRevisionAndRequestedSize(t *testing.T) {
 	b, _, err = c.RenderFile(t.Context(), 1, source, 1, 1024)
 	if err != nil || a == b || calls != 3 {
 		t.Fatalf("source did not invalidate: %v %d", err, calls)
+	}
+}
+
+func TestRenderHeaderLeavesThePixelDataUnread(t *testing.T) {
+	marked := markPreview(renderJPEG(t, 400, 200))
+	// An APP2 segment larger than the read buffer represents extra JPEG metadata.
+	const metadata = 20 << 10
+	segment := make([]byte, 4+metadata)
+	segment[0], segment[1] = 0xff, 0xe2
+	segment[2], segment[3] = byte((metadata+2)>>8), byte((metadata+2)%256)
+	const afterPreview = previewMarkOffset + len(previewMark)
+	data := append(bytes.Clone(marked[:afterPreview]), segment...)
+	data = append(data, marked[afterPreview:]...)
+	data = append(data, make([]byte, 4<<20)...)
+	size := int64(len(data))
+	r := &io.LimitedReader{R: bytes.NewReader(data), N: size}
+	got, err := inspectRender(t.Context(), r, size, 1024)
+	if err != nil || got != (renderHeader{width: 400, height: 200, preview: true}) {
+		t.Fatalf("render header = %+v, %v", got, err)
+	}
+	if read := size - r.N; read > metadata+(8<<10) {
+		t.Fatalf("read %d bytes to check a JPEG header with %d bytes of extra metadata", read, metadata)
+	}
+}
+
+func TestRenderCacheRejectsOversizedOrCorruptSavedCopies(t *testing.T) {
+	c := NewCache(t.TempDir(), Decoders{})
+	source := filepath.Join(t.TempDir(), "original.tiff")
+	if err := os.WriteFile(source, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.Renderer = renderFunc(func(context.Context, string, int, int) ([]byte, error) {
+		return markPreview(renderJPEG(t, 400, 200)), nil
+	})
+	dst, fresh, err := c.RenderFile(t.Context(), 1, source, 1, 1024)
+	if err != nil || !fresh.Preview {
+		t.Fatalf("initial render = %+v, %v", fresh, err)
+	}
+	_, hit, err := c.RenderFile(t.Context(), 1, source, 1, 1024)
+	if err != nil || hit != fresh {
+		t.Fatalf("cached render = %+v, %v, want %+v", hit, err, fresh)
+	}
+	if err := os.Truncate(dst, renderBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.RenderFile(t.Context(), 1, source, 1, 1024); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("oversized cached render returned %v", err)
+	}
+	if err := os.WriteFile(dst, []byte("corrupt render"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.RenderFile(t.Context(), 1, source, 1, 1024); err == nil {
+		t.Fatal("corrupt cached render was accepted")
+	}
+}
+
+func TestRenderCacheTrimsOnlyAsManyOldestFilesAsNeeded(t *testing.T) {
+	dir := t.TempDir()
+	c := NewCache(dir, Decoders{})
+	timePoint := time.Now().Add(-time.Hour)
+	for i, name := range []string{"middle.jpg", "newest.jpg", "oldest.jpg"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, make([]byte, 20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		when := timePoint.Add(time.Duration((i+1)%3) * time.Minute)
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.trimRenders(t.Context(), dir, renderCacheBytes-60); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 3 {
+		t.Fatalf("full cache lost entries: %v, %v", entries, err)
+	}
+	if err := c.trimRenders(t.Context(), dir, renderCacheBytes-40); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 || entries[0].Name() != "middle.jpg" || entries[1].Name() != "newest.jpg" {
+		t.Fatalf("trim left %v, %v, want middle and newest", entries, err)
 	}
 }
 
