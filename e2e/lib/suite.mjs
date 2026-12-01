@@ -53,6 +53,10 @@ export const SUITES = {
     port: 9417,
     about: '500-item favourite Undo: bounded calls, progress, cancellation, failed-only retry, newer edits and restart',
   },
+  'coverage-selection': {
+    port: 9427,
+    about: 'covered media across pages and PIN relocking, timeline Shift ranges, and batch Undo',
+  },
   'undo-recovery': {
     port: 9418,
     about: 'partial album inverses, failed-only retry, correction provenance, privacy, deleted identities and restart',
@@ -171,7 +175,7 @@ export function suite(name) {
       check(label, false, `threw: ${String(e).slice(0, 400)}`)
     }
   }
-  const cancellableReads = new Set(['Timeline', 'Days', 'PreviewCollection', 'Search', 'Hits', 'TopPlaces', 'PreviewAlbum', 'Inspect', 'RenderPage'])
+  const cancellableReads = new Set(['Timeline', 'Days', 'PreviewCollection', 'Search', 'Hits', 'TopPlaces', 'PreviewAlbum', 'Inspect', 'RenderPage', 'BlockedItemsPage'])
   /** Only cancelled reads are normal globally; fault suites identify their own refusals. */
   const watch = (page, options = {}) => diagnostics.watch(page, {
     ...options,

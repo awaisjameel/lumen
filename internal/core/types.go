@@ -395,6 +395,20 @@ type CoveredItem struct {
 	HiddenBy []BlockRef `json:"hiddenBy"`
 }
 
+// CoverageCursor continues a block's newest-first list at the same revision.
+type CoverageCursor struct {
+	BlockID  int64 `json:"blockId"`
+	TakenAt  int64 `json:"takenAt"`
+	ID       int64 `json:"id"`
+	Revision int64 `json:"revision"`
+}
+
+// CoveragePage carries one batch of covered photos and its continuation.
+type CoveragePage struct {
+	Items []CoveredItem   `json:"items"`
+	Next  *CoverageCursor `json:"next"`
+}
+
 // BlockRef names a block.
 type BlockRef struct {
 	ID   int64  `json:"id"`

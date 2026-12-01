@@ -1,6 +1,6 @@
 import { computed, markRaw, reactive, ref, shallowRef } from 'vue'
 import { engine, errorCode, ErrorCode } from '../bridge'
-import type { Block, CoveredItem } from '../bridge'
+import type { Block, CoverageCursor, CoveragePage, CoveredItem } from '../bridge'
 import { confirm } from '../shared/confirm'
 import { ERROR_NOTIFICATION, errorText, reportError } from '../shared/errors'
 import { t } from '../shared/i18n'
@@ -28,13 +28,18 @@ const USE_THROTTLE_MS = 5000
  */
 export function useCoveredPhotos(hooks: CoveredHooks) {
   const block = shallowRef<Block | null>(null)
-  const items = shallowRef<CoveredItem[]>([]) // up to tens of thousands
+  const items = shallowRef<CoveredItem[]>([])
+  const next = shallowRef<CoverageCursor | null>(null)
+  const total = ref(0)
   const loading = ref(false)
+  const loadingMore = ref(false)
   const error = ref('')
   const selected = shallowRef<ReadonlySet<number>>(new Set())
   const trashing = ref(false)
   const viewing = ref<number | null>(null)
   let request = 0
+  let pageAbort: AbortController | undefined
+  let more: Promise<void> | undefined
   let retryAction: (() => Promise<void>) | null = null
 
   const position = computed(() => new Map(items.value.map((it, i) => [it.id, i])))
@@ -45,10 +50,12 @@ export function useCoveredPhotos(hooks: CoveredHooks) {
     const mine = request
     block.value = b
     loading.value = true
+    const pending = new AbortController()
+    pageAbort = pending
     try {
-      const got = await engine.blockedItems(b.id)
+      const got = await engine.blockedItems(b.id, null, pending.signal)
       if (mine !== request) return
-      items.value = got
+      setFirstPage(b, got)
       hooks.used()
     } catch (e) {
       if (mine !== request) return
@@ -57,19 +64,78 @@ export function useCoveredPhotos(hooks: CoveredHooks) {
         hooks.failed(e)
       } else error.value = errorText(e)
     } finally {
-      if (mine === request) loading.value = false
+      if (mine === request) {
+        pageAbort = undefined
+        loading.value = false
+      }
     }
+  }
+
+  function setFirstPage(b: Block, page: CoveragePage) {
+    items.value = page.items
+    next.value = page.next
+    total.value = page.next ? Math.max(b.count, page.items.length) : page.items.length
+  }
+
+  function loadMore(): Promise<void> {
+    if (more) return more
+    const current = block.value
+    const cursor = next.value
+    if (!current || !cursor || trashing.value || loading.value || error.value) return Promise.resolve()
+    const pending = new AbortController()
+    pageAbort = pending
+    loadingMore.value = true
+    more = (async () => {
+      try {
+        const page = await engine.blockedItems(current.id, cursor, pending.signal)
+        if (pageAbort !== pending) return
+        items.value = [...items.value, ...page.items]
+        next.value = page.next
+        total.value = page.next ? Math.max(total.value, items.value.length) : items.value.length
+        hooks.used()
+      } catch (e) {
+        if (pageAbort !== pending) return
+        const code = errorCode(e)
+        if (code === ErrorCode.BlocksLocked) {
+          close()
+          hooks.failed(e)
+        } else {
+          error.value = errorText(e)
+          retryAction =
+            code === ErrorCode.SelectionChanged
+              ? () => open(current)
+              : () => {
+                  error.value = ''
+                  return loadMore()
+                }
+          if (viewing.value !== null) reportError(e)
+        }
+      } finally {
+        if (pageAbort === pending) stopPage()
+      }
+    })()
+    return more
+  }
+
+  function stopPage() {
+    pageAbort?.abort()
+    pageAbort = undefined
+    more = undefined
+    loadingMore.value = false
   }
 
   /** Closes the browser and the Viewer, and forgets the photos. */
   function close() {
     request++
+    stopPage()
     dismiss(TRASH_UNDO_NOTIFICATION)
     dismiss(ERROR_NOTIFICATION)
     error.value = ''
     retryAction = null
     block.value = null
     items.value = []
+    next.value = null
+    total.value = 0
     viewing.value = null
     loading.value = false
     selected.value = new Set()
@@ -104,11 +170,13 @@ export function useCoveredPhotos(hooks: CoveredHooks) {
     hooks.used()
   }
 
-  function step(dir: 1 | -1) {
-    const at = viewing.value === null ? undefined : position.value.get(viewing.value)
-    const next = at === undefined ? undefined : items.value[at + dir]
-    if (next) view(next.id)
-    return Promise.resolve()
+  async function step(dir: 1 | -1) {
+    const id = viewing.value
+    const at = id === null ? undefined : position.value.get(id)
+    if (at === undefined) return
+    if (dir > 0 && at === items.value.length - 1) await loadMore()
+    const neighbour = items.value[at + dir]
+    if (neighbour && viewing.value === id) view(neighbour.id)
   }
 
   /**
@@ -129,6 +197,7 @@ export function useCoveredPhotos(hooks: CoveredHooks) {
     try {
       if (!(await confirm(t('covered.trashTitle'), t('covered.trashText'), t('trash.move')))) return
       if (mine !== request) return // the screen locked, or was left, while the question was open
+      stopPage()
       const at = id === null ? undefined : position.value.get(id)
       const removed = new Set(targets)
       const next =
@@ -153,6 +222,7 @@ export function useCoveredPhotos(hooks: CoveredHooks) {
       }
       if (mine !== request) return
       items.value = items.value.filter((it) => !removed.has(it.id))
+      total.value = Math.max(0, total.value - removed.size)
       selected.value = new Set([...selected.value].filter((target) => !removed.has(target)))
       if (viewing.value === id && id !== null && removed.has(id)) viewing.value = next?.id ?? null
       hooks.used()
@@ -164,9 +234,12 @@ export function useCoveredPhotos(hooks: CoveredHooks) {
         try {
           await engine.restoreAssets(targets)
           if (mine !== request) return
-          const got = await engine.blockedItems(block.value.id)
+          const current = block.value
+          const got = await engine.blockedItems(current.id, null)
           if (mine !== request) return
-          items.value = got
+          setFirstPage(current, got)
+          if (viewing.value !== null && !position.value.has(viewing.value)) viewing.value = null
+          selected.value = new Set([...selected.value].filter((target) => position.value.has(target)))
           hooks.used()
           await showBlocksChanged()
         } catch (e) {
@@ -199,9 +272,12 @@ export function useCoveredPhotos(hooks: CoveredHooks) {
       if (first) view(first.id)
       return Promise.resolve()
     },
-    window() {
-      const at = viewing.value === null ? undefined : position.value.get(viewing.value)
-      return Promise.resolve(at === undefined ? [] : items.value.slice(Math.max(0, at - 12), at + 13))
+    async window() {
+      const id = viewing.value
+      const at = id === null ? undefined : position.value.get(id)
+      if (at === undefined) return []
+      if (at >= items.value.length - 1) await loadMore()
+      return viewing.value === id ? items.value.slice(Math.max(0, at - 12), at + 13) : []
     },
     jump: view,
     get id() {
@@ -224,13 +300,17 @@ export function useCoveredPhotos(hooks: CoveredHooks) {
   return reactive({
     block,
     items,
+    total,
+    hasMore: computed(() => next.value !== null),
     loading,
+    loadingMore,
     error,
     viewing,
     selected,
     trashing,
     source: markRaw(source),
     open,
+    loadMore,
     retry: () => {
       if (retryAction) return retryAction()
       const current = block.value

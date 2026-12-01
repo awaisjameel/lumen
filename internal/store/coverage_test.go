@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -69,6 +70,79 @@ func (f *coverFixture) covered(t *testing.T, block int64) []string {
 		ids[i] = it.ID
 	}
 	return f.names(ids...)
+}
+
+func TestCoveragePagesKeepTiedDatesAndOverlapDetailsInOrder(t *testing.T) {
+	f := newCoverFixture(t)
+	f.exec(t, "UPDATE assets SET taken_at = 200 WHERE id IN (?, ?)", f.ids["a"], f.ids["b"])
+	folder, err := f.st.SetBlock(f.ctx, core.BlockFolder, 0, `C:\Photos\private`, core.BlockPhotos)
+	check(t, err)
+	overlap, err := f.st.SetBlock(f.ctx, core.BlockAsset, f.ids["b"], "", core.BlockPhotos)
+	check(t, err)
+	var got []core.CoveredItem
+	var cursor *core.CoverageCursor
+	for range 3 {
+		page, err := f.st.blockCoveragePage(f.ctx, folder, cursor, 1)
+		check(t, err)
+		if len(page.Items) != 1 {
+			t.Fatalf("coverage page contains %d items, want one", len(page.Items))
+		}
+		got = append(got, page.Items...)
+		cursor = page.Next
+	}
+	want, err := f.st.BlockCoverage(f.ctx, folder)
+	check(t, err)
+	if cursor != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("pages = %+v, full = %+v, next = %v", got, want, cursor)
+	}
+	for _, it := range got {
+		if it.ID == f.ids["b"] && (len(it.HiddenBy) != 1 || it.HiddenBy[0].ID != overlap) {
+			t.Fatalf("the overlapping rule was omitted: %+v", it)
+		}
+	}
+}
+
+func TestCoverageContinuationRefusesMembershipChangesAndOtherBlocks(t *testing.T) {
+	f := newCoverFixture(t)
+	folder, err := f.st.SetBlock(f.ctx, core.BlockFolder, 0, `C:\Photos\private`, core.BlockPhotos)
+	check(t, err)
+	page, err := f.st.blockCoveragePage(f.ctx, folder, nil, 1)
+	check(t, err)
+	if page.Next == nil {
+		t.Fatal("the first page must have a continuation")
+	}
+	if _, err := f.st.blockCoveragePage(f.ctx, folder+1, page.Next, 1); !errors.Is(err, ErrSelectionChanged) {
+		t.Fatalf("the cursor was used with a different block: %v", err)
+	}
+	check(t, f.st.TrashAssets(f.ctx, []int64{f.ids["c"]}))
+	if _, err := f.st.blockCoveragePage(f.ctx, folder, page.Next, 1); !errors.Is(err, ErrSelectionChanged) {
+		t.Fatalf("the cursor outlived its membership revision: %v", err)
+	}
+}
+
+func TestPersonBlockAndPeopleChooseTheSameFaceWhenCoverWeightsTie(t *testing.T) {
+	f := newCoverFixture(t)
+	first, second := max(f.ids["a"], f.ids["b"]), min(f.ids["a"], f.ids["b"])
+	check(t, f.st.SaveMetadata(f.ctx, "v", []MetadataResult{
+		{AssetID: first, Width: 100, Height: 100},
+		{AssetID: second, Width: 100, Height: 100},
+	}))
+	check(t, f.st.SaveThumbnails(f.ctx, "v", []ThumbResult{{AssetID: first}, {AssetID: second}}))
+	check(t, f.st.SaveFaces(f.ctx, "v", "v", []FaceResult{
+		{AssetID: first, Faces: []DetectedFace{face(0.1, 1)}},
+		{AssetID: second, Faces: []DetectedFace{face(0.1, 1)}},
+	}))
+	firstFace, secondFace := facesOf(t, f.st, first)[0].ID, facesOf(t, f.st, second)[0].ID
+	personID, err := f.st.NameFaces(f.ctx, []int64{firstFace, secondFace}, "Alex")
+	check(t, err)
+	person, err := f.st.Person(f.ctx, personID)
+	check(t, err)
+	block, err := f.st.SetBlock(f.ctx, core.BlockPerson, personID, "", core.BlockPhotos)
+	check(t, err)
+	cover := f.listed(t, block).Face
+	if person.Cover.ID != firstFace || cover.ID != person.Cover.ID {
+		t.Fatalf("People cover = %d, Blocked cover = %d, want the first face %d", person.Cover.ID, cover.ID, firstFace)
+	}
 }
 
 // listed is the block as Blocks lists it.
@@ -512,9 +586,8 @@ func TestUnlockingServesCoveredPhotosAndNothingElse(t *testing.T) {
 	}
 }
 
-// BenchmarkBlockCoverage is a tag block covering 20,000 photos of a 100,000
-// photo library, 5,000 of them also covered by a second photo block, which is
-// the browser's worst case: its list and the overlaps both run.
+// BenchmarkBlockCoverage compares full and paged reads for broad, overlapping
+// tag, folder and person rules in the same 100,000-photo library.
 func BenchmarkBlockCoverage(b *testing.B) {
 	ctx := context.Background()
 	st, err := Open(filepath.Join(b.TempDir(), "library.db"))
@@ -523,22 +596,53 @@ func BenchmarkBlockCoverage(b *testing.B) {
 	}
 	defer st.Close()
 	seedThumbed(b, st, 100_000)
-	mustBench(b, errOf(st.w.ExecContext(ctx, "INSERT INTO tags(id, name, kind, created_at) VALUES (1, 'a', 'manual', 0), (2, 'b', 'manual', 0)")))
+	mustBench(b, errOf(st.w.ExecContext(ctx, "INSERT INTO tags(id, name, kind, created_at) VALUES (1, 'Receipts', 'manual', 0)")))
 	mustBench(b, errOf(st.w.ExecContext(ctx, `INSERT INTO asset_tags(asset_id, tag_id, source)
 		SELECT id, 1, 'user' FROM assets WHERE id % 5 = 0`)))
-	mustBench(b, errOf(st.w.ExecContext(ctx, `INSERT INTO asset_tags(asset_id, tag_id, source)
-		SELECT id, 2, 'user' FROM assets WHERE id % 20 = 0`)))
-	target, err := st.SetBlock(ctx, core.BlockTag, 1, "", core.BlockPhotos)
+	src, err := st.AddSource(ctx, `C:\Photos`)
 	mustBench(b, err)
-	_, err = st.SetBlock(ctx, core.BlockTag, 2, "", core.BlockPhotos)
-	mustBench(b, err)
-	b.ResetTimer()
-	for b.Loop() {
-		items, err := st.BlockCoverage(ctx, target)
+	mustBench(b, errOf(st.w.ExecContext(ctx, `INSERT INTO files(asset_id, source_id, path, size, mtime)
+		SELECT id, ?, printf('C:\Photos\private\%d.jpg', id), 1, 0 FROM assets WHERE id % 5 = 1`, src.ID)))
+	mustBench(b, errOf(st.w.ExecContext(ctx, "INSERT INTO people(id, name, created_at) VALUES (1, 'Alex', 0)")))
+	mustBench(b, errOf(st.w.ExecContext(ctx, `INSERT INTO faces(asset_id, x, y, w, h, score, sharpness, yaw, model, vec, person_id, assigned_by)
+		SELECT id, 0, 0, 0.5, 0.5, 1, 1, 0, 'fixture', x'', 1, 'user' FROM assets WHERE id % 4 = 0`)))
+	cases := []struct {
+		kind   core.BlockKind
+		target int64
+		path   string
+		count  int
+		block  int64
+	}{
+		{kind: core.BlockTag, target: 1, count: 20_000},
+		{kind: core.BlockFolder, path: `C:\Photos\private`, count: 20_000},
+		{kind: core.BlockPerson, target: 1, count: 25_000},
+	}
+	for i, tc := range cases {
+		block, err := st.SetBlock(ctx, tc.kind, tc.target, tc.path, core.BlockPhotos)
 		mustBench(b, err)
-		if len(items) != 20_000 {
-			b.Fatalf("covered %d photos, want 20000", len(items))
-		}
+		cases[i].block = block
+	}
+	for _, tc := range cases {
+		b.Run(string(tc.kind)+"/full", func(b *testing.B) {
+			for b.Loop() {
+				items, err := st.BlockCoverage(ctx, tc.block)
+				mustBench(b, err)
+				if len(items) != tc.count {
+					b.Fatalf("covered %d photos, want %d", len(items), tc.count)
+				}
+			}
+		})
+		b.Run(string(tc.kind)+"/page", func(b *testing.B) {
+			first, err := st.BlockCoveragePage(ctx, tc.block, nil)
+			mustBench(b, err)
+			for b.Loop() {
+				page, err := st.BlockCoveragePage(ctx, tc.block, first.Next)
+				mustBench(b, err)
+				if len(page.Items) != coveragePageSize || page.Next == nil {
+					b.Fatalf("unexpected continuation: %+v", page)
+				}
+			}
+		})
 	}
 }
 

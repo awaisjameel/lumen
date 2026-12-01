@@ -12,6 +12,11 @@ func (s *LibraryService) Selection(ctx context.Context, view core.View, ids []in
 	return s.store.Selection(ctx, view, ids, search)
 }
 
+// SelectionRange resolves just the inclusive range in the supplied timeline view.
+func (s *LibraryService) SelectionRange(ctx context.Context, view core.View, from, to int64) (core.Selection, error) {
+	return s.store.SelectionRange(ctx, view, from, to)
+}
+
 // ValidateSelection refuses stale membership before an action is admitted.
 func (s *LibraryService) ValidateSelection(ctx context.Context, sel core.Selection) error {
 	return s.store.ValidateSelection(ctx, sel)

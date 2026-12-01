@@ -114,7 +114,7 @@ useCommands([
         t('covered.back')
       }}</CommandButton>
       <h2 v-if="covered.block">{{ t('covered.title', { name: covered.block.name }) }}</h2>
-      <small v-if="!covered.loading" class="text-muted">{{ t('covered.count', { n: covered.items.length }) }}</small>
+      <small v-if="!covered.loading" class="text-muted">{{ t('covered.count', { n: covered.total }) }}</small>
     </header>
     <UAlert v-if="labelOnly" color="neutral" variant="subtle" :title="t('covered.stillShown')" />
     <UAlert color="warning" variant="subtle" :icon="icons.warning" :title="t('covered.trashText')" class="mt-4" />
@@ -125,7 +125,7 @@ useCommands([
     </UAlert>
     <FeatureState v-if="covered.loading" kind="loading" :title="t('covered.loading')" />
     <FeatureState
-      v-else-if="!covered.items.length && !covered.error"
+      v-else-if="!covered.items.length && !covered.hasMore && !covered.error"
       kind="empty"
       icon="photos"
       :title="t('covered.empty')"
@@ -179,6 +179,17 @@ useCommands([
         </div>
       </div>
     </div>
+    <UButton
+      v-if="covered.hasMore && !covered.error"
+      data-covered="more"
+      class="mt-3 self-start"
+      variant="outline"
+      :disabled="covered.trashing"
+      :loading="covered.loadingMore"
+      @click="covered.loadMore"
+    >
+      {{ t('collection.loadMore') }}
+    </UButton>
     <Viewer v-if="covered.viewing !== null" :source="covered.source" />
   </section>
 </template>

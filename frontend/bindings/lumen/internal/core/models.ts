@@ -547,6 +547,24 @@ export enum CompressionState {
 };
 
 /**
+ * CoverageCursor continues a block's newest-first list at the same revision.
+ */
+export interface CoverageCursor {
+    "blockId": number;
+    "takenAt": number;
+    "id": number;
+    "revision": number;
+}
+
+/**
+ * CoveragePage carries one batch of covered photos and its continuation.
+ */
+export interface CoveragePage {
+    "items": CoveredItem[] | null;
+    "next": CoverageCursor | null;
+}
+
+/**
  * CoveredItem is a photo a block covers, as the Blocked screen's browser
  * lists it: its grid cell and the other photo-mode blocks that also hide it.
  */

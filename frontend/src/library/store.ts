@@ -293,9 +293,8 @@ export const useLibrary = defineStore('library', () => {
   let selectionRequest = 0
   let selectionAnchor: Sel | null = null
 
-  // Every id of the timeline scope, as last read. A Shift range needs them all
-  // to know what lies between two photos; the next step asks the engine only
-  // whether membership has changed since, not for a whole library again.
+  // Select all and Control+Shift reuse the last complete timeline resolution
+  // while its membership revision is still current.
   let timelineIDs: { scope: Scope; result: Selection } | null = null
 
   async function resultSelection() {
@@ -324,6 +323,14 @@ export const useLibrary = defineStore('library', () => {
     selected.value = sel
     if (shift && anchor) {
       try {
+        const current = scope.value
+        if (!control && current.kind === 'timeline') {
+          const range = await engine.selectionRange(current.view, anchor.id, sel.id)
+          if (mine !== selectionRequest || !range.ids.length) return
+          selectedIDs.value = new Set(range.ids)
+          selectionSnapshot.value = range
+          return
+        }
         const result = await resultSelection()
         if (mine !== selectionRequest) return
         const ids = result.ids
@@ -331,10 +338,10 @@ export const useLibrary = defineStore('library', () => {
           to = ids.indexOf(sel.id)
         if (from < 0 || to < 0) return
         const range = ids.slice(Math.min(from, to), Math.max(from, to) + 1)
-        const present = new Set(ids)
-        selectedIDs.value = new Set(
-          control ? [...selectedIDs.value].filter((id) => present.has(id)).concat(range) : range,
-        )
+        if (control) {
+          const present = new Set(ids)
+          selectedIDs.value = new Set([...selectedIDs.value].filter((id) => present.has(id)).concat(range))
+        } else selectedIDs.value = new Set(range)
         selectionSnapshot.value = { ...result, ids: [...selectedIDs.value] }
       } catch (e) {
         if (mine === selectionRequest) reportError(e)

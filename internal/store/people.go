@@ -35,9 +35,9 @@ func scanFace(r *sql.Rows) (f core.Face, err error) {
 }
 
 // clearest orders a person's faces best first for a cover: the user's pick,
-// then big, sure faces.
+// then big, sure faces. The face ID breaks ties as in the kept-cover index.
 const clearest = `f.id = (SELECT cover_face FROM people WHERE id = f.person_id) DESC,
-	f.w * a.width * f.h * a.height * f.score DESC`
+	f.w * a.width * f.h * a.height * f.score DESC, f.id`
 
 // personFields are a people row p's columns that scanPerson reads before
 // the count: who they are, and what they are to the user.

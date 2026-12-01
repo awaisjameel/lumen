@@ -1,8 +1,12 @@
 package store
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"lumen/internal/core"
@@ -106,6 +110,76 @@ func TestSelectionAdmissionNeedsOnlyTheRevisionAndStillRefusesDrift(t *testing.T
 	check(t, st.SetFavourite(ctx, ids[0], true))
 	if !errors.Is(st.ValidateSelection(ctx, admission), ErrSelectionChanged) {
 		t.Fatal("accepted a stale revision when IDs were omitted")
+	}
+}
+
+func TestSelectionRangeFollowsTheCurrentViewOrderAndRejectsStaleAdmission(t *testing.T) {
+	f := newCoverFixture(t)
+	a, b, c, d := f.ids["a"], f.ids["b"], f.ids["c"], f.ids["d"]
+	f.exec(t, "UPDATE assets SET taken_at = 300 WHERE id IN (?, ?)", b, c)
+	view := core.View{}
+	all, err := f.st.Selection(f.ctx, view, nil, false)
+	check(t, err)
+	got, err := f.st.SelectionRange(f.ctx, view, all.IDs[2], d)
+	check(t, err)
+	if !slices.Equal(got.IDs, all.IDs[:3]) {
+		t.Fatalf("range = %v, want the first three visible assets in order: %v", got.IDs, all.IDs)
+	}
+
+	_, err = f.st.SetBlock(f.ctx, core.BlockAsset, c, "", core.BlockPhotos)
+	check(t, err)
+	if err := f.st.ValidateSelection(f.ctx, got); !errors.Is(err, ErrSelectionChanged) {
+		t.Fatalf("accepted the pre-block range: %v", err)
+	}
+	got, err = f.st.SelectionRange(f.ctx, view, c, d)
+	check(t, err)
+	if len(got.IDs) != 0 {
+		t.Fatalf("resolved a range from a covered endpoint: %v", got.IDs)
+	}
+	got, err = f.st.SelectionRange(f.ctx, view, d, d)
+	check(t, err)
+	if !slices.Equal(got.IDs, []int64{d}) {
+		t.Fatalf("one-photo range = %v", got.IDs)
+	}
+
+	f.exec(t, "UPDATE assets SET trashed_at = CASE id WHEN ? THEN 10 WHEN ? THEN 20 ELSE 30 END WHERE id IN (?, ?, ?)", d, a, a, b, d)
+	got, err = f.st.SelectionRange(f.ctx, core.View{Filter: core.FilterTrash}, d, b)
+	check(t, err)
+	if !slices.Equal(got.IDs, []int64{b, a, d}) {
+		t.Fatalf("Trash range sorted by capture instead of Trash date: %v", got.IDs)
+	}
+}
+
+func BenchmarkSelectionResolution(b *testing.B) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(b.TempDir(), "library.db"))
+	mustBench(b, err)
+	defer st.Close()
+	seedThumbed(b, st, 100_000)
+	view := core.View{}
+	for _, tc := range []struct {
+		name string
+		size int
+		load func() (core.Selection, error)
+	}{
+		{"select-all", 100_000, func() (core.Selection, error) { return st.Selection(ctx, view, nil, false) }},
+		{"range-128", 128, func() (core.Selection, error) { return st.SelectionRange(ctx, view, 70_000, 70_127) }},
+		{"range-20000", 20_000, func() (core.Selection, error) { return st.SelectionRange(ctx, view, 60_000, 79_999) }},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			sel, err := tc.load()
+			mustBench(b, err)
+			if len(sel.IDs) != tc.size {
+				b.Fatalf("got %d IDs, want %d", len(sel.IDs), tc.size)
+			}
+			payload, err := json.Marshal(sel)
+			mustBench(b, err)
+			for b.Loop() {
+				_, err = tc.load()
+				mustBench(b, err)
+			}
+			b.ReportMetric(float64(len(payload)), "json-B")
+		})
 	}
 }
 
