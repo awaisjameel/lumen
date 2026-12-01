@@ -36,10 +36,11 @@ const originals = new Map(
 )
 const dataDir = join(s.run, 'data')
 let app
+let launchStage = 'initial launch'
 const external = []
 const start = async () => {
   app = await launch({ exe: s.exe, dataDir, port: s.port })
-  s.watch(app.page)
+  s.watch(app.page, { context: () => launchStage })
   app.page.on('request', (request) => {
     const url = new URL(request.url())
     if (
@@ -53,6 +54,13 @@ const start = async () => {
   await unthrottle(app.page)
   await lib(app.page, 'SetPauseFullScreen', false)
   return app.page
+}
+async function restart(stage) {
+  await app.page.waitForNetworkIdle()
+  await close(app)
+  app = undefined
+  launchStage = stage
+  return start()
 }
 const options = (mode = 'compatible', effort = 'fast', minSavings = 0) => ({
   mode,
@@ -105,6 +113,7 @@ try {
   await lib(page, 'AddSources', [photos])
   await waitIndexed(page, { atLeast: 6, timeout: 300_000, log: console.log })
   // Direct service setup does not refresh the Welcome screen's source list.
+  await page.waitForNetworkIdle()
   await page.reload()
   await page.waitForSelector('.scroller')
   const days = await lib(page, 'Days', '0001-01-01', '9999-12-31', {
@@ -240,9 +249,7 @@ try {
   await s.guard('restart', async () => {
     const { run, job } = await prepare(page, named('scan.png'))
     s.must('greyscale candidate is ready', job.state === 'ready', job)
-    await close(app)
-    app = undefined
-    page = await start()
+    page = await restart('restart with a ready conversion')
     const after = (await outcomes(page, run.id))[0]
     s.check(
       'ready review survives a graceful restart without publication',
@@ -446,9 +453,7 @@ try {
       ...prefs,
       compression: options('reversible', 'maximum', 7),
     })
-    await close(app)
-    app = undefined
-    page = await start()
+    page = await restart('restart after saving compression settings')
     s.check(
       'compression defaults survive restart',
       (await lib(page, 'Preferences')).compression.mode === 'reversible',

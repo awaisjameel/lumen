@@ -530,7 +530,7 @@ defineExpose({
           variant="solid"
           @click="togglePlayback"
         />
-        <span>{{ t('video.autoplayOff') }}</span>
+        <span v-if="!viewing.autoplay">{{ t('video.autoplayOff') }}</span>
       </div>
       <div v-else-if="buffering && wantsPlay" class="buffer-card" role="status">
         {{ t(converting && audio >= 0 ? 'video.converting' : 'viewer.buffering') }}
@@ -951,6 +951,11 @@ video:focus-visible {
   width: 4rem;
   height: 4rem;
   border-radius: 50%;
+}
+.central-play span {
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--lumen-r-sm);
+  background: var(--lumen-viewer-glass);
 }
 .buffer-card,
 .ended-message {

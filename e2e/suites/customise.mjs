@@ -418,15 +418,17 @@ await guard('animations', async () => {
   await go(page, '/', 900)
   await openViewer(gif.id)
   await page.waitForSelector('[data-animation]', { timeout: 15000 })
-  await sleep(800)
-  const src = () => page.$eval('.image-surface img.original', (img) => img.getAttribute('src'))
-  const held = await src()
+  const src = async (prefix) => {
+    const selector = `.image-surface img.original[src^="${prefix}"]`
+    await page.waitForSelector(selector, { visible: true })
+    return page.$eval(selector, (img) => img.getAttribute('src'))
+  }
+  const held = await src('/media/render/')
   check('an animated GIF waits on a still copy of its first frame', held.includes('/media/render/'), held)
   const cache = await media(page, 'ViewingCacheBytes')
   check('that still copy is counted in the viewing cache', cache > 0, `${cache} bytes`)
   await page.click('[data-animation]')
-  await sleep(700)
-  const playing = await src()
+  const playing = await src('/media/original/')
   check('Play animation shows the original, which animates', playing.includes('/media/original/'), playing)
   await page.screenshot({ path: join(s.out, 'animation.png') })
   await closeViewer()

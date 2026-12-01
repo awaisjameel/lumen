@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { close, launch, lib, search, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, go, launch, lib, search, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { E2E, suite } from '../lib/suite.mjs'
 
 const previous = process.env.LUMEN_PREVIOUS_EXE && resolve(process.env.LUMEN_PREVIOUS_EXE)
@@ -16,6 +16,7 @@ const dataDir = join(s.run, 'data')
 const corpus = join(s.run, 'photos')
 const count = 24
 const pin = '583129'
+const blockedProbe = '/media/thumb/2/256?v=1&upgrade-privacy-probe'
 let app
 
 function ocrJobs() {
@@ -64,9 +65,10 @@ try {
         }
       : {},
   })
-  s.watch(app.page)
+  s.watch(app.page, { context: () => 'previous release' })
   await unthrottle(app.page)
   await lib(app.page, 'AddSources', [corpus])
+  await app.page.waitForNetworkIdle()
   await app.page.reload()
   await waitIndexed(app.page, { ai: true, atLeast: count, log: console.log })
   await lib(app.page, 'SetFavourite', 1, true)
@@ -116,18 +118,28 @@ try {
   writeFileSync(join(s.out, 'queued-jobs.json'), JSON.stringify(queued, null, 2))
 
   app = await launch({ exe: s.exe, dataDir, port: s.port })
-  s.watch(app.page)
+  s.watch(app.page, {
+    context: () => 'candidate after upgrade',
+    expected: (row) => (row.kind === 'console' || (row.kind === 'response' && row.status === 404)) &&
+      row.url === `http://wails.localhost${blockedProbe}`,
+  })
   // The visible photo is the control: a refusal alone could mean a bad URL.
-  const [visibleStatus, blockedStatus] = await app.page.evaluate(async () =>
-    Promise.all([1, 2].map(async (id) => (await fetch(`/media/thumb/${id}/256?v=1`)).status)),
+  const [visibleStatus, blockedStatus] = await app.page.evaluate(async (blocked) =>
+    Promise.all(['/media/thumb/1/256?v=1', blocked].map(async (url) => (await fetch(url)).status)),
+    blockedProbe,
   )
   s.must(
     'blocked media remains inaccessible after the upgrade while visible media is served',
-    visibleStatus === 200 && blockedStatus >= 400,
+    visibleStatus === 200 && blockedStatus === 404,
     { visibleStatus, blockedStatus },
   )
   s.must('the block PIN survives the upgrade', await lib(app.page, 'BlockPINConfigured'))
-  await lib(app.page, 'UnlockBlocks', pin)
+  // Startup closes the previous PIN session before mounting the shell.
+  await app.page.waitForSelector('aside a[href="/settings"]', { visible: true })
+  await go(app.page, '/settings/blocked', 0)
+  await app.page.locator('input[type="password"]').fill(pin)
+  await app.page.keyboard.press('Enter')
+  await app.page.waitForSelector('[data-blocked="unblock"]', { visible: true })
   const after = await snapshot(app.page)
   writeFileSync(join(s.out, 'after.json'), JSON.stringify(after, null, 2))
   for (const key of Object.keys(before))

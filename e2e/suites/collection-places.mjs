@@ -245,16 +245,24 @@ try {
   await header(page, origin)
   await trace.idle()
   trace.reset()
+  const started = performance.now()
   for (let i = 0; i < 10; i++) {
     const city = i % 2 ? corrected : origin
     await lib(page, 'SetLocation', [first], city.lat, city.lon)
   }
+  const writeMilliseconds = performance.now() - started
   await header(page, corrected)
   await trace.idle()
   const background = trace.calls.filter((row) => row.name === 'TopPlaces')
-  observations.push({ phase, calls: background })
+  // Slow writes can span several refresh windows. Allow one final read after
+  // the last write, and check that the reads really are spaced out.
+  const windowMilliseconds = 3000
+  const limit = Math.max(2, Math.ceil(writeMilliseconds / windowMilliseconds) + 1)
+  const spaced = background.slice(1).every((row, index) => row.start - background[index].start >= windowMilliseconds - 100)
+  const burst = { writeMilliseconds, limit, calls: background }
+  observations.push({ phase, ...burst })
   s.check('ten same-count background corrections share bounded current metadata reads',
-    background.length > 0 && background.length <= 2 && await membership(page, collections[0]), background)
+    background.length > 0 && background.length <= limit && spaced && await membership(page, collections[0]), burst)
 
   phase = 'privacy clearing and failed-read recovery'
   const privacyCollection = collections[1]
@@ -266,6 +274,9 @@ try {
   await button(page, 'Block this place', '.inspector-body')
   await page.locator('label::-p-text(Hide the name only)').click()
   await page.locator('[data-block="save"]').click()
+  const blockUndo = '[data-notification="block.undo"]'
+  // Keep Undo available while the test deliberately holds and faults the read.
+  await page.locator(blockUndo).hover()
   await until(() => trace.held, 'the privacy refresh did not reach its current metadata read')
   s.check('blocking clears the old place before its replacement read completes', !(await page.$('[data-collection-place]')))
   fault('refuse')
@@ -279,7 +290,12 @@ try {
   await page.screenshot({ path: join(s.out, 'private-place-read-failure.png') })
   fault('restore')
   trace.reset()
-  await button(page, 'Try again', '[data-collection-places-error]')
+  const retry = await page.waitForSelector('[data-collection-places-error] button', { visible: true })
+  try {
+    await retry.press('Enter')
+  } finally {
+    await retry.dispose()
+  }
   await page.waitForSelector('[data-collection-places-error]', { hidden: true })
   await trace.idle()
   const covered = await lib(page, 'Asset', first)
@@ -287,7 +303,7 @@ try {
     !(await page.$('[data-collection-place]')) && covered.placeId === 0 && covered.lat === corrected.lat &&
     covered.lon === corrected.lon &&
     !trace.calls.some((row) => row.write))
-  await button(page, 'Undo', '[data-notification="block.undo"]')
+  await button(page, 'Undo', blockUndo)
   await header(page, corrected)
   s.check('normal block Undo restores the current city in place',
     await membership(page, privacyCollection) && (await lib(page, 'Asset', first)).placeId === corrected.id &&

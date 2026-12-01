@@ -33,23 +33,19 @@ const clickLabel = async (label) => {
   await page.click(`button[aria-label="${label}"]`)
   await sleep(250)
 }
-const clickText = async (text) => {
-  const button = await page.evaluateHandle(
-    (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text),
-    text,
-  )
-  if (!button.asElement()) throw Error(`Missing ${text}`)
-  await button.asElement().click()
-  await sleep(250)
-}
 // Opens the menu behind a labelled button and picks one of its items.
 const menuItem = async (label, text) => {
   await page.click(`button[aria-label="${label}"]`)
-  await page.waitForSelector('[role="menuitem"]')
-  await page.evaluate(
-    (text) => [...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent.trim().startsWith(text))?.click(),
+  const item = await page.waitForFunction(
+    (text) => [...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent.trim().startsWith(text)),
+    { timeout: 5000 },
     text,
   )
+  try {
+    await item.asElement().click()
+  } finally {
+    await item.dispose()
+  }
   await sleep(250)
 }
 const dialogAction = async (text) => {
@@ -138,8 +134,7 @@ try {
   await page.waitForSelector('.viewer .image-surface .original')
   await sleep(500)
   const fitted = await page.$eval('.image-controls [role=status]', (e) => e.textContent)
-  await clickLabel('Zoom level')
-  await clickText('Actual size')
+  await menuItem('Zoom level', 'Actual size')
   check(
     'actual size and effective zoom',
     (await page.$eval('.image-controls [role=status]', (e) => e.textContent)) === '100%',
@@ -173,11 +168,7 @@ try {
     await page.$eval('.image-controls [role=status]', (e, n) => parseInt(e.textContent) > n, beforeKey),
   )
   // Fit to window lives in the zoom level's menu.
-  await clickLabel('Zoom level')
-  await page.evaluate(() =>
-    [...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent.trim() === 'Fit to window')?.click(),
-  )
-  await sleep(250)
+  await menuItem('Zoom level', 'Fit to window')
   await clickLabel('Rotate clockwise')
   const adjusted = await lib(page, 'Asset', photo.id)
   await page.waitForFunction(() => {
@@ -350,8 +341,10 @@ try {
     await page.waitForFunction(() => document.querySelector('video')?.readyState >= 2, { timeout: 30000 })
     check(`native playback ready ${d.ext}`, true)
     await clickLabel('Playback settings')
-    await page.waitForSelector('select[aria-label="Audio track (uses conversion)"]', { timeout: 15000 })
-    await page.select('select[aria-label="Audio track (uses conversion)"]', '2')
+    const audioSelect = 'select[aria-label="Audio track (uses conversion)"]'
+    // The settings panel opens before the independent track inspection finishes.
+    await page.waitForSelector(`${audioSelect}:enabled option[value="2"]`, { timeout: 15000 })
+    if (!(await page.select(audioSelect, '2')).includes('2')) throw new Error('Could not select audio track 2')
     await page.waitForFunction(
       () =>
         document.querySelector('video')?.src.includes('audio=2') && document.querySelector('video')?.readyState >= 2,
