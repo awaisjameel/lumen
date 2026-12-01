@@ -54,6 +54,8 @@ try {
   const before = await lib(page, 'TrashCount')
   await page.focus('.scroller')
   await page.keyboard.press('ArrowRight')
+  // Keyboard navigation can wait for the day's items before selecting the photo.
+  await page.waitForSelector(`#cell-${PHOTO}[aria-selected="true"]`)
   await page.keyboard.press('Enter')
   await page.waitForSelector('[aria-modal="true"] img')
   await page.click('[aria-modal="true"] button[aria-label="Move to Trash"]')
