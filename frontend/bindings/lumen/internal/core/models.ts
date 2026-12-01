@@ -953,6 +953,24 @@ export interface Face {
 }
 
 /**
+ * FaceReview holds the ranked IDs for selection and the first page for display.
+ */
+export interface FaceReview {
+    "person": Person;
+    "ids": number[] | null;
+    "faces": Face[] | null;
+    "revision": number;
+}
+
+/**
+ * FaceReviewPage contains visible faces in requested order, or asks for a new ranking.
+ */
+export interface FaceReviewPage {
+    "faces": Face[] | null;
+    "stale": boolean;
+}
+
+/**
  * FailReason is why a file couldn't be read, in the user's terms.
  */
 export enum FailReason {

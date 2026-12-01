@@ -72,11 +72,17 @@ export function PersonByName(name: string): $CancellablePromise<number> {
 }
 
 /**
- * PersonFaces lists a person's faces for review, the least alike first, so
- * a face that isn't them is easy to spot.
+ * PersonFacePage reads the next faces from a ranking that is still current.
  */
-export function PersonFaces(id: number): $CancellablePromise<core$0.Face[] | null> {
-    return $Call.ByID(1980238540, id);
+export function PersonFacePage(id: number, revision: number, ids: number[] | null): $CancellablePromise<core$0.FaceReviewPage> {
+    return $Call.ByID(2894130492, id, revision, ids);
+}
+
+/**
+ * PersonFaceReview returns the ranking and the first 24 faces for review.
+ */
+export function PersonFaceReview(id: number): $CancellablePromise<core$0.FaceReview> {
+    return $Call.ByID(3686352655, id);
 }
 
 /**

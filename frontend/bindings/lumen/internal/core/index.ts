@@ -80,6 +80,8 @@ export type {
     ExportOptions,
     ExportPreset,
     Face,
+    FaceReview,
+    FaceReviewPage,
     FailedFile,
     FailureGroup,
     GridItem,

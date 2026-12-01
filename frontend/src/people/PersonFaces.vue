@@ -36,14 +36,16 @@ const people = usePeople()
 const id = computed(() => route.value?.params.id ?? 0)
 const person = ref<Person | null>(null)
 const faces = shallowRef<Face[]>([])
+const faceIds = shallowRef<number[]>([])
 const selected = shallowRef(new Set<number>())
 const busy = ref(false)
 const loading = ref(false)
 const error = ref('')
 const picker = ref(false)
-const limit = ref(24)
 const pictureHint = ref(route.value?.query.picture === '1')
+const facePageSize = 48
 let revision = 0
+let rankingRevision = 0
 let loadRequest = 0
 onBeforeUnmount(() => {
   revision++
@@ -51,36 +53,81 @@ onBeforeUnmount(() => {
 })
 const name = computed(() => person.value?.name || t('person.unnamed'))
 const count = computed(() => selected.value.size)
+const total = computed(() => faceIds.value.length)
 
-async function load() {
+function clearReview() {
+  person.value = null
+  faces.value = []
+  faceIds.value = []
+  selected.value = new Set()
+}
+
+async function load(shown = faces.value.length) {
   if (!id.value) return
   const request = ++loadRequest
+  const personId = id.value
   loading.value = true
   try {
-    const [p, f] = await Promise.all([engine.person(id.value), engine.personFaces(id.value)])
+    let review = await engine.personFaceReview(personId)
     if (request !== loadRequest) return
-    person.value = p
-    faces.value = f
-    const present = new Set(f.map((face) => face.id))
-    selected.value = new Set([...selected.value].filter((face) => present.has(face)))
+    let visible = [...review.faces]
+    const end = Math.min(shown, review.ids.length)
+    for (let start = visible.length; start < end; start += facePageSize) {
+      const ids = review.ids.slice(start, Math.min(start + facePageSize, end))
+      const page = await engine.personFacePage(personId, review.revision, ids)
+      if (request !== loadRequest) return
+      if (page.stale) {
+        review = await engine.personFaceReview(personId)
+        if (request !== loadRequest) return
+        visible = review.faces
+        break
+      }
+      visible.push(...page.faces)
+    }
+    person.value = review.person
+    faces.value = visible
+    faceIds.value = review.ids
+    rankingRevision = review.revision
+    if (selected.value.size) {
+      const present = new Set(review.ids)
+      selected.value = new Set([...selected.value].filter((face) => present.has(face)))
+    }
   } catch (e) {
     if (request !== loadRequest) return
     // A privacy change must remove a cached face grid and its identity.
-    if (errorCode(e) === ErrorCode.NotFound) {
-      person.value = null
-      faces.value = []
-      selected.value = new Set()
-    }
+    if (errorCode(e) === ErrorCode.NotFound) clearReview()
     throw e
   } finally {
     if (request === loadRequest) loading.value = false
   }
 }
-async function refresh() {
+
+async function showMore() {
+  if (loading.value || busy.value) return
+  const ids = faceIds.value.slice(faces.value.length, faces.value.length + facePageSize)
+  if (!ids.length) return
+  const request = ++loadRequest
+  loading.value = true
+  error.value = ''
+  try {
+    const page = await engine.personFacePage(id.value, rankingRevision, ids)
+    if (request !== loadRequest) return
+    if (page.stale) {
+      await refresh(faces.value.length + ids.length)
+      return
+    }
+    faces.value = [...faces.value, ...page.faces]
+  } catch (e) {
+    if (request === loadRequest) error.value = errorText(e)
+  } finally {
+    if (request === loadRequest) loading.value = false
+  }
+}
+async function refresh(shown?: number) {
   const requested = revision
   error.value = ''
   try {
-    await load()
+    await load(shown)
   } catch (e) {
     if (requested === revision) error.value = errorText(e)
   }
@@ -89,12 +136,9 @@ watch(
   id,
   () => {
     revision++
-    person.value = null
-    faces.value = []
+    clearReview()
     error.value = ''
-    selected.value = new Set()
     picker.value = false
-    limit.value = 24
     void refresh()
   },
   { immediate: true },
@@ -102,9 +146,7 @@ watch(
 useLiveReload(load, (c) => c.people || c.assets || c.thumbs)
 onBeforeUnmount(
   onBlocksChanged(async () => {
-    person.value = null
-    faces.value = []
-    selected.value = new Set()
+    clearReview()
     await refresh()
   }),
 )
@@ -119,8 +161,7 @@ function clear() {
   if (!busy.value) selected.value = new Set()
 }
 function selectAll() {
-  if (!busy.value)
-    selected.value = count.value === faces.value.length ? new Set() : new Set(faces.value.map((f) => f.id))
+  if (!busy.value) selected.value = count.value === total.value ? new Set() : new Set(faceIds.value)
 }
 function escape(e: KeyboardEvent) {
   if (e.key === 'Escape' && !shortcutsSuspended() && !picker.value) clear()
@@ -181,21 +222,19 @@ const useAsCover = () =>
                 void engine
                   .setPersonCover(before.id, before.cover.id)
                   .then(() => people.load())
-                  .then(refresh)
+                  .then(() => refresh())
                   .catch(reportError),
             },
           ]
         : undefined,
     })
   })
-async function blockFace(face: Face | undefined) {
-  if (!face || busy.value) return
+async function blockFace(face: number | undefined) {
+  if (face === undefined || busy.value) return
   const requested = revision
-  if (await block(BlockKind.BlockFace, face.id, t('faces.face', { n: faces.value.indexOf(face) + 1 }), false)) {
+  if (await block(BlockKind.BlockFace, face, t('faces.face', { n: faceIds.value.indexOf(face) + 1 }), false)) {
     if (requested !== revision) return
-    person.value = null
-    faces.value = []
-    selected.value = new Set()
+    clearReview()
     await refresh()
   }
 }
@@ -219,7 +258,7 @@ const blockCommand: Command = {
   available: () => count.value > 0,
   enabled: () => count.value === 1 && !busy.value,
   reason: () => (busy.value ? t('faces.saving') : t('faces.blockReason')),
-  run: () => blockFace(faces.value.find((f) => selected.value.has(f.id))),
+  run: () => blockFace([...selected.value][0]),
 }
 useCommands([
   rejectCommand,
@@ -245,7 +284,7 @@ useCommands([
     <template #header>
       <PageHeader
         :title="t('faces.title', { name })"
-        :subtitle="person ? t('faces.count', { n: faces.length }) : t('faces.loading')"
+        :subtitle="person ? t('faces.count', { n: total }) : t('faces.loading')"
         :back="id ? { to: destination({ name: 'person', params: { id } }), label: name } : undefined"
       >
         <IconButton
@@ -254,11 +293,11 @@ useCommands([
           color="neutral"
           variant="ghost"
           :disabled="loading || busy"
-          @click="refresh"
+          @click="refresh()"
         />
       </PageHeader>
     </template>
-    <PersonHeader v-if="person" :id="id" :face-count="faces.length" reviewing class="face-hero" />
+    <PersonHeader v-if="person" :id="id" :face-count="total" reviewing class="face-hero" />
     <ViewBar class="faces-viewbar" :label="t('faces.title', { name })"
       ><p class="text-sm text-muted">{{ t('faces.hint', { name }) }}</p>
       <template #end
@@ -267,14 +306,14 @@ useCommands([
           color="neutral"
           variant="ghost"
           :disabled="busy"
-          :aria-pressed="count === faces.length"
+          :aria-pressed="count === total"
           command="faces.selectAll"
-          >{{ count === faces.length ? t('faces.clear') : t('faces.selectAll') }}</CommandButton
+          >{{ count === total ? t('faces.clear') : t('faces.selectAll') }}</CommandButton
         ></template
       ></ViewBar
     >
     <FeatureState v-if="error" kind="error" :title="error"
-      ><UButton color="primary" variant="solid" :disabled="busy || loading" @click="refresh">{{
+      ><UButton color="primary" variant="solid" :disabled="busy || loading" @click="refresh()">{{
         t('common.retry')
       }}</UButton></FeatureState
     >
@@ -298,7 +337,7 @@ useCommands([
       />
     </div>
     <div class="face-grid">
-      <div v-for="(f, i) in faces.slice(0, limit)" :key="f.id" class="face-cell" :data-face="f.id">
+      <div v-for="(f, i) in faces" :key="f.id" class="face-cell" :data-face="f.id">
         <MediaTile
           :id="f.assetId"
           :thumb="f.thumb"
@@ -325,14 +364,20 @@ useCommands([
               :label="t('faces.blockFace', { n: i + 1 })"
               :tip="t('faces.block')"
               :disabled="busy"
-              @click="blockFace(f)"
+              @click="blockFace(f.id)"
           /></template>
         </MediaTile>
       </div>
     </div>
-    <UButton v-if="faces.length > limit" class="mt-6" color="neutral" variant="outline" @click="limit += 48">{{
-      t('people.more', { n: Math.min(48, faces.length - limit) })
-    }}</UButton>
+    <UButton
+      v-if="faces.length < total"
+      class="mt-6"
+      color="neutral"
+      variant="outline"
+      :disabled="loading || busy"
+      @click="showMore"
+      >{{ t('people.more', { n: Math.min(facePageSize, total - faces.length) }) }}</UButton
+    >
     <FeatureState
       v-if="person && !faces.length && !error"
       kind="empty"
@@ -397,7 +442,7 @@ useCommands([
           color="neutral"
           variant="ghost"
           :disabled="count !== 1 || busy"
-          @click="blockFace(faces.find((f) => selected.has(f.id)))"
+          @click="blockFace([...selected][0])"
         />
       </SelectionDock>
     </template>

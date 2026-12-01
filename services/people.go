@@ -41,14 +41,17 @@ func (s *PeopleService) PersonFacts(ctx context.Context, id int64) (core.PersonF
 	return s.store.PersonFacts(ctx, id, companions)
 }
 
-// PersonFaces lists a person's faces for review, the least alike first, so
-// a face that isn't them is easy to spot.
-func (s *PeopleService) PersonFaces(ctx context.Context, id int64) ([]core.Face, error) {
-	faces, vecs, err := s.store.PersonFaces(ctx, id)
-	if err != nil {
-		return nil, err
+// PersonFaceReview returns the ranking and the first 24 faces for review.
+func (s *PeopleService) PersonFaceReview(ctx context.Context, id int64) (core.FaceReview, error) {
+	return s.store.PersonFaceReview(ctx, id, 24, people.OddOnesFirst)
+}
+
+// PersonFacePage reads the next faces from a ranking that is still current.
+func (s *PeopleService) PersonFacePage(ctx context.Context, id, revision int64, ids []int64) (core.FaceReviewPage, error) {
+	if len(ids) > 48 {
+		return core.FaceReviewPage{}, errors.New("too many faces in one review page")
 	}
-	return people.OddOnesFirst(faces, vecs), nil
+	return s.store.PersonFacePage(ctx, id, revision, ids)
 }
 
 // AssetFaces lists the faces in one photo, left to right.
