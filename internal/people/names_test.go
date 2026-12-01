@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"lumen/internal/core"
+	"lumen/internal/store"
 )
 
 func TestParseQueryFindsNames(t *testing.T) {
@@ -143,11 +144,16 @@ func TestParseQueryKeepsBlockedPeopleOut(t *testing.T) {
 	}
 }
 
-func TestOddOnesFirst(t *testing.T) {
-	faces := []core.Face{{ID: 1}, {ID: 2}, {ID: 3, ByUser: true}, {ID: 4}, {ID: 5}}
-	vecs := [][]float32{{1, 0}, {1, 0}, {0, 1}, {0, 1}, {1, 0}} // 4 is unlike most; 3 too, but settled
-	got := OddOnesFirst(faces, vecs)
-	if got[0].ID != 4 || got[4].ID != 3 {
-		t.Errorf("order = %v", got)
+func TestOddOnesFirstPreservesInputOrderForTies(t *testing.T) {
+	faces := []store.FaceRankInput{
+		{ID: 5, Vec: []float32{1, 0}},
+		{ID: 2, Vec: []float32{1, 0}},
+		{ID: 3, Vec: []float32{0, 1}, ByUser: true},
+		{ID: 4, Vec: []float32{0, 1}},
+		{ID: 1, Vec: []float32{1, 0}},
+		{ID: 6, Vec: []float32{1}}, // A face from a different model does not enter the mean.
+	}
+	if got, want := OddOnesFirst(faces), []int64{6, 4, 5, 2, 1, 3}; !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
 	}
 }

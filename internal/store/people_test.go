@@ -213,12 +213,9 @@ func TestPeopleEdits(t *testing.T) {
 		t.Errorf("empty unnamed person kept: %v", err)
 	}
 	// A named person with no faces left stays.
-	faces, _, _ := st.PersonFaces(ctx, pa)
-	var all []int64
-	for _, f := range faces {
-		all = append(all, f.ID)
-	}
-	if err := st.RejectFaces(ctx, pa, all); err != nil {
+	review, err := st.PersonFaceReview(ctx, pa, 0, unrankedFaceIDs)
+	check(t, err)
+	if err := st.RejectFaces(ctx, pa, review.IDs); err != nil {
 		t.Fatal(err)
 	}
 	if p, err := st.Person(ctx, pa); err != nil || p.Count != 0 {

@@ -68,19 +68,24 @@ func (s *Store) People(ctx context.Context) ([]core.Person, error) {
 
 // Person returns one person, with how many visible photos they are in.
 func (s *Store) Person(ctx context.Context, id int64) (core.Person, error) {
-	var people []core.Person
+	var person core.Person
 	err := s.read(ctx, func(tx *sql.Tx) (err error) {
-		people, err = queryAll(ctx, tx, scanPerson, `SELECT `+personFields+`, COALESCE(c.count, 0)
-			FROM people p LEFT JOIN person_counts c ON c.person_id = p.id WHERE p.id = ? AND NOT `+labelBlocked(core.BlockPerson, "p.id")+` AND NOT `+personCovered("p.id"), id)
-		if err != nil {
-			return err
-		}
-		if len(people) == 0 {
-			return ErrNotFound
-		}
-		return addKeptCovers(ctx, tx, people)
+		person, err = personByID(ctx, tx, id)
+		return err
 	})
+	return person, err
+}
+
+func personByID(ctx context.Context, tx *sql.Tx, id int64) (core.Person, error) {
+	people, err := queryAll(ctx, tx, scanPerson, `SELECT `+personFields+`, COALESCE(c.count, 0)
+		FROM people p LEFT JOIN person_counts c ON c.person_id = p.id WHERE p.id = ? AND NOT `+labelBlocked(core.BlockPerson, "p.id")+` AND NOT `+personCovered("p.id"), id)
 	if err != nil {
+		return core.Person{}, err
+	}
+	if len(people) == 0 {
+		return core.Person{}, ErrNotFound
+	}
+	if err := addKeptCovers(ctx, tx, people); err != nil {
 		return core.Person{}, err
 	}
 	return people[0], nil
@@ -160,33 +165,6 @@ func addKeptCovers(ctx context.Context, tx *sql.Tx, people []core.Person) error 
 func scanPerson(r *sql.Rows) (p core.Person, err error) {
 	err = r.Scan(&p.ID, &p.Name, &p.Me, &p.Relation, &p.RelationLabel, &p.Count)
 	return p, err
-}
-
-// PersonFaces returns a person's faces in visible photos with their identity
-// vectors (vecs[i] belongs to faces[i]), newest photos first. A face a face
-// block covers is left out.
-func (s *Store) PersonFaces(ctx context.Context, id int64) (faces []core.Face, vecs [][]float32, err error) {
-	type row struct {
-		f   core.Face
-		vec []float32
-	}
-	rows, err := queryAll(ctx, s.r, func(r *sql.Rows) (x row, err error) {
-		var vec []byte
-		err = r.Scan(&x.f.ID, &x.f.AssetID, &x.f.Thumb, &x.f.AssetW, &x.f.AssetH, &x.f.Video, &x.f.Frame, &x.f.X, &x.f.Y, &x.f.W, &x.f.H,
-			&x.f.Person, &x.f.Name, &x.f.ByUser, &vec)
-		x.vec = bytesFloat32(vec)
-		return x, err
-	}, "SELECT "+faceColumns+", f.vec"+faceFrom+
-		` WHERE f.person_id = ? AND `+visibleA+` AND `+faceShown+` AND NOT `+labelBlocked(core.BlockPerson, "f.person_id")+`
-		ORDER BY a.taken_at DESC, f.id`, id)
-	if err != nil {
-		return nil, nil, err
-	}
-	faces, vecs = make([]core.Face, len(rows)), make([][]float32, len(rows))
-	for i, x := range rows {
-		faces[i], vecs[i] = x.f, x.vec
-	}
-	return faces, vecs, nil
 }
 
 // AssetFaces returns the faces in one photo, left to right, except those a

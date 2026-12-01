@@ -649,6 +649,20 @@ type Face struct {
 	ByUser  bool    `json:"byUser"` // the user put this face with this person
 }
 
+// FaceReview holds the ranked IDs for selection and the first page for display.
+type FaceReview struct {
+	Person   Person  `json:"person"`
+	IDs      []int64 `json:"ids"`
+	Faces    []Face  `json:"faces"`
+	Revision int64   `json:"revision"`
+}
+
+// FaceReviewPage contains visible faces in requested order, or asks for a new ranking.
+type FaceReviewPage struct {
+	Faces []Face `json:"faces"`
+	Stale bool   `json:"stale"`
+}
+
 // Person is someone who appears in the photos: a group of faces the AI
 // found, or the user made, named or not.
 type Person struct {

@@ -95,6 +95,8 @@ import type {
   FailedFile,
   FailureGroup as RawFailureGroup,
   Face,
+  FaceReview as RawFaceReview,
+  FaceReviewPage as RawFaceReviewPage,
   GridItem,
   LegacyPreferences,
   MediaCaps,
@@ -239,6 +241,8 @@ export type SearchResults = Omit<NonNullLists<SearchResult, 'items' | 'unassigne
 }
 
 export type PersonFacts = NonNullLists<RawPersonFacts, 'companions'>
+export type FaceReview = NonNullLists<RawFaceReview, 'ids' | 'faces'>
+export type FaceReviewPage = NonNullLists<RawFaceReviewPage, 'faces'>
 /** One asset in a duplicate group, with all its file paths (and each one's mtime). */
 export type DuplicateItem = NonNullLists<RawDuplicateItem, 'paths' | 'mtimes'>
 /** Exact copies or similar photos to review. */
@@ -822,7 +826,14 @@ export const engine = {
     const r = await PeopleService.PersonFacts(id)
     return { ...r, companions: r.companions ?? [] }
   },
-  personFaces: async (id: number): Promise<Face[]> => (await PeopleService.PersonFaces(id)) ?? [],
+  personFaceReview: async (id: number): Promise<FaceReview> => {
+    const review = await PeopleService.PersonFaceReview(id)
+    return { ...review, ids: review.ids ?? [], faces: review.faces ?? [] }
+  },
+  personFacePage: async (id: number, revision: number, ids: number[]): Promise<FaceReviewPage> => {
+    const page = await PeopleService.PersonFacePage(id, revision, ids)
+    return { ...page, faces: page.faces ?? [] }
+  },
   assetFaces: async (id: number): Promise<Face[]> => (await PeopleService.AssetFaces(id)) ?? [],
   suggestPeople: async (text: string): Promise<Person[]> => (await PeopleService.SuggestPeople(text)) ?? [],
   personByName: (name: string): Promise<number> => PeopleService.PersonByName(name),

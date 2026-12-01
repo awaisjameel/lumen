@@ -179,7 +179,13 @@ func TestFaceLookalikeThresholdOnTheFaceCorpus(t *testing.T) {
 	}
 	faces := 0
 	for _, id := range ids {
-		_, vecs, err := st.PersonFaces(ctx, id)
+		var vecs [][]float32
+		_, err := st.PersonFaceReview(ctx, id, 0, func(inputs []store.FaceRankInput) []int64 {
+			for _, input := range inputs {
+				vecs = append(vecs, input.Vec)
+			}
+			return nil
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
