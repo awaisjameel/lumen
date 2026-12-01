@@ -284,7 +284,12 @@ func (s *LibraryService) PreviewCollection(ctx context.Context, view core.View, 
 	if err != nil {
 		return nil, err
 	}
-	return s.store.PreviewCollection(ctx, view, minScore, newestDayOnly)
+	items, err := s.store.PreviewCollection(ctx, view, minScore, newestDayOnly)
+	if errors.Is(err, store.ErrNotFound) {
+		// A card can lose its collection while a lazy preview is starting.
+		return []core.CollectionPreviewItem{}, nil
+	}
+	return items, err
 }
 
 // Focus tells the indexer which days are on screen so they are processed first.
