@@ -278,6 +278,15 @@ func (s *LibraryService) Days(ctx context.Context, from, to string, view core.Vi
 	return s.store.DayItems(ctx, from, to, view, minScore)
 }
 
+// PreviewCollection reads a cover sample or a preview from just the newest day.
+func (s *LibraryService) PreviewCollection(ctx context.Context, view core.View, newestDayOnly bool) ([]core.CollectionPreviewItem, error) {
+	minScore, err := tagConfidence(ctx, s.store)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.PreviewCollection(ctx, view, minScore, newestDayOnly)
+}
+
 // Focus tells the indexer which days are on screen so they are processed first.
 func (s *LibraryService) Focus(from, to string) { s.ix.SetFocus(from, to) }
 

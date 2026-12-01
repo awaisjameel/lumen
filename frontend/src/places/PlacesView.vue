@@ -6,11 +6,10 @@ import UButton from '../shared/navigation/NavButton.vue'
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useDestination, useNavigation } from '../shared/navigation/router'
 import { BlockKind, engine, Filter, thumbUrl } from '../bridge'
-import type { Place, View } from '../bridge'
+import type { CollectionPreviewItem, Place, View } from '../bridge'
 import { icons } from '../design/icons'
 import { block, onBlocksChanged } from '../shared/block'
 import { useCollectionPreview } from '../shared/collectionPreview'
-import type { PreviewItem } from '../shared/collectionPreview'
 import { logError, reportError } from '../shared/errors'
 import { formatNumber, t } from '../shared/i18n'
 import { useLiveReload } from '../shared/liveReload'
@@ -61,7 +60,16 @@ const selectedPlace = computed(() => filtered.value.find((p) => p.id === selecte
 const groups = computed(() => countryGroups.value.filter((group) => !country.value || group.name === country.value))
 const view = computed<View>(() => ({ filter: Filter.FilterAll, place: selected.value }))
 const preview = useCollectionPreview(() => view.value)
-useLiveReload(load, (c) => c.assets || c.thumbs)
+useLiveReload(
+  async () => {
+    await load()
+    if (selectedPlace.value) {
+      preview.clear()
+      await preview.load()
+    }
+  },
+  (c) => c.assets || c.thumbs,
+)
 onBeforeUnmount(onBlocksChanged(invalidate))
 watch(country, () => {
   selected.value = 0
@@ -110,7 +118,7 @@ async function closePreview() {
   await nextTick()
   if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })
 }
-async function openPhoto(item: PreviewItem) {
+async function openPhoto(item: CollectionPreviewItem) {
   const place = selectedPlace.value
   if (!place) return
   const scope: View = { filter: Filter.FilterAll, place: place.id }

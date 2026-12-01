@@ -376,6 +376,42 @@ export interface CityMatch {
 }
 
 /**
+ * CollectionPreviewItem carries a small preview tile and its day in the grid.
+ */
+export interface CollectionPreviewItem {
+    "id": number;
+    "w": number;
+    "h": number;
+    "v"?: boolean;
+
+    /**
+     * a video's length, ms
+     */
+    "d"?: number;
+    "f"?: boolean;
+
+    /**
+     * thumbnail version; 0 = not made yet
+     */
+    "t": number;
+
+    /**
+     * search results: the best-matching moment of a video, ms
+     */
+    "at"?: number;
+
+    /**
+     * The Trash names each item by its file and says what deleting it from
+     * disk takes: the first file's name, and the size and number of all its
+     * files. Other views leave them empty.
+     */
+    "name"?: string;
+    "size"?: number;
+    "files"?: number;
+    "day": string;
+}
+
+/**
  * CompressionEffort changes search time, with unchanged preservation checks.
  */
 export enum CompressionEffort {

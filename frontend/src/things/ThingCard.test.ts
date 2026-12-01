@@ -11,7 +11,7 @@ import ThingCard from './ThingCard.vue'
 let wrapper: ReturnType<typeof mountInApp> | undefined
 vi.mock('../bridge', async (importOriginal) => ({
   ...(await importOriginal<typeof Bridge>()),
-  engine: { timeline: vi.fn(), days: vi.fn() },
+  engine: { previewCollection: vi.fn() },
 }))
 afterEach(() => {
   wrapper?.unmount()
@@ -59,10 +59,9 @@ it('loads a visible Thing mosaic on demand and clears it immediately when blocks
       disconnect = vi.fn()
     },
   )
-  vi.mocked(engine.timeline).mockResolvedValue([{ day: '2026-10-01', count: 3 }])
-  vi.mocked(engine.days).mockResolvedValue([
-    { day: '2026-10-01', items: [1, 2, 3].map((id) => ({ id, w: 100, h: 100, t: 1 })) },
-  ])
+  vi.mocked(engine.previewCollection).mockResolvedValue(
+    [1, 2, 3].map((id) => ({ day: '2026-10-01', id, w: 100, h: 100, t: 1 })),
+  )
   const router = createTestNavigation()
   wrapper = mountInApp(ThingCard, {
     plugins: [router, createPinia()],
@@ -83,7 +82,7 @@ it('loads a visible Thing mosaic on demand and clears it immediately when blocks
     },
   })
   await flushPromises()
-  expect(engine.timeline).toHaveBeenCalledWith({ filter: '', tag: 1 }, expect.any(AbortSignal))
+  expect(engine.previewCollection).toHaveBeenCalledWith({ filter: '', tag: 1 }, false, expect.any(AbortSignal))
   expect(wrapper.findAll('a[aria-label="Dogs"] img')).toHaveLength(3)
   await showBlocksChanged()
   await flushPromises()
