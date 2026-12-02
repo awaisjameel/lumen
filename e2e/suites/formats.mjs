@@ -83,11 +83,11 @@ await guard('index', async () => {
     progress.skipped >= 1 && progress.errors === 0,
     JSON.stringify({ skipped: progress.skipped, errors: progress.errors }),
   )
-  const calendars = byName(/^calendar\.(jpg|png)$/)
+  const dated = byName(/^calendar\.(jpg|png)$/)
   check('the timeline uses the valid leap-day digitisation date for both photos',
-    calendars.length === 2 && calendars.every((a) => a.takenAt === Date.UTC(2024, 1, 29, 23, 59, 59) / 1000 && a.dateFrom === 'exif' && a.thumb > 0),
-    calendars.map((a) => [a.name, a.takenAt, a.dateFrom, a.thumb]))
-  const png = calendars.find((a) => a.name === 'calendar.png')
+    dated.length === 2 && dated.every((a) => a.takenAt === Date.UTC(2024, 1, 29, 23, 59, 59) / 1000 && a.dateFrom === 'exif' && a.thumb > 0),
+    dated.map((a) => [a.name, a.takenAt, a.dateFrom, a.thumb]))
+  const png = dated.find((a) => a.name === 'calendar.png')
   if (png) {
     const info = await media(page, 'Inspect', png.id)
     check('PNG camera settings reach the inspector', info.lens === 'Fixture lens' && info.iso === '200' &&

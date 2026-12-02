@@ -14,7 +14,8 @@ from pathlib import Path
 from ci_scope import EVERYTHING, LATENCY_FILES, LATENCY_PREFIXES, Scope, classify, lines, scope
 
 ROOT = Path(__file__).resolve().parent.parent
-JOIN = re.compile(r"filepath\.Join\(([^)]*)\)")
+# A call's arguments, which may themselves be calls: filepath.Join(Root(tb), "e2e").
+JOIN = re.compile(r"filepath\.Join\(((?:[^()]|\([^()]*\))*)\)")
 LITERAL = re.compile(r'"([^"]*)"')
 EMBED = re.compile(r"^//go:embed\s+(.+)$", re.MULTILINE)
 GIT = shutil.which("git") or "git"
@@ -32,16 +33,21 @@ def go_sources() -> list[Path]:
     return [ROOT / name for name in listed.stdout.split()]
 
 
-def frontend_paths_read_by_go() -> set[str]:
-    """Every frontend path a Go file reads, embeds or names, relative to the repository."""
+# Folders outside the Go packages whose files the build job also checks.
+APP_FOLDERS = ("frontend", "e2e")
+APP_PREFIXES = tuple(f"{folder}/" for folder in APP_FOLDERS)
+
+
+def app_paths_read_by_go() -> set[str]:
+    """Every frontend or e2e path a Go file reads, embeds or names, relative to the repository."""
     found: set[str] = set()
     for source in go_sources():
         text = source.read_text(encoding="utf-8")
         for call in JOIN.findall(text):
             parts = [part for part in LITERAL.findall(call) if part != ".."]
-            if parts[:1] == ["frontend"]:
+            if parts[:1] and parts[0] in APP_FOLDERS:
                 found.add("/".join(parts))
-        found.update(literal for literal in LITERAL.findall(text) if literal.startswith("frontend/"))
+        found.update(literal for literal in LITERAL.findall(text) if literal.startswith(APP_PREFIXES))
         for patterns in EMBED.findall(text):
             found.update(p.removeprefix("all:") for p in patterns.split() if "frontend/" in p)
     return found
@@ -100,14 +106,18 @@ class ChangeScope(unittest.TestCase):
 
 
 class RulesMatchTheCode(unittest.TestCase):
-    def test_every_frontend_path_go_reads_runs_the_go_tests(self) -> None:
-        found = frontend_paths_read_by_go()
-        self.assertIn("frontend/src/bridge/index.ts", found)  # the scan itself works
+    def test_every_frontend_or_e2e_path_go_reads_runs_the_go_tests(self) -> None:
+        found = app_paths_read_by_go()
+        # The scan itself works, for a file and for a folder of test inputs.
+        self.assertIn("frontend/src/bridge/index.ts", found)
+        self.assertIn("e2e/fixtures/faces", found)
         # frontend/dist is the build output: Go tests need it only to exist,
         # apart from navigation.json, whose source is the navigation rule.
         for path in sorted(found - {"frontend/dist", "frontend/dist/navigation.json"}):
+            # A folder is read for the files in it.
+            changed = f"{path}/file" if (ROOT / path).is_dir() else path
             with self.subTest(path=path):
-                self.assertTrue(classify(path).go, f"{path} is read by Go but would not run the Go tests")
+                self.assertTrue(classify(changed).go, f"{path} is read by Go but would not run the Go tests")
         self.assertTrue(classify("frontend/src/shared/navigation/contract.ts").go)
 
     @unittest.skipUnless(GO, "needs the Go toolchain to list the benchmark's packages")

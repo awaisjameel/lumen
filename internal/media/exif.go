@@ -56,14 +56,29 @@ func (f photoTags) text(key string) string {
 	return strings.TrimSpace(strings.TrimRight(s, "\x00"))
 }
 
+// number reads an integer tag. A tag written with several values, such as
+// ISOSpeedRatings on some cameras, counts by its first.
 func (f photoTags) number(key string) int {
-	switch v := f[key].Value.(type) {
+	v := f[key].Value
+	if values, ok := v.([]any); ok && len(values) > 0 {
+		v = values[0]
+	}
+	switch v := v.(type) {
 	case uint16:
 		return int(v)
 	case uint32:
 		return int(v)
 	}
 	return 0
+}
+
+// rational reads a positive rational tag as a number.
+func (f photoTags) rational(key string) (float64, bool) {
+	r, ok := f[key].Value.(imagemeta.Rat[uint32])
+	if !ok || r.Num() == 0 || r.Den() == 0 {
+		return 0, false
+	}
+	return r.Float64(), true
 }
 
 func (f photoTags) orientation() int {
@@ -73,10 +88,19 @@ func (f photoTags) orientation() int {
 	return 1
 }
 
+// exifDateLayout is the fixed-width date EXIF stores, in the camera's wall clock.
+const exifDateLayout = "2006:01:02 15:04:05"
+
 // Parse the camera's wall clock before choosing a date: constructing a time
 // from unchecked fields would turn 30 February into a plausible day in March.
+// Only the fixed-width date is read, as before calendar validation: some
+// software appends fractional seconds or a zone that the date does not need.
 func (f photoTags) date(key string) time.Time {
-	t, err := time.Parse("2006:01:02 15:04:05", f.text(key))
+	s := f.text(key)
+	if len(s) > len(exifDateLayout) {
+		s = s[:len(exifDateLayout)]
+	}
+	t, err := time.Parse(exifDateLayout, s)
 	if err != nil || !core.Plausible(t) {
 		return time.Time{}
 	}
@@ -113,11 +137,13 @@ func (f photoTags) metadata(m *Metadata) {
 func (f photoTags) inspection(info *core.MediaInspection) {
 	info.Orientation = f.orientation()
 	info.Lens = f.text("LensModel")
-	if r, ok := f["ExposureTime"].Value.(imagemeta.Rat[uint32]); ok && r.Den() != 0 && r.Num() != 0 {
-		info.Exposure = strconv.FormatUint(uint64(r.Num()), 10) + "/" + strconv.FormatUint(uint64(r.Den()), 10)
+	// Written as camera RAW's are, so one shutter speed reads the same in
+	// the inspector whichever reader found it.
+	if seconds, ok := f.rational("ExposureTime"); ok {
+		info.Exposure = exposureTime(seconds)
 	}
-	if r, ok := f["FNumber"].Value.(imagemeta.Rat[uint32]); ok && r.Den() != 0 && r.Num() != 0 {
-		info.Aperture = strconv.FormatFloat(r.Float64(), 'f', -1, 64)
+	if aperture, ok := f.rational("FNumber"); ok {
+		info.Aperture = fNumber(aperture)
 	}
 	if iso := f.number("ISO"); iso > 0 {
 		info.ISO = strconv.Itoa(iso)

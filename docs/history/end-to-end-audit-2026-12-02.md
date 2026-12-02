@@ -55,7 +55,9 @@ On the branch's production build:
 
 ## Follow-up on the merged application
 
-The follow-up started from `4c9547b`. The EXIF reader now checks the camera's date fields before converting them to wall-clock seconds. A valid digitisation date can supply the capture date when the original is impossible. The index and the inspector read the same primary-image tags, including the exposure, lens, aperture and ISO on PNG. The metadata upgrade repairs affected photo dates and the original date retained beneath a user correction. Videos and previously compatible camera RAW keep their metadata.
+The follow-up started from `4c9547b`. The EXIF reader now checks the camera's date fields before converting them to wall-clock seconds. A valid digitisation date can supply the capture date when the original is impossible. The index and the inspector read the same primary-image tags, including the exposure, lens, aperture and ISO on PNG. The metadata upgrade repairs affected photo dates and the original date retained beneath a user correction. Videos and previously compatible camera RAW keep their metadata. LibRaw still converts a RAW file's date to a timestamp before Lumen sees it, so an impossible date in a RAW file still moves into March.
+
+A review of the branch kept the old reader's tolerance of text after the fixed-width date, such as fractional seconds or a zone, and its reading of an ISO tag written with several values. Exposure and aperture now read the same in the inspector whether LibRaw or the EXIF reader found them.
 
 On 1,066 inputs, the before-and-after metadata comparison changed the impossible February date and removed a control character from one camera name. The other 1,064 results agreed. JPEG and PNG regression files exercise the leap-day fallback through the decoder, the store and the native application.
 
