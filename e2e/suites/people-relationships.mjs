@@ -67,7 +67,6 @@ try {
   await start()
   await unthrottle(app.page)
   await lib(app.page, 'AddSources', [photos])
-  await app.page.reload()
   await waitIndexed(app.page, { ai: true, atLeast: PHOTOS, timeout: 600_000, log: console.log })
   await lib(app.page, 'SetPaused', true)
   const ids = (await lib(app.page, 'Selection', { filter: '' }, [], false)).ids
@@ -76,6 +75,8 @@ try {
   const named = {}
   for (const [i, name] of ['Ali', 'Jane', 'Sara', 'Omar', 'Zoe', 'Sam'].entries())
     named[name] = await people(app.page, 'NameFaces', [faces[i]], name)
+  // Read the seeded library once its initial bridge calls have finished.
+  await app.page.waitForNetworkIdle()
   await app.page.reload()
 
   // Me: offered on People until chosen, chosen with one click.

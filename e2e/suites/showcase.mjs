@@ -17,7 +17,7 @@ const dev = spawn('wails3', ['dev', '-config', './build/config.yml', '-port', '9
   cwd: ROOT,
   env: { ...process.env, LUMEN_DATA_DIR: dataDir, LUMEN_DEVTOOLS_PORT: String(s.port) },
   stdio: 'ignore',
-  shell: true,
+  windowsHide: true,
 })
 let browser
 try {
@@ -35,8 +35,7 @@ try {
     if (!page) await sleep(200)
   }
   s.watch(page)
-  await page.reload()
-  await sleep(8000)
+  await page.waitForSelector('aside a[href="/"]', { visible: true, timeout: 120_000 })
   await go(page, '/__showcase', 5000)
   await page.waitForFunction(
     () => [...document.querySelectorAll('h1')].some((h) => h.textContent.includes('Component showcase')),
