@@ -57,7 +57,7 @@ func ReadMetadata(path string, kind core.Kind) (Metadata, error) {
 
 	// imagemeta (needed for HEIC) silently returns nothing for some real JPEGs,
 	// e.g. GoPro files. goexif reads those, so it backs it up for JPEG/TIFF.
-	if family := core.FamilyOf(path); m.TakenAt.IsZero() && m.Camera == "" && (family == core.FamilyJPEG || family == core.FamilyTIFF) {
+	if family := contentFamily(path); m.TakenAt.IsZero() && m.Camera == "" && (family == core.FamilyJPEG || family == core.FamilyTIFF) {
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
 			fillFromGoexif(f, &m)
 		}

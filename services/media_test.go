@@ -356,6 +356,17 @@ func TestEvictedThumbnailIsRebuiltOnItsNextRequest(t *testing.T) {
 	}
 }
 
+func TestAThumbnailLostToAPowerCutIsMadeAgain(t *testing.T) {
+	for name, lost := range map[string][]byte{"empty": {}, "zeros": make([]byte, 64)} {
+		l := newShownLibrary(t, 1)
+		check(t, os.WriteFile(l.cache.Path(1, core.ThumbLarge), lost, 0o600))
+		rec := l.get(t, "/thumb/1/1024?v=1")
+		if rec.Code != http.StatusOK || rec.Body.String() != "large thumbnail, rebuilt" {
+			t.Errorf("%s: status %d, body %q, want the rebuilt thumbnail", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestManyThumbnailRequestsMakeOneDatabaseWrite(t *testing.T) {
 	l := newShownLibrary(t, 20)
 	for range 5 { // the grid scrolls over the same photos again and again

@@ -41,6 +41,7 @@ Phases 0 to 4 have no records of their own: Phase 0's measurements are in [the s
 - 6 November 2026: [PR #56 integration audit](pr56-integration-audit-2026-11-06.md): the findings, repairs and verification ledger for the integrated children of issue #31, with its 11 November local addendum
 - 25 November 2026: [People: Me and relationships](people-relationships-2026-11-25.md): the Google Photos parity checklist, model, search rules and acceptance evidence for issue #30
 - 1 December 2026: [Windows application stability audit](stability-audit-2026-12-01.md), covering native media, library workflows and installer acceptance.
+- 2 December 2026: [end-to-end audit](end-to-end-audit-2026-12-02.md): misnamed and damaged media, the viewer and player during indexing, live file changes and crash recovery.
 
 ## Acceptance logs
 

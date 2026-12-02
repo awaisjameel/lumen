@@ -218,13 +218,17 @@ func (m *MediaService) serveCachedPicture(w http.ResponseWriter, r *http.Request
 	serveOpened(w, r, file, "image/jpeg")
 }
 
-// openCached opens a cached picture. If it is not there it calls rebuild
-// (which answers the request itself and returns false when it cannot make it)
+// openCached opens a cached picture. If it is not there (or not intact: see
+// media.Intact) it calls rebuild (which answers the request itself and returns false when it cannot make it)
 // and opens it again. Opening, not a separate check, decides: the size cap can
 // evict the file between a check and the open, and that must cost one rebuild,
 // not a 404. It answers a request it cannot open a picture for.
 func (m *MediaService) openCached(w http.ResponseWriter, id int64, path string, rebuild func() bool) (*os.File, bool) {
 	file, err := m.open(path)
+	if err == nil && !media.Intact(file) {
+		_ = file.Close() // only read from; on Windows an open file cannot be replaced
+		err = os.ErrNotExist
+	}
 	if err != nil {
 		if !rebuild() {
 			return nil, false

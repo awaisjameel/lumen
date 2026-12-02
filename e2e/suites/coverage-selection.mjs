@@ -21,6 +21,10 @@ s.watch(page, { context: () => step, expected: (row) =>
     row.status === 422 && row.code === 'selection_changed') ||
   (row.kind === 'response' && row.url.endsWith('?v=coverage-gate-probe') && row.status === 404),
 })
+// Intercepting requests while the app is still loading can lose one of them,
+// and the window then stays blank: the first grid comes before the observer.
+await page.waitForSelector('.scroller .cell[id]')
+await page.waitForNetworkIdle()
 const trace = await mutationTrace(page, undefined, readers)
 const equals = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected)
 const counts = () => lib(page, 'Counts')

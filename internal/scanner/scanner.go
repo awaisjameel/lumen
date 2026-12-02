@@ -68,7 +68,7 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 		if Excluded(src.Path, under, opt.SkipDirs) {
 			return Result{}, nil // a full scan leaves it out too
 		}
-		root = under
+		root = spelled(src.Path, under)
 	}
 	// A source can be a junction or symbolic link to its folder (a moved
 	// Pictures folder often is). The walk reads the folder it points to, and
@@ -167,6 +167,7 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 		}
 	}()
 
+	var respelled []store.FileStat // unchanged, but it or a folder above it was renamed only in case
 	walkErr := core.WalkDir(walkRoot, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -222,6 +223,10 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 		prev, ok := known[key]
 		delete(known, key)
 		if ok && prev.Size == info.Size() && prev.MTime == info.ModTime().UnixNano() {
+			if prev.Path != path {
+				prev.Path = path
+				respelled = append(respelled, prev)
+			}
 			return nil
 		}
 		select {
@@ -247,6 +252,15 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 	// Absence inside it is only evidence of deletion while its root is readable.
 	if err := CheckRoot(ctx, src.Path); err != nil {
 		return res, err
+	}
+
+	for batch := range slices.Chunk(respelled, 1000) {
+		if err := s.Store.RespellFiles(ctx, batch); err != nil {
+			return res, fmt.Errorf("save renamed paths: %w", err)
+		}
+	}
+	if len(respelled) > 0 && s.OnIngested != nil {
+		s.OnIngested(0)
 	}
 
 	// Whatever is left in known was not found on disk.

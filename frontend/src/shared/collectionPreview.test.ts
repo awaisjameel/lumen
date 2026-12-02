@@ -90,3 +90,26 @@ it('keeps a loaded mosaic when a card payload is replaced with the same scope', 
   await sample.load()
   expect(engine.previewCollection).toHaveBeenCalledTimes(1)
 })
+
+it('keeps the sample shown while it is read again, and can be retried after that fails', async () => {
+  vi.mocked(engine.previewCollection).mockResolvedValueOnce([item])
+  const { sample } = mounted()
+  await sample.load()
+  let fail: ((error: Error) => void) | undefined
+  vi.mocked(engine.previewCollection).mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      fail = reject
+    }),
+  )
+  const reading = sample.refresh()
+  expect(sample.items.value).toEqual([item])
+  expect(sample.loading.value).toBe(false)
+  fail?.(new Error('busy'))
+  await reading
+  expect(sample.items.value).toEqual([])
+  expect(sample.error.value).toContain('busy')
+  vi.mocked(engine.previewCollection).mockResolvedValueOnce([item])
+  await sample.load()
+  expect(sample.items.value).toEqual([item])
+  expect(sample.error.value).toBe('')
+})

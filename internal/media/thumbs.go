@@ -23,8 +23,8 @@ import (
 // a fix); the indexer then re-runs just that stage.
 // Photos and videos have their own, as different code serves them.
 const (
-	MetadataVersion       = "imagemeta-1.1+goexif+vips-5" // JPEG XL's EXIF is extracted by the bundled decoder.
-	ThumbnailVersion      = "vips-8.18-4"                 // JPEG XL keeps colour profiles and straight alpha.
+	MetadataVersion       = "imagemeta-1.1+goexif+vips-6" // photos are read as what they are, whatever their name says
+	ThumbnailVersion      = "vips-8.18-5"                 // photos are decoded as what they are, whatever their name says
 	VideoMetadataVersion  = "ffprobe-9.0-2"
 	VideoThumbnailVersion = "ffmpeg-9.0+vips-8.18-2" // frame times are relative to playback, including offset containers
 )
@@ -107,7 +107,7 @@ type Subtitler interface {
 
 // Decoders is the production Decoder.
 // Everything ends in the same libvips pipeline (rotate, resize, sRGB); only
-// decoding differs by format:
+// decoding differs by format (see contentFamily):
 //
 //   - HEIC/HEIF: Windows' own decoder (WIC), else FFmpeg
 //   - camera RAW: the LibRaw worker (see raw.go)
@@ -132,7 +132,7 @@ type Decoders struct {
 // container's tags for videos.
 func (d Decoders) Metadata(ctx context.Context, path string, kind core.Kind) (Metadata, error) {
 	if kind != core.KindVideo {
-		switch core.FamilyOf(path) {
+		switch contentFamily(path) {
 		case core.FamilyRAW:
 			return d.rawMetadata(ctx, path)
 		case core.FamilyJXL:
@@ -241,7 +241,7 @@ func (d Decoders) open(ctx context.Context, path string, kind core.Kind, orienta
 	if kind != core.KindPhoto {
 		return source{}, ErrUnsupported // videos: see Frames
 	}
-	switch core.FamilyOf(path) {
+	switch contentFamily(path) {
 	case core.FamilyHEIF:
 		return d.heif(ctx, path, orientation, maxSide)
 	case core.FamilyRAW:

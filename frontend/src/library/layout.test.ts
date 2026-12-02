@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { buildLayout, prefetchDays, rowOfItem } from './layout'
+import { THUMB_LARGE, THUMB_SMALL, ThumbFit } from '../bridge'
+import { buildLayout, prefetchDays, rowOfItem, tileThumb } from './layout'
 
 it('stops the prefetch span at an oversized day until its rows reach the viewport', () => {
   const newest = '2026-11-30'
@@ -38,4 +39,18 @@ it('budgets whole off-screen days on each side of the viewport', () => {
     '2026-11-29',
     '2026-11-27',
   ])
+})
+
+it.each([
+  ['an ordinary photo', 6000, 4000, 190, 1, ThumbFit.ThumbCover, THUMB_SMALL],
+  ['an ordinary photo on a dense display', 6000, 4000, 190, 2, ThumbFit.ThumbCover, THUMB_SMALL],
+  ['a phone screenshot', 1080, 2340, 190, 1, ThumbFit.ThumbCover, THUMB_SMALL],
+  ['a long screenshot', 1080, 9000, 190, 1, ThumbFit.ThumbCover, THUMB_LARGE],
+  ['a panorama', 16000, 3000, 190, 1, ThumbFit.ThumbCover, THUMB_LARGE],
+  ['a panorama shown whole', 16000, 3000, 190, 1, ThumbFit.ThumbContain, THUMB_SMALL],
+  ['a photo in the largest tiles', 6000, 4000, 360, 1.5, ThumbFit.ThumbCover, THUMB_LARGE],
+  ['a photo of unknown size', 0, 0, 360, 2, ThumbFit.ThumbCover, THUMB_SMALL],
+  ['a photo smaller than its thumbnail', 200, 20, 360, 2, ThumbFit.ThumbCover, THUMB_SMALL],
+])('gives %s the thumbnail that looks sharp in its cell', (_, w, h, cell, ratio, fit, size) => {
+  expect(tileThumb({ w, h }, cell, ratio, fit)).toBe(size)
 })

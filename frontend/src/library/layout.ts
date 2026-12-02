@@ -2,7 +2,8 @@
 // built from per-day counts alone, so the scroll height is right before a
 // single item is loaded, and scrolling to 2014 is instant.
 
-import type { DayBucket } from '../bridge'
+import { THUMB_LARGE, THUMB_SMALL, ThumbFit } from '../bridge'
+import type { DayBucket, GridItem, ThumbSize } from '../bridge'
 
 const HEADER_H = 48
 export const GAP = 4
@@ -67,6 +68,23 @@ export function buildLayout(
     }
   }
   return { rows, cols, cell, caption, offsets, total: y, headers, rowOfDay, countOfDay }
+}
+
+/** How far a small thumbnail may be enlarged to fill its cell before it looks soft enough to need the large one. */
+const MAX_ENLARGEMENT = 2.5
+
+/**
+ * Which thumbnail a cell shows. The small one serves ordinary photos at
+ * ordinary sizes, so scrolling stays cheap. A long screenshot or a panorama
+ * keeps only a few pixels of its short edge there, and the largest tiles
+ * spread any photo thin, so those take the large one.
+ */
+export function tileThumb(item: Pick<GridItem, 'w' | 'h'>, cell: number, pixelRatio: number, fit: ThumbFit): ThumbSize {
+  const long = Math.max(item.w, item.h)
+  const short = Math.min(item.w, item.h)
+  if (short <= 0 || long <= THUMB_SMALL) return THUMB_SMALL // unknown, or no larger than the small one
+  const fills = fit === ThumbFit.ThumbContain ? THUMB_SMALL : (THUMB_SMALL * short) / long
+  return cell * pixelRatio > fills * MAX_ENLARGEMENT ? THUMB_LARGE : THUMB_SMALL
 }
 
 /** Limit speculative reads by the number of items a whole day would send. */

@@ -31,14 +31,24 @@ func (s *Store) SetAdjustment(ctx context.Context, id int64, rotation int, flip 
 	return s.Adjustment(ctx, id, false)
 }
 
-// PlaybackPosition reads history only for an ordinary visible video.
+// PlaybackPosition reads history only for an ordinary visible video. One
+// watched to its end starts again from the beginning.
 func (s *Store) PlaybackPosition(ctx context.Context, id int64) (int64, error) {
-	var position int64
-	err := s.r.QueryRowContext(ctx, "SELECT COALESCE((SELECT position_ms FROM playback_history WHERE asset_id = assets.id), 0) FROM assets WHERE id = ? AND kind = 'video' AND "+visible, id).Scan(&position)
+	var position, duration int64
+	err := s.r.QueryRowContext(ctx, "SELECT COALESCE((SELECT position_ms FROM playback_history WHERE asset_id = assets.id), 0), COALESCE(duration_ms, 0) FROM assets WHERE id = ? AND kind = 'video' AND "+visible, id).Scan(&position, &duration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
-	return position, err
+	if err != nil || playedToEnd(position, duration) {
+		return 0, err
+	}
+	return position, nil
+}
+
+// playedToEnd reports whether a position leaves nothing to resume: within the
+// video's last second, or the last twentieth of a shorter one.
+func playedToEnd(position, duration int64) bool {
+	return duration > 0 && position >= duration-min(1000, duration/20)
 }
 
 // SetPlaybackPosition bounds and records an ordinary visible video position.

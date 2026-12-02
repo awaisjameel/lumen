@@ -360,3 +360,42 @@ it('exposes zoom limits without changing the pointer-centred zoom range', async 
     wrapper.unmount()
   }
 })
+
+it('keeps the copy shown, and the page, while the library changes around it', async () => {
+  vi.mocked(engine.inspect).mockResolvedValue({
+    orientation: 1,
+    hasProfile: false,
+    profile: '',
+    lens: '',
+    exposure: '',
+    aperture: '',
+    iso: '',
+    frameRate: '',
+    pages: 3,
+    tracks: [],
+  })
+  vi.mocked(engine.render)
+    .mockReset()
+    .mockImplementation((_id, _signal, page = 0) => Promise.resolve({ ...render, page, revision: `page-${page}` }))
+  const paged = { ...detail(1), caps: { ...detail(1).caps, paged: true } }
+  const wrapper = mount(ImageSurface, { props: { id: 1, thumb: 1, width: 6000, height: 4000, detail: paged } })
+  try {
+    await flushPromises()
+    wrapper.vm.turnPage(1)
+    await flushPromises()
+    const shown = wrapper.get('.original').element
+    expect(engine.render).toHaveBeenCalledTimes(2)
+    // Indexing names a place, and the viewer reads the details again.
+    await wrapper.setProps({ detail: { ...paged, placeId: 7, caps: { ...paged.caps } } })
+    await flushPromises()
+    expect(wrapper.get('.original').element).toBe(shown)
+    expect(wrapper.vm.page).toBe(1)
+    expect(engine.render).toHaveBeenCalledTimes(2)
+    // A turn does start the picture again.
+    await wrapper.setProps({ detail: { ...paged, adjustment: { rotation: 1, flip: false } } })
+    await flushPromises()
+    expect(engine.render).toHaveBeenCalledTimes(3)
+  } finally {
+    wrapper.unmount()
+  }
+})

@@ -28,7 +28,7 @@ static int lumen_init(void) {
 
 // lumen_error takes libvips' error log and clears it in one step. The log is
 // shared by every thread, so while several files fail at once one may take
-// another's message and leave that one none (see lastError).
+// another's message and leave that one none (see fileError).
 static char *lumen_error(void) {
 	return vips_error_buffer_copy();
 }
@@ -247,9 +247,11 @@ static int lumen_profile(const char *path, void **out, size_t *n) {
 import "C"
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 	"sync"
 	"unsafe"
@@ -288,7 +290,7 @@ func ThumbnailFile(path string, s Sizes) (Thumbs, error) {
 	defer C.free(unsafe.Pointer(cpath))
 	var o C.lumen_thumbs
 	rc := C.lumen_thumbs_file(cpath, C.int(s.Large), C.int(s.Small), C.int(s.Square), &o)
-	return collect(rc, &o, s.Square)
+	return collect(rc, &o, s.Square, path)
 }
 
 // Pixels is an image decoded outside libvips: 8-bit RGB (Bands 3) or RGBA
@@ -328,11 +330,12 @@ func ThumbnailPixels(p Pixels, s Sizes) (Thumbs, error) {
 	icc, iccLen := p.cICC()
 	rc := C.lumen_thumbs_pixels(unsafe.Pointer(unsafe.SliceData(p.Pix)), C.size_t(len(p.Pix)), C.int(p.W), C.int(p.H),
 		C.int(p.Bands), icc, iccLen, C.int(max(1, min(p.Orientation, 8))), C.int(s.Large), C.int(s.Small), C.int(s.Square), &o)
-	return collect(rc, &o, s.Square)
+	return collect(rc, &o, s.Square, "")
 }
 
-// collect copies the C outputs into Go memory and frees them.
-func collect(rc C.int, o *C.lumen_thumbs, side int) (Thumbs, error) {
+// collect copies the C outputs into Go memory and frees them. path is the
+// file they were made from, "" for pixels.
+func collect(rc C.int, o *C.lumen_thumbs, side int, path string) (Thumbs, error) {
 	defer func() {
 		for _, p := range []unsafe.Pointer{o.large, o.small, o.hash} {
 			if p != nil {
@@ -341,7 +344,7 @@ func collect(rc C.int, o *C.lumen_thumbs, side int) (Thumbs, error) {
 		}
 	}()
 	if rc != 0 {
-		return Thumbs{}, lastError()
+		return Thumbs{}, fileError(path)
 	}
 	t := Thumbs{
 		Large:  C.GoBytes(o.large, C.int(o.large_len)),
@@ -372,7 +375,7 @@ func DecodeFile(path string, side int) (RGB, error) {
 	var n C.size_t
 	var w, h C.int
 	rc := C.lumen_rgb_file(cpath, C.int(side), &buf, &n, &w, &h)
-	return collectRGB(rc, buf, n, w, h)
+	return collectRGB(rc, buf, n, w, h, path)
 }
 
 // DecodePixels does what DecodeFile does for pixels decoded elsewhere,
@@ -390,16 +393,17 @@ func DecodePixels(p Pixels, side int) (RGB, error) {
 	icc, iccLen := p.cICC()
 	rc := C.lumen_rgb_pixels(unsafe.Pointer(unsafe.SliceData(p.Pix)), C.size_t(len(p.Pix)), C.int(p.W), C.int(p.H),
 		C.int(p.Bands), icc, iccLen, C.int(max(1, min(p.Orientation, 8))), C.int(side), &buf, &n, &ow, &oh)
-	return collectRGB(rc, buf, n, ow, oh)
+	return collectRGB(rc, buf, n, ow, oh, "")
 }
 
-// collectRGB copies a C RGB buffer into Go memory and frees it.
-func collectRGB(rc C.int, buf unsafe.Pointer, n C.size_t, w, h C.int) (RGB, error) {
+// collectRGB copies a C RGB buffer into Go memory and frees it. path is the
+// file it was made from, "" for pixels.
+func collectRGB(rc C.int, buf unsafe.Pointer, n C.size_t, w, h C.int, path string) (RGB, error) {
 	if buf != nil {
 		defer C.g_free(C.gpointer(buf))
 	}
 	if rc != 0 {
-		return RGB{}, lastError()
+		return RGB{}, fileError(path)
 	}
 	if w <= 0 || h <= 0 || n > math.MaxInt32 || uint64(n) != uint64(w)*uint64(h)*3 {
 		return RGB{}, errors.New("vips: unexpected image size")
@@ -426,7 +430,7 @@ func Square(path string, side int) ([]byte, error) {
 	var n C.size_t
 	var w, h C.int
 	rc := C.lumen_square(cpath, C.int(side), &buf, &n, &w, &h)
-	im, err := collectRGB(rc, buf, n, w, h)
+	im, err := collectRGB(rc, buf, n, w, h, path)
 	if err == nil && (im.W != side || im.H != side) {
 		err = errors.New("vips: unexpected square size")
 	}
@@ -447,7 +451,7 @@ func SquarePixels(pix []byte, w, h, side int) ([]byte, error) {
 	var ow, oh C.int
 	rc := C.lumen_square_pixels(unsafe.Pointer(unsafe.SliceData(pix)), C.size_t(len(pix)), C.int(w), C.int(h),
 		C.int(side), &buf, &n, &ow, &oh)
-	im, err := collectRGB(rc, buf, n, ow, oh)
+	im, err := collectRGB(rc, buf, n, ow, oh, "")
 	if err == nil && (im.W != side || im.H != side) {
 		err = errors.New("vips: unexpected square size")
 	}
@@ -470,7 +474,7 @@ func JPEG(pix []byte, w, h, quality int) ([]byte, error) {
 		defer C.g_free(C.gpointer(buf))
 	}
 	if rc != 0 {
-		return nil, lastError()
+		return nil, fileError("")
 	}
 	return C.GoBytes(buf, C.int(n)), nil
 }
@@ -484,7 +488,7 @@ func Size(path string) (w, h int, err error) {
 	defer C.free(unsafe.Pointer(cpath))
 	var cw, ch C.int
 	if C.lumen_header(cpath, &cw, &ch) != 0 {
-		return 0, 0, lastError()
+		return 0, 0, fileError(path)
 	}
 	return int(cw), int(ch), nil
 }
@@ -500,7 +504,7 @@ func Profile(path string) ([]byte, error) {
 	var buf unsafe.Pointer
 	var n C.size_t
 	if C.lumen_profile(cpath, &buf, &n) != 0 {
-		return nil, lastError()
+		return nil, fileError(path)
 	}
 	if buf == nil {
 		return nil, nil
@@ -518,19 +522,40 @@ func Pages(path string) (int, error) {
 	defer C.free(unsafe.Pointer(cpath))
 	var n C.int
 	if C.lumen_pages(cpath, &n) != 0 {
-		return 0, lastError()
+		return 0, fileError(path)
 	}
 	return int(n), nil
 }
 
-func lastError() error {
+// fileError is why libvips could not read the file at path, "" for pixels
+// that came from no file. The error log is every thread's, so it may hold what
+// was said of another file that failed at the same moment: what names this
+// file is preferred, and what quotes another is never taken for this one's.
+func fileError(path string) error {
 	msg := C.lumen_error()
 	defer C.g_free(C.gpointer(msg))
-	// The first line of libvips' error log is the useful one.
-	first, _, _ := strings.Cut(C.GoString(msg), "\n")
-	if first == "" {
-		// Another file failing at the same moment took the message.
-		first = "the image could not be read"
+	return errors.New("vips: " + errorLine(C.GoString(msg), path))
+}
+
+// unreadable is the message for a file whose own another thread took.
+const unreadable = "the image could not be read"
+
+// errorLine picks the line of libvips' error log that is about the file at
+// path ("" for none): the one that names it, else the first that names none.
+func errorLine(log, path string) string {
+	name := filepath.Base(path)
+	first := ""
+	for line := range strings.Lines(log) {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if path != "" && strings.Contains(line, name) {
+			return line
+		}
+		if first == "" && !strings.Contains(line, `"`) {
+			first = line
+		}
 	}
-	return errors.New("vips: " + first)
+	return cmp.Or(first, unreadable)
 }

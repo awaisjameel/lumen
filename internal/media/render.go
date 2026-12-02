@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -291,7 +292,12 @@ func (c *Cache) RenderPage(ctx context.Context, id int64, path string, orientati
 	dir := filepath.Join(c.Dir, "render")
 	dst := filepath.Join(dir, fmt.Sprintf("%d-%s.jpg", id, info.Revision))
 	header, err := readRender(ctx, dst, side)
-	if errors.Is(err, os.ErrNotExist) {
+	if cerr := ctx.Err(); cerr != nil {
+		return "", info, cerr
+	}
+	if err != nil {
+		// Not made yet, or a copy damaged on disk (power lost as it was
+		// written): either way it is made from the original.
 		jpeg, err := render(ctx)
 		if err != nil {
 			return "", info, err
@@ -316,8 +322,6 @@ func (c *Cache) RenderPage(ctx context.Context, id int64, path string, orientati
 		if err := c.writeAtomic(dst, jpeg); err != nil {
 			return "", info, err
 		}
-	} else if err != nil {
-		return "", info, err
 	}
 	info.Width, info.Height, info.Preview = header.width, header.height, header.preview
 	return dst, info, nil
@@ -402,8 +406,11 @@ func (c *Cache) trimRenders(ctx context.Context, dir string, incoming int64) err
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := os.Remove(filepath.Join(dir, fi.Name())); err != nil {
-			return err
+		if err := os.Remove(filepath.Join(dir, fi.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			// Something else holds it (a virus scanner, say): the next oldest
+			// goes instead, as the photo being opened must not wait for it.
+			slog.Debug("trim rendered copies", "err", err)
+			continue
 		}
 		total -= fi.Size()
 	}

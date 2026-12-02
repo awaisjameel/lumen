@@ -88,6 +88,28 @@ it('keeps a rename failure on screen while the list reloads around it', async ()
   expect(w.get('[role="alert"]').text()).toContain('disk full')
 })
 
+it('says it is refreshing only when the user asked, not for each reload while indexing', async () => {
+  let changed: ((c: Changes) => void) | undefined
+  vi.mocked(onLibraryChanged).mockImplementation((cb) => {
+    changed = cb
+    return () => undefined
+  })
+  const w = await mounted()
+  const pending: ((items: (typeof trip)[]) => void)[] = []
+  vi.mocked(engine.events).mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+  changed?.({ assets: true, thumbs: false, tags: false, people: false })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(pending).toHaveLength(1)
+  expect(w.text()).not.toContain('Refreshing events')
+  pending.pop()?.([trip])
+  await flushPromises()
+  await w.get('button[aria-label="Refresh events"]').trigger('click')
+  expect(w.text()).toContain('Refreshing events')
+  pending.pop()?.([trip])
+  await flushPromises()
+  expect(w.text()).not.toContain('Refreshing events')
+})
+
 it('validates emoji names by code point and still allows resetting an overlong draft', async () => {
   const w = await mounted()
   await menuAction(w, `Rename ${trip.name}`)

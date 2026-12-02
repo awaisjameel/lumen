@@ -57,7 +57,16 @@ import SearchSummary from '../search/SearchSummary.vue'
 import SourcesNotice from './SourcesNotice.vue'
 import { useThings } from '../things/store'
 import { useAlbums } from '../albums/store'
-import { buildLayout, GAP, move, prefetchDays, PREFETCH_ITEMS_PER_SIDE, rowHeight, rowOfItem } from './layout'
+import {
+  buildLayout,
+  GAP,
+  move,
+  prefetchDays,
+  PREFETCH_ITEMS_PER_SIDE,
+  rowHeight,
+  rowOfItem,
+  tileThumb,
+} from './layout'
 import type { Row } from './layout'
 import TrashBar from '../trash/TrashBar.vue'
 import TrashCaption from '../trash/TrashCaption.vue'
@@ -337,6 +346,8 @@ onBeforeUnmount(() => {
   clearTimeout(focusTimer)
   lib.detach()
 })
+
+const thumbSize = (item: GridItem) => tileThumb(item, layout.value.cell, window.devicePixelRatio, prefs.prefs.thumbFit)
 
 const layout = computed(() =>
   buildLayout(lib.buckets, Math.max(width.value, 200), prefs.prefs.tileSize, {
@@ -1193,8 +1204,8 @@ function resultsHead(day: string): [string, string] {
                         </button>
                       </template>
                       <template v-if="it && it.t" #media>
-                        <LibraryThumb v-if="!it.v" :id="it.id" :thumb="it.t" />
-                        <VideoThumb v-else :key="it.id" :item="it" :cell="layout.cell" />
+                        <LibraryThumb v-if="!it.v" :id="it.id" :thumb="it.t" :size="thumbSize(it)" />
+                        <VideoThumb v-else :key="it.id" :item="it" :cell="layout.cell" :size="thumbSize(it)" />
                       </template>
                     </MediaTile>
                   </UContextMenu>

@@ -32,7 +32,7 @@ import PlaceCard from './PlaceCard.vue'
 
 const router = useNavigation()
 const route = useDestination('places')
-const { list, loaded, loading, error, load, invalidate } = useList(engine.places)
+const { list, loaded, error, load, invalidate } = useList(engine.places)
 const country = ref('')
 const hadPlaces = ref(false)
 watch(list, (items) => {
@@ -63,10 +63,7 @@ const preview = useCollectionPreview(() => view.value)
 useLiveReload(
   async () => {
     await load()
-    if (selectedPlace.value) {
-      preview.clear()
-      await preview.load()
-    }
+    if (selectedPlace.value) await preview.refresh()
   },
   (c) => c.assets || c.thumbs,
 )
@@ -78,7 +75,12 @@ watch(selectedPlace, (place) => {
   if (!place) preview.clear()
 })
 
+// Only a refresh the user asked for is said. The reads that follow indexing
+// are not: a line that came and went with each would move the page.
+const refreshing = ref(false)
 async function refresh() {
+  if (refreshing.value) return
+  refreshing.value = true
   try {
     await load()
     preview.clear()
@@ -86,6 +88,8 @@ async function refresh() {
     notify({ id: 'places.refresh', kind: 'success', title: t('places.upToDate') })
   } catch (e) {
     logError(e)
+  } finally {
+    refreshing.value = false
   }
 }
 async function openPreview(place: Place) {
@@ -134,7 +138,7 @@ async function blockPlace(place: Place) {
 }
 const refreshCommand: Command = {
   id: 'places.refresh',
-  enabled: () => !loading.value,
+  enabled: () => !refreshing.value,
   run: refresh,
 }
 useCommands([refreshCommand])
@@ -159,8 +163,8 @@ useCommands([refreshCommand])
           :label="t('places.refresh')"
           variant="ghost"
           color="neutral"
-          :loading="loading && loaded"
-          :disabled="loading"
+          :loading="refreshing"
+          :disabled="refreshing"
           command="places.refresh" /></PageHeader
     ></template>
     <template v-if="list.length" #toolbar
@@ -182,7 +186,7 @@ useCommands([refreshCommand])
     >
     <div class="places-content">
       <p v-if="list.length" class="intro">{{ t('places.intro') }}</p>
-      <p v-if="loading && loaded" role="status">{{ t('places.refreshing') }}</p>
+      <p v-if="refreshing && loaded" role="status">{{ t('places.refreshing') }}</p>
       <UAlert v-if="error && loaded" role="alert" color="warning" variant="subtle" :title="error">
         <template #actions
           ><CommandButton variant="outline" color="neutral" size="sm" command="places.refresh">{{

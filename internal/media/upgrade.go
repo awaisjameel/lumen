@@ -25,6 +25,14 @@ const EpochDatesMetadataVersion = "imagemeta-1.1+goexif+vips-3"
 // BeforeJXLMetadataVersion is the last metadata version without JPEG XL EXIF.
 const BeforeJXLMetadataVersion = "imagemeta-1.1+goexif+vips-4"
 
+// BeforeContentMetadataVersion is the last metadata version that chose a
+// photo's reader by its name alone.
+const BeforeContentMetadataVersion = "imagemeta-1.1+goexif+vips-5"
+
+// BeforeContentVersion is the last decoder version that chose a photo's
+// decoder by its name alone.
+const BeforeContentVersion = "vips-8.18-4"
+
 // BeforeJXLColourVersion is the last decoder version that assumed sRGB for JPEG XL.
 const BeforeJXLColourVersion = "vips-8.18-3"
 
@@ -35,6 +43,16 @@ const BeforeJXLColourVersion = "vips-8.18-3"
 // when unsure: a version it doesn't know, a header that won't read.
 func DecodesAsAt(path, version string) bool {
 	family := core.FamilyOf(path)
+	// The decoder these names chose could read another family's file, and
+	// turned or coloured it differently. libvips, which the other names
+	// chose, failed on a file of a family it does not read.
+	ownDecoder := family == core.FamilyHEIF || family == core.FamilyBMP || family == core.FamilyJXL
+	if ownDecoder && contentFamily(path) != family {
+		return false
+	}
+	if version == BeforeContentVersion {
+		return true
+	}
 	if family == core.FamilyJXL {
 		return false
 	}

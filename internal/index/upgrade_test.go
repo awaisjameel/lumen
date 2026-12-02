@@ -283,6 +283,16 @@ func TestJPEGXLDecoderUpgradeRefreshesOnlyItsMetadataAndThumbnails(t *testing.T)
 	}
 }
 
+func TestContentUpgradeReadsOnlyMetadataThatMayHaveBeenMisread(t *testing.T) {
+	prior := media.BeforeContentMetadataVersion + "+" + media.VideoMetadataVersion
+	for _, width := range []int{0, 640} {
+		j := store.JobItem{Kind: core.KindPhoto, Path: "photo.jpg", Prior: prior, Width: width}
+		if got, want := metadataStand(j), width > 0; got != want {
+			t.Errorf("metadata of a photo %d pixels wide stands = %v, want %v", width, got, want)
+		}
+	}
+}
+
 func TestUpgradeRequeuesVideoMetadata(t *testing.T) {
 	ctx := t.Context()
 	paths := core.PathsIn(t.TempDir())

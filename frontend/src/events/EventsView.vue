@@ -25,13 +25,16 @@ import WorkProgress from '../shared/WorkProgress.vue'
 import EventCard from './EventCard.vue'
 import TimeGap from './TimeGap.vue'
 
-const { list, loaded, loading, error, load, invalidate } = useList(engine.events)
+const { list, loaded, error, load, invalidate } = useList(engine.events)
 const places = useList(engine.places)
 const hadEvents = ref(false)
 watch(list, (items) => {
   if (items.length) hadEvents.value = true
 })
 const busy = ref(false)
+// The user asked for a refresh. The reads that follow indexing say nothing: a
+// line that came and went with each would move the page under the reader.
+const refreshing = ref(false)
 const actionError = ref('')
 /** The event whose change failed: a failed rename shows in that event's editor. */
 const failed = ref(0)
@@ -63,6 +66,8 @@ const pageError = computed(() => (failed.value && failed.value === editingId.val
 const placeById = computed(() => new Map(places.list.value.map((place) => [place.id, place])))
 
 async function refresh() {
+  if (refreshing.value) return
+  refreshing.value = true
   actionError.value = ''
   try {
     await load()
@@ -71,6 +76,8 @@ async function refresh() {
     actionError.value = errorText(e)
     failed.value = 0
     retry = refresh
+  } finally {
+    refreshing.value = false
   }
 }
 async function change(
@@ -144,7 +151,7 @@ async function tryAgain() {
 useCommands([
   {
     id: 'events.refresh',
-    enabled: () => !busy.value && !loading.value,
+    enabled: () => !busy.value && !refreshing.value,
     run: refresh,
   },
 ])
@@ -161,8 +168,8 @@ useCommands([
           :label="t('events.refresh')"
           variant="ghost"
           color="neutral"
-          :disabled="loading || busy"
-          :loading="loading && loaded"
+          :disabled="refreshing || busy"
+          :loading="refreshing"
           command="events.refresh"
         /><UButton
           v-if="chronological[0]"
@@ -183,7 +190,7 @@ useCommands([
       ></template
     >
     <div class="events-content">
-      <p v-if="loading && loaded" role="status">{{ t('events.refreshing') }}</p>
+      <p v-if="refreshing && loaded" role="status">{{ t('events.refreshing') }}</p>
       <div v-if="regrouping" class="regroup-banner">
         <span class="lumen-light-dot" /><WorkProgress :label="t('events.working')" indeterminate class="flex-1" />
       </div>

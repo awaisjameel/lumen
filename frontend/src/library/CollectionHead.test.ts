@@ -265,18 +265,31 @@ it('coalesces same-count changes and indexing growth into one trailing metadata 
     if (i >= 50) props.count++
     await flushPromises()
   }
-  expect(wrapper.find('[data-collection-place]').exists()).toBe(false)
+  // Nothing is known to be wrong yet, so nothing flickers meanwhile.
+  expect(wrapper.get('[data-collection-place]').text()).toBe('Karachi')
   expect(engine.topPlaces).toHaveBeenCalledOnce()
   vi.mocked(engine.topPlaces).mockResolvedValue([{ id: 8, name: 'Lahore' }])
   await vi.advanceTimersByTimeAsync(3000)
   await flushPromises()
   expect(engine.topPlaces).toHaveBeenCalledTimes(2)
   expect(wrapper.get('[data-collection-place]').text()).toBe('Lahore')
+  vi.mocked(engine.topPlaces).mockRejectedValueOnce(new Error('refused'))
+  props.revision++
+  await vi.advanceTimersByTimeAsync(3000)
+  await flushPromises()
+  expect(wrapper.find('[data-collection-place]').exists()).toBe(false)
+  expect(wrapper.get('[data-collection-places-error]').text()).toContain('refused')
+  expect(engine.topPlaces).toHaveBeenCalledTimes(3)
+  props.revision++
+  await vi.advanceTimersByTimeAsync(3000)
+  await flushPromises()
+  expect(wrapper.get('[data-collection-place]').text()).toBe('Lahore')
+  expect(wrapper.find('[data-collection-places-error]').exists()).toBe(false)
   props.revision++
   await flushPromises()
   wrapper.unmount()
   await vi.advanceTimersByTimeAsync(3000)
-  expect(engine.topPlaces).toHaveBeenCalledTimes(2)
+  expect(engine.topPlaces).toHaveBeenCalledTimes(4)
 })
 
 it('reconciles correction and Undo metadata immediately without a new event subscription', async () => {

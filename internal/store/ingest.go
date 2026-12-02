@@ -16,6 +16,7 @@ import (
 // FileStat is what the scanner compares to decide whether a file changed.
 type FileStat struct {
 	ID    int64
+	Path  string // as recorded: a file renamed only in case is spelled differently on disk
 	Size  int64
 	MTime int64
 }
@@ -48,11 +49,10 @@ func (s *Store) KnownFiles(ctx context.Context, sourceID int64, under string) (k
 	known = make(map[string]FileStat)
 	for rows.Next() {
 		var st FileStat
-		var path string
-		if err := rows.Scan(&st.ID, &path, &st.Size, &st.MTime); err != nil {
+		if err := rows.Scan(&st.ID, &st.Path, &st.Size, &st.MTime); err != nil {
 			return nil, err
 		}
-		if key := core.Fold(path); strings.HasPrefix(key, prefix) {
+		if key := core.Fold(st.Path); strings.HasPrefix(key, prefix) {
 			known[key] = st
 		}
 	}
@@ -222,6 +222,28 @@ func (s *Store) Ingest(ctx context.Context, items []IngestItem) (int, error) {
 		return markOrphans(ctx, tx, orphanCandidates, now)
 	})
 	return created, err
+}
+
+// RespellFiles records how unchanged files are spelled on disk now (a file or
+// folder renamed only in case), by ID: nothing is read again for it. A row
+// that names another file by then is left as it is.
+func (s *Store) RespellFiles(ctx context.Context, files []FileStat) error {
+	if len(files) == 0 {
+		return nil
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		upd, err := tx.PrepareContext(ctx, "UPDATE files SET path = ?1 WHERE id = ?2 AND "+foldPath+" = "+foldKey("?1"))
+		if err != nil {
+			return err
+		}
+		defer upd.Close()
+		for _, f := range files {
+			if _, err := upd.ExecContext(ctx, f.Path, f.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // RemoveFiles forgets files that are gone from disk.

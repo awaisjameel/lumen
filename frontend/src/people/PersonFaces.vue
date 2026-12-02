@@ -44,6 +44,9 @@ const error = ref('')
 const picker = ref(false)
 const pictureHint = ref(route.value?.query.picture === '1')
 const facePageSize = 48
+// How often a reload starts again because the ranking changed under it (faces
+// are still being placed) before it settles for the first page.
+const rankingAttempts = 4
 let revision = 0
 let rankingRevision = 0
 let loadRequest = 0
@@ -71,17 +74,19 @@ async function load(shown = faces.value.length) {
     let review = await engine.personFaceReview(personId)
     if (request !== loadRequest) return
     let visible = [...review.faces]
-    const end = Math.min(shown, review.ids.length)
-    for (let start = visible.length; start < end; start += facePageSize) {
-      const ids = review.ids.slice(start, Math.min(start + facePageSize, end))
+    for (let attempt = 1; visible.length < Math.min(shown, review.ids.length);) {
+      const start = visible.length
+      const ids = review.ids.slice(start, Math.min(start + facePageSize, shown))
       const page = await engine.personFacePage(personId, review.revision, ids)
       if (request !== loadRequest) return
       if (page.stale) {
         review = await engine.personFaceReview(personId)
         if (request !== loadRequest) return
-        visible = review.faces
-        break
+        visible = [...review.faces]
+        if (++attempt > rankingAttempts) break
+        continue
       }
+      if (!page.faces.length) break
       visible.push(...page.faces)
     }
     person.value = review.person

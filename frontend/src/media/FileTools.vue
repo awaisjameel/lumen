@@ -96,13 +96,19 @@ const history = ref<ExportJob[]>([])
 let historyRequest = 0
 async function loadHistory() {
   const mine = ++historyRequest
-  history.value = []
-  if (!open.value) return
+  if (!open.value) {
+    history.value = []
+    return
+  }
+  // What is shown stays until the next is read: emptying the list would close
+  // it under the reader each time indexing changes the library.
   try {
     const jobs = await engine.exportJobs()
     if (mine === historyRequest) history.value = jobs
   } catch (e) {
-    if (mine === historyRequest) error.value = errorText(e)
+    if (mine !== historyRequest) return
+    history.value = []
+    error.value = errorText(e)
   }
 }
 useLiveReload(loadHistory, (change) => change.assets, 1)

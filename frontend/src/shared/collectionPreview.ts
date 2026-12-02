@@ -24,11 +24,20 @@ export function useCollectionPreview(view: () => View) {
   }
 
   async function load() {
-    if (loaded || loading.value) return
+    if (!loaded && !loading.value) await read()
+  }
+
+  /** Reads the sample again; what is shown stays until then. */
+  async function refresh() {
+    request?.abort()
+    await read()
+  }
+
+  async function read() {
     const current = ++revision
     request = new AbortController()
     const signal = request.signal
-    loading.value = true
+    loading.value = !loaded
     error.value = ''
     try {
       const result = await engine.previewCollection(view(), true, signal)
@@ -36,7 +45,10 @@ export function useCollectionPreview(view: () => View) {
       items.value = result
       loaded = true
     } catch (e) {
-      if (current === revision && !isCancelled(e)) error.value = errorText(e)
+      if (current !== revision || isCancelled(e)) return
+      items.value = []
+      loaded = false
+      error.value = errorText(e)
     } finally {
       if (current === revision) loading.value = false
     }
@@ -52,5 +64,5 @@ export function useCollectionPreview(view: () => View) {
     }),
   )
   onBeforeUnmount(clear)
-  return { items, loading, error, load, clear }
+  return { items, loading, error, load, refresh, clear }
 }

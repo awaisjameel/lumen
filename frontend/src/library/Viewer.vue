@@ -27,6 +27,7 @@ import type { ViewerSource } from './store'
 import DetailsPanel from './DetailsPanel.vue'
 import VideoPlayer from './VideoPlayer.vue'
 import ImageSurface from '../media/ImageSurface.vue'
+import { onBlocksChanged } from '../shared/block'
 import type { ImageControls, ViewGeometry } from '../media/viewport'
 import Filmstrip from '../media/Filmstrip.vue'
 import { usePreferences } from '../shared/preferences'
@@ -40,6 +41,8 @@ const lib = useLibrary()
 const prefs = usePreferences()
 const viewing = computed(() => prefs.viewer)
 const neighbours = shallowRef<GridItem[]>([])
+// The photo they are the neighbours of: only then do their ends say there is nothing further.
+const neighboursOf = ref<number | null>(null)
 const comparing = ref(false)
 const comparison = ref<AssetDetail | null>(null)
 const comparisonItem = ref<GridItem | null>(null)
@@ -96,10 +99,11 @@ const heading = computed(() =>
   detail.value ? [takenDay(detail.value.takenAt), placeName.value].filter(Boolean).join(' · ') : t('viewer.title'),
 )
 const neighbourIndex = computed(() => neighbours.value.findIndex((entry) => entry.id === src.value.id))
-const canPrevious = computed(() => !src.value.window || neighbourIndex.value !== 0)
-const canNext = computed(
-  () => !src.value.window || neighbourIndex.value < 0 || neighbourIndex.value < neighbours.value.length - 1,
-)
+const atFirst = computed(() => neighbourIndex.value === 0)
+const atLast = computed(() => neighbourIndex.value >= 0 && neighbourIndex.value === neighbours.value.length - 1)
+const bounded = computed(() => !!src.value.window && neighboursOf.value === src.value.id)
+const canPrevious = computed(() => !bounded.value || !atFirst.value)
+const canNext = computed(() => !bounded.value || !atLast.value)
 const canCompare = computed(() => neighbours.value.some((entry) => entry.id !== src.value.id && !entry.v))
 const adjusted = computed(() => !!detail.value?.adjustment?.rotation || !!detail.value?.adjustment?.flip)
 const positionText = computed(() => {
@@ -236,16 +240,31 @@ function activity(event?: Event) {
 
 watch([() => src.value.id, () => viewing.value.filmstrip, comparing], loadNeighbours, { immediate: true })
 
+// What the filmstrip shows stays until the next neighbourhood is read: taking
+// it away at each step, or each change of the library, would resize the
+// picture. One that does not hold the photo shown is of no use meanwhile.
 async function loadNeighbours() {
   const request = ++neighbourhoodRequest
-  neighbours.value = []
+  const id = src.value.id
+  if (!neighbours.value.some((entry) => entry.id === id)) neighbours.value = []
   try {
     const items = await src.value.window?.()
-    if (request === neighbourhoodRequest) neighbours.value = items ?? []
+    if (request !== neighbourhoodRequest) return
+    neighbours.value = items ?? []
+    neighboursOf.value = id
   } catch (e) {
-    if (request === neighbourhoodRequest && !isCancelled(e)) reportError(e)
+    if (request !== neighbourhoodRequest) return
+    neighbours.value = []
+    if (!isCancelled(e)) reportError(e)
   }
 }
+// A block can hide any of them: they go at once.
+onBeforeUnmount(
+  onBlocksChanged(() => {
+    neighbours.value = []
+    return loadNeighbours()
+  }),
+)
 
 watch([comparing, () => src.value.id], async ([value]) => {
   const request = ++comparisonRequest

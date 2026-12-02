@@ -85,6 +85,10 @@ export const SUITES = {
     port: 9422,
     about: 'same-count collection place corrections/Undo, privacy/read recovery and navigation ownership',
   },
+  'live-files': {
+    port: 9428,
+    about: 'files renamed, replaced, hidden, locked or damaged while watched, a folder away and back, and a Lumen killed mid-index',
+  },
   organise: {
     port: 9405,
     about: 'organise on disk: preview, move, Undo, on two isolated files',

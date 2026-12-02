@@ -283,8 +283,22 @@ watch(
     })
   },
 )
+// The details are read again whenever the library changes, every second while
+// it is indexed. Only what decides how the picture is shown starts it again:
+// the rest must not drop the copy shown or turn back to the first page.
+const shown = computed(() =>
+  detail.value
+    ? JSON.stringify([
+        detail.value.width,
+        detail.value.height,
+        detail.value.adjustment,
+        detail.value.caps,
+        !!detail.value.video,
+      ])
+    : '',
+)
 watch(
-  [() => props.id, () => props.thumb, () => props.detail],
+  [() => props.id, () => props.thumb, shown],
   async () => {
     const current = ++request
     abort?.abort()

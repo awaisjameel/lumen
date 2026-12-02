@@ -47,8 +47,21 @@ func TestPlaybackWritesRequireTheCurrentOptInAndVisibleVideo(t *testing.T) {
 	check(t, st.SetPlaybackPosition(ctx, id, 50_000))
 	position, err = st.PlaybackPosition(ctx, id)
 	check(t, err)
-	if position != 12_000 {
-		t.Fatalf("unbounded playback position: %d", position)
+	if position != 0 {
+		t.Fatalf("a video watched to its end resumes at %d, want its beginning", position)
+	}
+	var stored int64
+	check(t, st.r.QueryRowContext(ctx, "SELECT position_ms FROM playback_history WHERE asset_id = ?", id).Scan(&stored))
+	if stored != 12_000 {
+		t.Fatalf("unbounded playback position: %d", stored)
+	}
+	for _, at := range []int64{5000, 11_000} {
+		check(t, st.SetPlaybackPosition(ctx, id, at))
+		position, err = st.PlaybackPosition(ctx, id)
+		check(t, err)
+		if position != at {
+			t.Fatalf("resumes at %d, want %d", position, at)
+		}
 	}
 	p.Viewer.Resume = false
 	_, err = st.SetPreferences(ctx, p)
