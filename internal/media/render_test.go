@@ -125,7 +125,7 @@ func TestRenderHeaderLeavesThePixelDataUnread(t *testing.T) {
 	}
 }
 
-func TestRenderCacheRejectsOversizedOrCorruptSavedCopies(t *testing.T) {
+func TestRenderCacheMakesOversizedOrCorruptSavedCopiesAgain(t *testing.T) {
 	c := NewCache(t.TempDir(), Decoders{})
 	source := filepath.Join(t.TempDir(), "original.tiff")
 	if err := os.WriteFile(source, []byte("original"), 0o600); err != nil {
@@ -145,14 +145,52 @@ func TestRenderCacheRejectsOversizedOrCorruptSavedCopies(t *testing.T) {
 	if err := os.Truncate(dst, renderBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.RenderFile(t.Context(), 1, source, 1, 1024); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("oversized cached render returned %v", err)
+	damaged := map[string][]byte{"empty": {}, "zeros": make([]byte, 4096), "corrupt": []byte("corrupt render")}
+	for _, name := range []string{"oversized", "empty", "zeros", "corrupt"} {
+		if data, ok := damaged[name]; ok {
+			if err := os.WriteFile(dst, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, again, err := c.RenderFile(t.Context(), 1, source, 1, 1024); err != nil || again != fresh {
+			t.Fatalf("%s cached render = %+v, %v, want it made again as %+v", name, again, err, fresh)
+		}
+		if data, err := os.ReadFile(dst); err != nil || !bytes.Equal(data, markPreview(renderJPEG(t, 400, 200))) {
+			t.Fatalf("%s cached render was left on disk (%d bytes, %v)", name, len(data), err)
+		}
 	}
-	if err := os.WriteFile(dst, []byte("corrupt render"), 0o600); err != nil {
+	// A copy that is there must not answer for a request that has gone.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := c.RenderFile(ctx, 1, source, 1, 1024); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled request: %v", err)
+	}
+}
+
+func TestRenderCacheTrimsAroundAFileItCannotRemove(t *testing.T) {
+	dir := t.TempDir()
+	c := NewCache(dir, Decoders{})
+	now := time.Now()
+	for i, name := range []string{"held", "older.jpg", "newer.jpg"} {
+		path := filepath.Join(dir, name)
+		if name == "held" { // a folder that is not empty refuses os.Remove, as an open file does
+			if err := os.MkdirAll(filepath.Join(path, "inside"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(path, make([]byte, 20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		when := now.Add(time.Duration(i-3) * time.Minute)
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.trimRenders(t.Context(), dir, renderCacheBytes-20); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.RenderFile(t.Context(), 1, source, 1, 1024); err == nil {
-		t.Fatal("corrupt cached render was accepted")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 || entries[0].Name() != "held" || entries[1].Name() != "newer.jpg" {
+		t.Fatalf("trim left %v, %v, want the held entry and the newest", entries, err)
 	}
 }
 

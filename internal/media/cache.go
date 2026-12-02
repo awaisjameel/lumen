@@ -259,17 +259,27 @@ func renameRetry(from, to string) error {
 	return err
 }
 
-// present reports whether a cached file is there and whole. An empty one
-// (power lost before the data reached the disk) counts as missing.
+// present reports whether a cached file is there and intact.
 func present(path string) (bool, error) {
-	fi, err := os.Stat(path)
+	f, err := core.OpenShared(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
 	case err != nil:
 		return false, err
 	}
-	return fi.Size() > 0, nil
+	defer f.Close()
+	return Intact(f), nil
+}
+
+// Intact reports whether a cached picture's data reached the disk. Power lost
+// soon after the rename that published it can leave the file empty, or at its
+// full size and all zeros; a JPEG starts with neither. Such a file counts as
+// missing, so it is made again rather than shown as a broken picture for good.
+func Intact(f *os.File) bool {
+	var first [1]byte
+	n, _ := f.ReadAt(first[:], 0) // a file that cannot be read is made again too
+	return n == 1 && first[0] != 0
 }
 
 // Ensure makes sure the thumbnail of the given size exists, rebuilding the
