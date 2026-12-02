@@ -238,3 +238,64 @@ func TestUnavailableSourceKeepsItsFilesUntilAReadableScanConfirmsDeletion(t *tes
 		})
 	}
 }
+
+func TestAFileRenamedOnlyInCaseIsShownAsItIsSpelledNow(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(filepath.Join(t.TempDir(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "été"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"one.jpg", "two.jpg"} {
+		if err := os.WriteFile(filepath.Join(root, "été", name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, err := st.AddSource(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingested := 0
+	sc := Scanner{Store: st, OnIngested: func(int) { ingested++ }}
+	if _, err := sc.Scan(ctx, src, "", Options{}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := st.KnownFiles(ctx, src.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "été", "one.jpg"), filepath.Join(root, "été", "ONE.JPG")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "été"), filepath.Join(root, "ÉTÉ")); err != nil {
+		t.Fatal(err)
+	}
+	for _, under := range []string{"été", "ÉTÉ"} { // reported under either name; the second finds nothing to do
+		ingested = 0
+		res, err := sc.Scan(ctx, src, filepath.Join(root, under), Options{})
+		if err != nil || res.Changed != 0 || res.Removed != 0 || res.NewAssets != 0 {
+			t.Fatalf("renamed only in case: %+v, %v", res, err)
+		}
+		if ingested > 1 {
+			t.Fatalf("told of the rename %d times", ingested)
+		}
+	}
+	if ingested != 0 {
+		t.Error("a scan that changed nothing was announced")
+	}
+	after, err := st.KnownFiles(ctx, src.ID, "")
+	if err != nil || len(after) != 2 {
+		t.Fatalf("known: %v, %v", after, err)
+	}
+	for _, name := range []string{"ONE.JPG", "two.jpg"} {
+		path := filepath.Join(root, "ÉTÉ", name)
+		key := core.Fold(path)
+		if after[key].Path != path || after[key].ID != before[key].ID {
+			t.Errorf("recorded as %+v, want %s in row %d", after[key], path, before[key].ID)
+		}
+	}
+}
