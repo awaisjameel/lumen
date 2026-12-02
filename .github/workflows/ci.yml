@@ -253,7 +253,7 @@ jobs:
             suites: commands favourite-undo album-draft collection-places smart-album-preview tagging-recovery search-history
             baseline: true
           - group: workflows
-            suites: collections navigation collection-recovery coverage-selection undo-recovery customise file-tools organise live-files updates onboarding
+            suites: collections navigation collection-recovery coverage-selection undo-recovery customise file-tools organise live-files real-faces updates onboarding
             baseline: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

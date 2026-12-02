@@ -82,17 +82,17 @@ func RawSamples(tb testing.TB) []string {
 	return paths
 }
 
-// FacePhotos returns the photos in the folder LUMEN_FACE_PHOTOS names (real
-// photos of people, kept out of the repo), skipping the test if it is unset.
+// FacePhotos reads the offline London Set fixtures, or a supplied corpus for
+// hardware and quality checks on a different collection.
 func FacePhotos(tb testing.TB, n int) []string {
 	tb.Helper()
 	dir := os.Getenv("LUMEN_FACE_PHOTOS")
 	if dir == "" {
-		tb.Skip("LUMEN_FACE_PHOTOS not set: no photos of people to test on")
+		dir = filepath.Join(Root(tb), "e2e", "fixtures", "faces")
 	}
 	paths, _ := filepath.Glob(filepath.Join(dir, "*.[jJ][pP][gG]"))
 	if len(paths) == 0 {
-		tb.Skipf("no JPEGs in %s", dir)
+		tb.Fatalf("no JPEGs in %s", dir)
 	}
 	return paths[:min(n, len(paths))]
 }

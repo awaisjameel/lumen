@@ -130,7 +130,7 @@ python scripts/check_links_test.py
 
 Name the packages, never `go test ./...`: `build/` contains unsupported mobile
 templates and `spikes/` is a separate module. Model tests skip when the runtime
-is absent. Real-face and RAW tests also need the explicitly supplied corpora
+is absent. Face tests use the included portrait fixtures by default. RAW tests need the camera samples
 described in [the e2e guide](../e2e/README.md#tests-on-real-files-in-go).
 `scripts/lint.sh --fix` applies automatic fixes; review its diff afterwards.
 Latency budgets must not be raised merely because a run failed.
@@ -181,7 +181,7 @@ the installer. This packaging check creates no release or distribution.
 | cgo or linker errors | Confirm `go env CGO_ENABLED CC`, the llvm-mingw UCRT x64 compiler and native dependencies; a different clang distribution is not equivalent. |
 | `frontend/dist` missing | Finish `wails3 build` once before running Go tests or lint. |
 | Locked executable or DLL | Close only your scratch/development app gracefully before rebuilding; do not kill a user's normal library process. |
-| No face/RAW tests ran | Supply the opt-in corpus variables; a skip is not acceptance. |
+| No face or RAW tests ran | Check the model runtime and included portrait fixtures. For RAW tests, set `LUMEN_RAW_SAMPLES` to the camera sample folder. |
 
 ## Environment variables
 
@@ -190,7 +190,7 @@ the installer. This packaging check creates no release or distribution.
 | `LUMEN_DATA_DIR` | Library, logs and WebView profile; defaults to `%LOCALAPPDATA%\Lumen`. A scratch path gives an independent instance. |
 | `LUMEN_RUNTIME_DIR` | DLL/model runtime location; normally beside the application executable. |
 | `LUMEN_DEVTOOLS_PORT` | Test-only loopback DevTools port; off by default. Use a distinct free port. |
-| `LUMEN_FACE_PHOTOS` | Opt-in real-face corpus for Go tests; never commit private photos. |
+| `LUMEN_FACE_PHOTOS` | Overrides the included London Set portraits for Go face tests. |
 | `LUMEN_RAW_SAMPLES` | Opt-in real-camera RAW corpus; the e2e guide explains the pinned CC0 download. |
 
 ## Quality checks and CI
@@ -212,7 +212,7 @@ CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs on GitHub's ru
 | Large-library latency | latency | `scripts/bench.sh`, reported in the job summary, not enforced: the runners are slower than the machine the budgets were set on, so `scripts/lint.sh` on a developer's machine stays the binding gate |
 | CI result | always, on Linux | Fails if any job the change needed failed or was cancelled. It is the one check `main` requires |
 
-On a pull request, Change scope runs `scripts/ci_scope.py` on the changed files. Documentation alone (Markdown and `docs/`) gets the Documentation job only. Frontend, end-to-end, hook and Python script changes run the app jobs but neither the Go tests nor the Go linters, unless they touch a frontend file Go reads or embeds. Only the store's benchmark and the packages it compiles (with the Go modules, `scripts/bench.sh`, `scripts/env.sh` and `scripts/deps.sh`) run the latency gate, and only a change to a dependency manifest runs the vulnerability checks, so a new advisory never fails an unrelated pull request. A change to CI itself runs everything, and any path no rule names runs the app jobs and the Go tests. `scripts/ci_scope_test.py`, part of `scripts/lint.sh`, fails if a rule misses a frontend file Go reads or a package the benchmark compiles.
+On a pull request, Change scope runs `scripts/ci_scope.py` on the changed files. Documentation alone (Markdown and `docs/`) gets the Documentation job only. Frontend, end-to-end, hook and Python script changes run the app jobs but neither the Go tests nor the Go linters, unless they touch a frontend file Go reads or embeds, or an offline portrait used by the Go tests. Only the store's benchmark and the packages it compiles (with the Go modules, `scripts/bench.sh`, `scripts/env.sh` and `scripts/deps.sh`) run the latency gate, and only a change to a dependency manifest runs the vulnerability checks, so a new advisory never fails an unrelated pull request. A change to CI itself runs everything, and any path no rule names runs the app jobs and the Go tests. `scripts/ci_scope_test.py`, part of `scripts/lint.sh`, fails if a rule misses a frontend file Go reads or a package the benchmark compiles.
 
 Every other event runs every job: a merge to `main` that changes what the caches hold (Go modules, the frontend's lockfile, the dependency scripts or the CI set-up), because only caches saved on `main` are shared with later pull requests; a weekly run on Monday mornings, which also keeps those caches from expiring after seven idle days and reports new advisories against unchanged dependencies; a manual run; and a release tag, through the release workflow. The toolchain, `deps/` and each job's Go build cache are saved as soon as they are ready, so a failing run does not send the next one back to a cold build. Each save on `main` deletes the copy it replaces ([.github/actions/delete-caches](../.github/actions/delete-caches/action.yml)), and [cache cleanup](../.github/workflows/cache-cleanup.yml) deletes a pull request's caches when it closes, so the repository's 10 GB cache quota never evicts the dependency cache.
 

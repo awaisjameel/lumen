@@ -111,7 +111,7 @@ def classify(path: str) -> Scope:
     vuln = Scope(vuln=path in DEPENDENCY_FILES)
     if path.startswith(DOCS_PREFIXES) or path.endswith(DOCS_SUFFIXES):
         return Scope(docs=True)
-    if path.startswith(GO_READS_FRONTEND):
+    if path.startswith(GO_READS_FRONTEND) or path.startswith("e2e/fixtures/faces/"):
         return Scope(app=True, go=True) | vuln
     if path in APP_ONLY_FILES or path.startswith(APP_ONLY_PREFIXES) or path.endswith(APP_ONLY_SUFFIXES):
         return Scope(app=True) | vuln

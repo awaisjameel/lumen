@@ -59,6 +59,9 @@ class ChangeScope(unittest.TestCase):
         paths = ["frontend/src/albums/AlbumsView.vue", "e2e/suites/commands.mjs", "e2e/fixtures/tagging.py"]
         self.assertEqual(scope(paths), Scope(app=True))
 
+    def test_face_fixture_changes_run_native_and_go_quality_checks(self) -> None:
+        self.assertEqual(classify("e2e/fixtures/faces/001_03.jpg"), Scope(app=True, go=True))
+
     def test_frontend_files_go_reads_run_the_go_tests(self) -> None:
         for path in ("frontend/src/bridge/index.ts", "frontend/src/shared/navigation/contract.ts"):
             with self.subTest(path=path):
