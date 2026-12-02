@@ -46,6 +46,11 @@ func metadataStand(j store.JobItem) bool {
 	if photo == media.MetadataVersion {
 		return true
 	}
+	// A JPEG XL was only read as one under its own name, so another photo of
+	// unknown size may be one.
+	if photo == media.BeforeContentMetadataVersion {
+		return j.Width > 0
+	}
 	if core.FamilyOf(j.Path) == core.FamilyJXL {
 		return false
 	}

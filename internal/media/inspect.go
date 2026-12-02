@@ -35,7 +35,7 @@ func (d Decoders) Inspect(ctx context.Context, path string, kind core.Kind) (cor
 		}
 		return info, nil
 	}
-	switch core.FamilyOf(path) {
+	switch contentFamily(path) {
 	case core.FamilyRAW:
 		return d.rawInspection(ctx, path)
 	case core.FamilyJXL:

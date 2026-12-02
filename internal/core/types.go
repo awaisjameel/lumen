@@ -874,7 +874,8 @@ var failSigns = []struct {
 	{FailLocked, []string{"being used by another process", "access is denied", "permission denied"}},
 	{FailDamaged, []string{
 		"invalid data found", "not a known file format", "end of file", "moov atom not found", "premature end",
-		"corrupt", "truncated", "unsupported image format", "the video has no frames",
+		"corrupt", "truncated", "unsupported image format", "the video has no frames", "no frames in",
+		"the image could not be read",
 	}},
 }
 
