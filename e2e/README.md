@@ -78,7 +78,7 @@ python fixtures/fetch_raw.py .cache/raw                # all 32, about 1.2 GB, f
 
 ## Tests on real files, in Go
 
-Some Go tests run on real files and skip without them (from the repository root, after `source scripts/env.sh`, with `CGO_ENABLED=1` and `CC` set as for a build):
+Some Go tests run on real files (from the repository root, after `source scripts/env.sh`, with `CGO_ENABLED=1` and `CC` set as for a build). RAW tests skip without the camera samples; face tests use the included portraits unless `LUMEN_FACE_PHOTOS` names another corpus:
 
 ```bash
 LUMEN_RAW_SAMPLES="$PWD/e2e/.cache/raw" go test -race -p 1 -count=1 -timeout 1800s ./internal/media ./internal/index

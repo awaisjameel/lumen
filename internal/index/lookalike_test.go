@@ -96,8 +96,9 @@ func TestLookalikeRatesCountPairsOfOnePersonAndOfTwo(t *testing.T) {
 }
 
 // The look-alike threshold, measured on real photos: index the corpus, take
-// the people the indexer finds as labels (they were checked by eye to hold
-// one person each), and compare every face with every other. At
+// the people the indexer finds as labels (on the London Set fixtures the
+// real-faces e2e suite checks that each holds one participant), and compare
+// every face with every other. At
 // core.FaceLookalikeMin a block must cover at least 95% of the same person's
 // other faces (decision 7 leans to hiding more), and the share of other
 // people's faces it covers is the price, asserted here as a ceiling so that a
