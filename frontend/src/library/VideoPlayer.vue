@@ -108,6 +108,13 @@ function saveFrame() {
   frameOpen.value = true
 }
 let resumeAllowed = true
+// Whether this video's saved position has been read (or does not matter):
+// until then, where playback happens to be says nothing and must not replace it.
+let historyKnown = props.private || !viewing.value.resume || props.at > 0
+function savePosition() {
+  if (!props.private && viewing.value.resume && (historyKnown || !resumeAllowed))
+    void engine.setPlaybackPosition(props.detail.id, position.value).catch(logError)
+}
 let subtitleAbort: AbortController | undefined
 let subtitleTrack: TextTrack | undefined
 let subtitleElement: HTMLVideoElement | null = null
@@ -122,7 +129,12 @@ const converting = ref(
 )
 const total = computed(() => props.detail.video?.duration ?? 0)
 const clamp = (at: number) => Math.max(0, total.value ? Math.min(at, total.value) : at)
-const start = ref(clamp(props.at))
+// A converted stream begins where it is asked to, and one asked for after the
+// last frame holds none: the last it is asked for is the video's last second.
+const CONVERT_TAIL_MS = 1000
+const streamStart = (at: number) =>
+  converting.value && total.value ? Math.min(clamp(at), Math.max(0, total.value - CONVERT_TAIL_MS)) : clamp(at)
+const start = ref(streamStart(props.at))
 const position = ref(start.value)
 const seekStyle = computed(() => {
   const ratio = props.detail.width > 0 && props.detail.height > 0 ? props.detail.width / props.detail.height : 16 / 9
@@ -194,9 +206,9 @@ function videoTime(event: Event) {
   emit('timeupdate')
   if (video.value && !seeking)
     position.value = clamp((converting.value ? start.value : 0) + video.value.currentTime * 1000)
-  if (!props.private && viewing.value.resume && Date.now() - lastPositionSave > 10000) {
+  if (Date.now() - lastPositionSave > 10000) {
     lastPositionSave = Date.now()
-    void engine.setPlaybackPosition(props.detail.id, position.value).catch(logError)
+    savePosition()
   }
 }
 
@@ -216,9 +228,7 @@ function seekVideo(at = position.value) {
   ended.value = false
   position.value = clamp(at)
   if (converting.value) {
-    // A converted stream starts at this source time. Seeking to its exact
-    // end would ask the converter for an empty stream.
-    const nextStart = total.value ? Math.min(position.value, Math.max(0, total.value - 1)) : position.value
+    const nextStart = streamStart(position.value)
     if (start.value === nextStart && video.value) video.value.currentTime = 0
     else start.value = nextStart
   } else if (video.value) {
@@ -294,8 +304,8 @@ function videoEnded(event: Event) {
 function videoError(event: Event) {
   if (event.target !== video.value) return
   if (!converting.value && props.detail.caps.convertPlay) {
-    start.value = position.value
     converting.value = true
+    start.value = streamStart(position.value)
   } else {
     failed.value = true
     playing.value = false
@@ -333,8 +343,8 @@ function selectAudio(e: Event) {
   if (!(e.target instanceof HTMLSelectElement)) return
   resumeAllowed = false
   audio.value = Number(e.target.value)
-  start.value = position.value
   converting.value = true
+  start.value = streamStart(position.value)
 }
 
 function selectSubtitle(e: Event) {
@@ -439,18 +449,19 @@ onMounted(() => {
     .catch((e: unknown) => {
       if (!isCancelled(e)) logError(e)
     })
-  if (!props.private && viewing.value.resume && !props.at) {
+  if (!historyKnown) {
     void engine
       .playbackPosition(props.detail.id)
       .then((at) => {
         if (!disposed && viewing.value.resume && resumeAllowed && position.value === 0) {
           resumeAt.value = at > 0 ? clamp(at) : undefined
-          start.value = clamp(at)
+          start.value = streamStart(at)
           position.value = start.value
           if (ready.value && !converting.value && video.value) video.value.currentTime = start.value / 1000
         }
       })
       .catch(logError)
+      .finally(() => (historyKnown = true))
   }
   canFullscreen.value = !!player.value?.requestFullscreen && document.fullscreenEnabled
   canPip.value = !!video.value?.requestPictureInPicture && document.pictureInPictureEnabled
@@ -460,8 +471,7 @@ onBeforeUnmount(() => {
   disposed = true
   inspectionAbort.abort()
   subtitleAbort?.abort()
-  if (!props.private && viewing.value.resume)
-    void engine.setPlaybackPosition(props.detail.id, position.value).catch(logError)
+  savePosition()
   if (video.value) {
     video.value.pause()
     video.value.removeAttribute('src')

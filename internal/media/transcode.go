@@ -7,6 +7,9 @@ import (
 	"strconv"
 )
 
+// convertTail is the latest a conversion starts, in ms before the end.
+const convertTail = 1000
+
 // ConvertMP4 prepares converting a video to fragmented H.264/AAC MP4 while
 // it is read, beginning at ms: it checks the video can be converted (errors
 // come back before anything is written) and returns the conversion to run.
@@ -26,8 +29,10 @@ func (d Decoders) ConvertMP4(ctx context.Context, path string, at int64, audio i
 		audioMap = "0:" + strconv.Itoa(audio)
 	}
 	at = max(0, at)
-	if v.Duration > 0 && at >= v.Duration {
-		at = max(0, v.Duration-1000)
+	if v.Duration > 0 {
+		// After the last frame there is nothing to convert, and the last one
+		// can show for a while: the last second always holds a frame.
+		at = min(at, max(0, v.Duration-convertTail))
 	}
 	args := ffmpegArgs("-ss", ssTime(at), "-i", path,
 		"-map", "0:V:0", "-map", audioMap, "-sn", "-dn",

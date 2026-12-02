@@ -87,6 +87,25 @@ func TestVideoPipeline(t *testing.T) {
 	if converted.Len() == 0 {
 		t.Fatal("empty converted video")
 	}
+	// After the last frame nothing is left to convert: a seek there, or past
+	// it, must still send something that plays.
+	for _, at := range []int64{m.Duration - 1, m.Duration, m.Duration + 5000} {
+		convert, err := d.ConvertMP4(ctx, src, at, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tail := filepath.Join(t.TempDir(), "tail.mp4")
+		var b bytes.Buffer
+		if err := convert(&b); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tail, b.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := d.Metadata(ctx, tail, core.KindVideo); err != nil || got.Width == 0 || got.Duration < 500 {
+			t.Errorf("converted from %d ms of %d: %+v, %v", at, m.Duration, got, err)
+		}
+	}
 	t.Run("explicit audio is validated by the playback probe", func(t *testing.T) {
 		dir := t.TempDir()
 		t.Chdir(dir)

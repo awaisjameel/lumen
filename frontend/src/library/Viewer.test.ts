@@ -649,7 +649,7 @@ it('clamps skips to the source bounds and avoids an empty converted stream at th
   slider.vm.$emit('update:modelValue', 60000)
   slider.vm.$emit('change', new Event('change'))
   await flushPromises()
-  expect(view().get('video').attributes('src')).toContain('at=59999')
+  expect(view().get('video').attributes('src')).toContain('at=59000')
 })
 
 it('reports rejected play requests and leaves the Play button available to retry', async () => {

@@ -38,12 +38,15 @@ const detail: AssetDetail = {
 }
 let wrapper: VueWrapper | undefined
 const body = () => new DOMWrapper(document.body)
-function mountPlayer(privateView = false, remember = false) {
+function mountPlayer(privateView = false, remember = false, shown = detail) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const prefs = usePreferences()
   prefs.prefs = { ...prefs.prefs, viewer: { ...prefs.viewer, resume: remember } }
-  return mountInApp(VideoPlayer, { props: { detail, at: 0, thumbVersion: 1, private: privateView }, plugins: [pinia] })
+  return mountInApp(VideoPlayer, {
+    props: { detail: shown, at: 0, thumbVersion: 1, private: privateView },
+    plugins: [pinia],
+  })
 }
 beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined)
@@ -175,4 +178,31 @@ it('clears a subtitle failure after retrying the same selected track', async () 
   await flushPromises()
   expect(globalThis.fetch).toHaveBeenCalledTimes(2)
   expect(body().text()).not.toContain('Subtitles could not be loaded.')
+})
+
+it('keeps the saved position when the player closes before it has been read', async () => {
+  vi.mocked(engine.setPlaybackPosition).mockClear()
+  vi.mocked(engine.playbackPosition).mockReturnValueOnce(new Promise(() => undefined))
+  wrapper = mountPlayer(false, true)
+  await flushPromises()
+  await body().get('video').trigger('timeupdate')
+  wrapper.unmount()
+  wrapper = undefined
+  expect(engine.setPlaybackPosition).not.toHaveBeenCalled()
+
+  wrapper = mountPlayer(false, true)
+  await flushPromises()
+  wrapper.unmount()
+  wrapper = undefined
+  expect(engine.setPlaybackPosition).toHaveBeenCalledExactlyOnceWith(1, 12000)
+})
+
+it('never asks for a converted stream after its last frame', async () => {
+  vi.mocked(engine.playbackPosition).mockResolvedValueOnce(60000)
+  wrapper = mountPlayer(false, true, {
+    ...detail,
+    caps: { ...detail.caps, directPlay: false, convertPlay: true },
+  })
+  await flushPromises()
+  expect(body().get('video').attributes('src')).toContain('at=59000')
 })
