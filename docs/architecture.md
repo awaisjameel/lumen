@@ -54,6 +54,10 @@ spikes/              Phase 0 experiments and later feasibility probes (own Go mo
 
 **Indexing.** Files are identified by an xxh3-128 hash of their contents (files over 64 MB hash their size and three 4 MB windows). Each asset goes through metadata, thumbnails (256 and 1024 px, plus a 64-bit perceptual hash), the image embedding, faces, text recognition and XMP export, through a durable job queue in SQLite: newest first, on-screen days first, resumed after a crash. Changing what a stage produces bumps its version, which re-runs only that stage. Indexing runs below normal priority on half the processor's threads by default, rests the GPU a third of the time, and waits on battery, behind a game or full-screen video, and while other programs keep the processor busy.
 
+**Misnamed photos.** The extension says whether a file is media, and the first bytes say which decoder reads a photo (`contentFamily` in `internal/media`): a JPEG saved as `.heic` or a JPEG XL named `.jpg` is read as what it is. Camera RAW is believed by name, because it is a TIFF inside. Photos indexed before this are read again only where the name had chosen the wrong decoder.
+
+**Damaged cache files.** A thumbnail or viewing copy that a power cut left empty or zeroed counts as missing and is made again from the original.
+
 **Dates.** EXIF dates have no time zone, so every date is stored as "wall-clock seconds": the camera's clock time encoded as UTC (`core.WallClock`). The UI formats everything in UTC, so a photo taken at 23:30 stays on its own day.
 
 **Tags.** A Thing applies to a photo when SigLIP's probability for its best prompt passes the confidence setting (default 0.02; scores from 0.002 up are stored, so the slider needs no re-scan). Generic concepts rarely pass on probability alone, because SigLIP learned from specific web captions, so ten broad kinds of photo are also assigned by best fit. On one real library this found 94% of the people photos, against 16% on probability alone. Prompts were chosen by measuring them on that library.
@@ -140,11 +144,13 @@ The header adds no library-event subscription: background revisions share a
 three-second trailing read, while the existing mutation reconciliation owner
 refreshes corrections and Undo immediately. Both use one `coalescedLoad` owner:
 same-view invalidations let its active read settle and reject obsolete results;
-identity/privacy changes and unmount cancel I/O. Identity follows the wire
+identity/privacy changes and unmount cancel I/O. An ordinary change keeps the
+names shown until the next are read, so indexing does not make the header
+flicker. Identity follows the wire
 view, so temporarily losing a cached smart/manual presentation does not change
 the target. Privacy invalidation clears names and destinations before I/O;
-failed reads expose retry and never
-restore old metadata. Place links use the existing place route.
+failed reads clear them too,
+expose retry and never restore old metadata. Place links use the existing place route.
 
 **People.** The following figures are historical tuning evidence, not a promise of recognition accuracy on another library. Clustering joins groups of faces while their average cosine similarity is at least 0.42 (Phase 0 found every group at that threshold held one person). A new person needs clear faces in three photos: sharpness (variance of the Laplacian of the aligned face) at least 15, head turn at most 0.45 eye distances. On 204 office photos with 1,000 faces, 92% were placed into 28 people, each checked by eye to hold one person; the rest wait, unplaced, for more photos of them. The faces stage and clustering never undo the user: see `internal/people/cluster.go`.
 

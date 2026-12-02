@@ -40,6 +40,7 @@ sequential chain for every photo.
 ## 3. Browsing: the timeline grid
 
 - A grid grouped by day that stays fast with very large libraries, with a timeline scrubber for jumping through years.
+- Long screenshots, panoramas and the largest tiles use the larger thumbnail, so they stay sharp.
 - Zoom levels, keyboard navigation, and hover previews for videos (a 4×4 grid of frames).
 - Sidebar: **Library** and **Favourites**; the collections **People, Things, Places, Events, Albums**; the tools **Duplicates, Compression, Trash**; and **Settings**. The Library's All / Photos / Videos filter takes the place of a separate Videos page.
 - **Multi-selection** works across the whole grid, with a selection bar of batch actions.
@@ -52,7 +53,7 @@ sequential chain for every photo.
 - **Filmstrip, slideshow and side-by-side comparison.**
 - **Rotate and flip for display only.** The original file never changes.
 - Multi-page TIFFs turn page by page. Very large images show a preview limited to 4096 px, and the viewer says what resolution it is showing.
-- **Video playback:** configurable controls, audio conversion, text subtitles, looping, optional resume history and saving a frame as an image. Seeking in a converted video starts a new stream at that point.
+- **Video playback:** configurable controls, audio conversion, text subtitles, looping, optional resume history and saving a frame as an image. Seeking in a converted video starts a new stream at that point. With history on, a video watched to its end starts again from the beginning.
 - Options include the background colour, how photos open, what the wheel does, viewing-copy quality and holding animations.
 
 ## 5. Search (AI)
