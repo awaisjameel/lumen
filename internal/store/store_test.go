@@ -324,6 +324,33 @@ func TestMetadataWithoutCaptureDateRestoresRejectedEXIFGuess(t *testing.T) {
 	}
 }
 
+func TestRejectedSaveDateRestoresTheFileTimeUnderAUserCorrection(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	src, err := st.AddSource(ctx, `C:\Photos`)
+	check(t, err)
+	fileTime := time.Date(2024, time.April, 5, 12, 30, 0, 0, time.Local)
+	in := item(src.ID, filepath.Join(src.Path, "photo.jpg"), "photo")
+	in.MTime, in.TakenAt, in.DateFrom = fileTime.UnixNano(), core.WallClock(fileTime), core.DateFromFile
+	check(t, errOf(st.Ingest(ctx, []IngestItem{in})))
+	jobs, err := st.PendingJobs(ctx, core.StageMetadata, nil, 1)
+	check(t, err)
+	id := jobs[0].AssetID
+	check(t, st.SaveMetadata(ctx, "old", []MetadataResult{{AssetID: id, Modified: in.TakenAt - 86400}}))
+	check(t, st.SetTakenAt(ctx, []int64{id}, 42))
+	check(t, st.SaveMetadata(ctx, "new", []MetadataResult{{AssetID: id, RejectedModified: true}}))
+	d, err := st.AssetDetail(ctx, id, false)
+	check(t, err)
+	if d.TakenAt != 42 || d.OriginalDate == nil || d.OriginalDate.TakenAt != in.TakenAt || d.OriginalDate.From != core.DateFromFile {
+		t.Fatalf("date after upgrading: %+v", d)
+	}
+	check(t, st.RestoreTakenAt(ctx, []int64{id}))
+	d, err = st.AssetDetail(ctx, id, false)
+	check(t, err)
+	if d.TakenAt != in.TakenAt || d.DateFrom != core.DateFromFile {
+		t.Fatalf("restored date: %+v", d)
+	}
+}
+
 func TestUnchangedMetadataOnlyRecordsTheVersion(t *testing.T) {
 	st, ctx := openTest(t), t.Context()
 	src, err := st.AddSource(ctx, `C:\Photos`)

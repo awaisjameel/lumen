@@ -8,8 +8,8 @@ import (
 )
 
 // testdata/gopro.jpg is JPEG.jpg from github.com/evanoberholster/imagemeta
-// (MIT): a real GoPro HERO4 photo that imagemeta v1.1.0 parses as empty.
-func TestReadMetadataFallsBackForGoPro(t *testing.T) {
+// (MIT): a real GoPro HERO4 photo with camera and capture tags.
+func TestReadMetadataFindsTheGoProCameraAndCaptureDate(t *testing.T) {
 	m, err := ReadMetadata("testdata/gopro.jpg", core.KindPhoto)
 	if err != nil {
 		t.Fatal(err)
@@ -22,5 +22,30 @@ func TestReadMetadataFallsBackForGoPro(t *testing.T) {
 	}
 	if m.Width != 1000 || m.Height != 563 {
 		t.Errorf("size = %dx%d", m.Width, m.Height)
+	}
+}
+
+// calendar.jpg is a generated 12x8 JPEG with an impossible original and
+// modification date, a valid leap-day digitisation date and orientation 6.
+func TestPhotoDatesRejectImpossibleDaysAndKeepOtherEXIF(t *testing.T) {
+	m, err := ReadMetadata("testdata/calendar.jpg", core.KindPhoto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.TakenAt.Format(time.DateTime); got != "2024-02-29 23:59:59" || !m.Modified.IsZero() {
+		t.Errorf("taken %s, modified %v", got, m.Modified)
+	}
+	if m.Camera != "Lumen Date fixture" || m.Width != 8 || m.Height != 12 || m.Orientation != 6 {
+		t.Errorf("other metadata changed: %+v", m)
+	}
+}
+
+func TestInspectorReadsCameraSettingsFromPNG(t *testing.T) {
+	info, err := (Decoders{}).Inspect(t.Context(), "testdata/calendar.png", core.KindPhoto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Orientation != 6 || info.Lens != "Fixture lens" || info.Exposure != "1/60" || info.Aperture != "2.8" || info.ISO != "200" {
+		t.Fatalf("PNG inspection: %+v", info)
 	}
 }

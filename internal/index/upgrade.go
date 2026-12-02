@@ -33,8 +33,8 @@ func thumbnailsStand(j store.JobItem) bool {
 	return photo == media.ThumbnailVersion || media.DecodesAsAt(j.Path, photo)
 }
 
-// metadataStand keeps a photo's metadata unless this upgrade rejects its
-// stored capture date. Videos read every tag again when ffprobe's part changes.
+// metadataStand checks the decoder for the job's kind. Only camera RAW used
+// the same photo metadata reader before calendar validation (the RAW worker).
 func metadataStand(j store.JobItem) bool {
 	photo, video, ok := strings.Cut(j.Prior, "+ffprobe-")
 	if !ok {
@@ -46,15 +46,11 @@ func metadataStand(j store.JobItem) bool {
 	if photo == media.MetadataVersion {
 		return true
 	}
-	// A JPEG XL was only read as one under its own name, so another photo of
-	// unknown size may be one.
-	if photo == media.BeforeContentMetadataVersion {
-		return j.Width > 0
-	}
-	if core.FamilyOf(j.Path) == core.FamilyJXL {
+	if core.FamilyOf(j.Path) != core.FamilyRAW {
 		return false
 	}
-	if photo == media.BeforeJXLMetadataVersion {
+	switch photo {
+	case media.BeforeCalendarMetadataVersion, media.BeforeContentMetadataVersion, media.BeforeJXLMetadataVersion:
 		return true
 	}
 	if photo != media.EpochDatesMetadataVersion {

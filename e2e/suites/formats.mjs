@@ -3,10 +3,11 @@
 // indexing to the viewer. Each check records pass/fail with what was observed.
 // The RAW files are real camera samples, downloaded once (fixtures/fetch_raw.py).
 //   node suites/formats.mjs
+import { copyFileSync, mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { close, launch, lib, media as mediaService, resize, sleep } from '../lib/app.mjs'
 import { fixture } from '../lib/fixtures.mjs'
-import { suite } from '../lib/suite.mjs'
+import { ROOT, suite } from '../lib/suite.mjs'
 
 const s = suite('formats')
 const { check, guard } = s
@@ -42,13 +43,17 @@ const shot = (name) => page.screenshot({ path: join(outDir, `${name}.png`) })
 // --- the library: one source, everything indexed -------------------------
 const sources = await lib(page, 'Sources')
 await lib(page, 'SetVideos', true) // off by default
-if (!sources.length) await lib(page, 'AddSources', [corpus])
+const calendars = join(s.run, 'calendars')
+mkdirSync(calendars, { recursive: true })
+for (const file of ['calendar.jpg', 'calendar.png'])
+  copyFileSync(join(ROOT, 'internal', 'media', 'testdata', file), join(calendars, file))
+if (!sources.length) await lib(page, 'AddSources', [corpus, calendars])
 await sleep(3000)
 let progress
 const started = Date.now()
 for (;;) {
   progress = await lib(page, 'Progress')
-  if (!progress.scanning && progress.total >= 24 && progress.metadata === 0 && progress.thumbnail === 0) break
+  if (!progress.scanning && progress.total >= 26 && progress.metadata === 0 && progress.thumbnail === 0) break
   if (Date.now() - started > 600_000) throw new Error(`indexing did not finish: ${JSON.stringify(progress)}`)
   await sleep(1000)
 }
@@ -78,6 +83,16 @@ await guard('index', async () => {
     progress.skipped >= 1 && progress.errors === 0,
     JSON.stringify({ skipped: progress.skipped, errors: progress.errors }),
   )
+  const calendars = byName(/^calendar\.(jpg|png)$/)
+  check('the timeline uses the valid leap-day digitisation date for both photos',
+    calendars.length === 2 && calendars.every((a) => a.takenAt === Date.UTC(2024, 1, 29, 23, 59, 59) / 1000 && a.dateFrom === 'exif' && a.thumb > 0),
+    calendars.map((a) => [a.name, a.takenAt, a.dateFrom, a.thumb]))
+  const png = calendars.find((a) => a.name === 'calendar.png')
+  if (png) {
+    const info = await media(page, 'Inspect', png.id)
+    check('PNG camera settings reach the inspector', info.lens === 'Fixture lens' && info.iso === '200' &&
+      info.exposure === '1/60' && info.aperture === '2.8' && info.orientation === 6, info)
+  }
   const lossy = byName(/lossy/i)[0]
   check(
     'the lossy-JPEG DNG stays in the library without a preview',
@@ -223,9 +238,9 @@ await guard('viewer', async () => {
   await page.waitForFunction(() => document.querySelectorAll('.scroller .cell img').length >= 6, { timeout: 30000 })
   await shot('grid')
   // Grid keyboard focus can begin at a later loaded tile. Open the first
-  // preview explicitly so the viewer's forward-only walk covers the corpus.
-  const first = assets.find((a) => a.thumb)
-  if (!first) throw new Error('the corpus has no preview to open')
+  // file explicitly so the viewer's forward-only walk covers the corpus.
+  const first = assets[0]
+  if (!first) throw new Error('the format corpus is empty')
   await page.evaluate(() => {
     document.querySelector('.scroller').scrollTop = 0
   })
@@ -244,22 +259,21 @@ await guard('viewer', async () => {
   const unviewable = byName(/lossy/i)[0]
   if (!unviewable) throw new Error('the RAW with no preview is missing')
   let sawUnavailable = false
-  for (let i = 0; i < assets.length + 4; i++) {
-    await sleep(700)
-    if (!sawUnavailable) {
-      sawUnavailable = await page.$eval('.viewer[aria-modal="true"]', (viewer, name) =>
-        viewer.textContent.includes(name) && viewer.textContent.includes('No preview is available for this photo.'),
-      unviewable.name)
-    }
-    const id = await page.evaluate(() => {
-      const src =
-        document.querySelector('[aria-modal="true"] img.preview')?.src ??
-        document.querySelector('[aria-modal="true"] video')?.poster ??
-        ''
-      return Number(/\/thumb\/(\d+)\//.exec(src)?.[1] ?? 0)
-    })
-    const a = assets.find((x) => x.id === id)
-    if (!a || seen.has(id)) {
+  const visited = []
+  while (visited.length < assets.length) {
+    // A video or RAW can take longer than a key repeat to relinquish the
+    // viewer. Advance only after the next library file actually appears.
+    const next = await page.waitForFunction((names, visited) => {
+      const name = document.querySelector('.viewer .identity .date')?.textContent
+      return names.includes(name) && !visited.includes(name) && name
+    }, { timeout: 30_000 }, assets.map((asset) => asset.name), visited)
+    const name = await next.jsonValue()
+    visited.push(name)
+    const a = assets.find((asset) => asset.name === name)
+    const id = a.id
+    if (id === unviewable.id) {
+      await page.waitForFunction(() => document.querySelector('.viewer')?.textContent.includes('No preview is available for this photo.'))
+      sawUnavailable = true
       await page.keyboard.press('ArrowRight')
       continue
     }
@@ -274,7 +288,7 @@ await guard('viewer', async () => {
           v.muted = true
           return v.play()
         })
-        await sleep(2500)
+        await page.waitForFunction(() => document.querySelector('.viewer video')?.ended, { timeout: 30_000 })
       } catch {
         /* reported below */
       }
@@ -285,6 +299,7 @@ await guard('viewer', async () => {
               src: v.currentSrc.replace(/^https?:\/\/[^/]+/, '').slice(0, 40),
               t: v.currentTime,
               w: v.videoWidth,
+              ended: v.ended,
               err: v.error?.message ?? '',
             }
           : { err: 'no video element' }
@@ -292,7 +307,7 @@ await guard('viewer', async () => {
       if (RegExp(/\.(mpg|mpeg|ts|ogv|asf)$/i).test(a.name))
         check(
           `video ${a.name} plays through the converter`,
-          state.t > 0.5 && state.w > 0 && state.src.includes('/play/'),
+          state.ended && state.t > 0.5 && state.w > 0 && !state.err && state.src.includes('/play/'),
           JSON.stringify(state),
         )
     } else {
@@ -387,6 +402,12 @@ await guard('viewer', async () => {
   }
   const shown = assets.filter((a) => a.thumb).length
   check('the viewer stepped through every asset that has a preview', seen.size === shown, `${seen.size} of ${shown}`)
+  const missing = assets.filter((asset) => {
+    if (asset.video || !asset.thumb) return false
+    const state = seen.get(asset.id)
+    return !state?.shown || !state.w || !state.h
+  })
+  check('every supported photo decodes at a positive size in the viewer', missing.length === 0, missing.map((a) => a.name))
   check('a photo without a supported render has an honest viewer state', sawUnavailable)
   await page.keyboard.press('Escape')
 })

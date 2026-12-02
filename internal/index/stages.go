@@ -267,6 +267,7 @@ func (ix *Indexer) doMetadata(ctx context.Context, j store.JobItem) (r store.Met
 	if !m.TakenAt.IsZero() {
 		r.TakenAt = core.WallClock(m.TakenAt)
 	}
+	r.RejectedModified = m.RejectedModified
 	if !m.Modified.IsZero() {
 		r.Modified = core.WallClock(m.Modified)
 	}

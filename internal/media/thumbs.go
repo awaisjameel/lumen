@@ -23,8 +23,8 @@ import (
 // a fix); the indexer then re-runs just that stage.
 // Photos and videos have their own, as different code serves them.
 const (
-	MetadataVersion       = "imagemeta-1.1+goexif+vips-6" // photos are read as what they are, whatever their name says
-	ThumbnailVersion      = "vips-8.18-5"                 // photos are decoded as what they are, whatever their name says
+	MetadataVersion       = "exif-tags-1+vips" // calendar dates are checked before becoming timeline dates
+	ThumbnailVersion      = "vips-8.18-5"      // photos are decoded as what they are, whatever their name says
 	VideoMetadataVersion  = "ffprobe-9.0-2"
 	VideoThumbnailVersion = "ffmpeg-9.0+vips-8.18-2" // frame times are relative to playback, including offset containers
 )

@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"strconv"
-	"strings"
 	"time"
-
-	goexif "github.com/rwcarlsen/goexif/exif"
 
 	"lumen/internal/core"
 	"lumen/internal/media/vips"
@@ -35,18 +32,14 @@ func (d Decoders) Inspect(ctx context.Context, path string, kind core.Kind) (cor
 		}
 		return info, nil
 	}
-	switch contentFamily(path) {
+	family := contentFamily(path)
+	switch family {
 	case core.FamilyRAW:
 		return d.rawInspection(ctx, path)
 	case core.FamilyJXL:
 		return d.jxlInspection(ctx, path)
 	default: // read below, by the readers of the common formats
 	}
-	m, err := ReadMetadata(path, kind)
-	if err != nil {
-		return info, err
-	}
-	info.Orientation = m.Orientation
 	if pages, err := vips.Pages(path); err == nil {
 		info.Pages = pages
 	}
@@ -58,20 +51,8 @@ func (d Decoders) Inspect(ctx context.Context, path string, kind core.Kind) (cor
 		return info, err
 	}
 	defer f.Close()
-	fillInspectionEXIF(f, &info)
+	readPhotoEXIF(f, exifFormats[family]).inspection(&info)
 	return info, nil
-}
-
-// fillInspectionEXIF shares the inspector's optional fields with extracted JPEG XL EXIF.
-func fillInspectionEXIF(reader io.Reader, info *core.MediaInspection) {
-	x, err := goexif.Decode(reader)
-	if err == nil {
-		for name, to := range map[goexif.FieldName]*string{goexif.LensModel: &info.Lens, goexif.ExposureTime: &info.Exposure, goexif.FNumber: &info.Aperture, goexif.ISOSpeedRatings: &info.ISO} {
-			if tag, err := x.Get(name); err == nil {
-				*to = strings.Trim(tag.String(), "\"")
-			}
-		}
-	}
 }
 
 var textSubtitles = map[string]bool{"subrip": true, "ass": true, "ssa": true, "webvtt": true, "mov_text": true, "text": true}

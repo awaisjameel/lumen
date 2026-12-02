@@ -52,7 +52,7 @@ Install the pinned fixture tooling with `python -m pip install -r e2e/requiremen
 | `customise` | Changes every preference in Settings and sees it take effect (page, grid, viewer) and survive a restart; reassigns a shortcut and uses it; turns a photo format off and on; holds an animation still; clears the viewing copies; saves an export preset; resets a section and everything | base library + three files of its own |
 | `compression` | Reviewed JPEG/PNG copies, JPEG XL native rendering and byte-exact JPEG restoration, partial outcomes, pause/cancel, restart, collisions and compression defaults | Generated scratch JPEG/PNG/BMP files, duplicate JPEG and XMP |
 | `updates` | Opens Application updates in a build without release trust: automatic checks off, stable channel, public delivery disabled, the privacy text, no request leaving the PC, a narrow window | base library |
-| `upgrade` | A previous build writes favourites, albums, manual tags, date/location corrections, blocks, settings and queued OCR work; the candidate reopens and verifies them | 24 generated photos; only when named, with `LUMEN_PREVIOUS_EXE` set |
+| `upgrade` | Reopens favourites, albums, tags, date and location corrections, blocks, settings and queued OCR work. Checks the repaired EXIF date both with and without a user correction. | 24 generated photos and two date fixtures, with `LUMEN_PREVIOUS_EXE` set |
 | `showcase` | The component showcase of a development run. Only when named: it starts `wails3 dev`, so it needs the build toolchain in the environment | base library |
 
 ## Fixtures

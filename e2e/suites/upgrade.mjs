@@ -2,11 +2,11 @@
 // opens that same scratch library, preserves the state and finishes the work.
 // LUMEN_PREVIOUS_EXE must name a saved build from before a dependency change.
 import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
-import { delimiter, join, resolve } from 'node:path'
+import { copyFileSync, existsSync, writeFileSync } from 'node:fs'
+import { basename, delimiter, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { close, go, launch, lib, search, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
-import { E2E, suite } from '../lib/suite.mjs'
+import { E2E, ROOT, suite } from '../lib/suite.mjs'
 
 const previous = process.env.LUMEN_PREVIOUS_EXE && resolve(process.env.LUMEN_PREVIOUS_EXE)
 if (!previous || !existsSync(previous)) throw new Error('LUMEN_PREVIOUS_EXE must name the previous production build')
@@ -71,6 +71,18 @@ try {
   await app.page.waitForNetworkIdle()
   await app.page.reload()
   await waitIndexed(app.page, { ai: true, atLeast: count, log: console.log })
+  // Add the date fixtures after the existing selection has its IDs.
+  const calendars = ['calendar.jpg', 'calendar.png']
+  for (const name of calendars)
+    copyFileSync(join(ROOT, 'internal', 'media', 'testdata', name), join(corpus, name))
+  await lib(app.page, 'Rescan')
+  await waitIndexed(app.page, { ai: true, atLeast: count + calendars.length, log: console.log })
+  const selection = await lib(app.page, 'Selection', { filter: '' }, [], false)
+  const oldAssets = await Promise.all(selection.ids.map((id) => lib(app.page, 'Asset', id)))
+  const [plain, corrected] = calendars.map((name) => oldAssets.find((a) => basename(a.paths[0]) === name))
+  s.must('the previous build indexed both date fixtures', !!plain && !!corrected, [plain?.takenAt, corrected?.takenAt])
+  const chosen = Date.UTC(2025, 6, 12) / 1000
+  await lib(app.page, 'SetTakenAt', [corrected.id], chosen)
   await lib(app.page, 'SetFavourite', 1, true)
   const rule = { kind: '', favourites: false, from: '', to: '', tag: 0, person: 0 }
   await lib(app.page, 'CreateAlbum', 'Café 2 — manual', 'manual', rule, [1, 2, 3])
@@ -148,6 +160,15 @@ try {
       after: after[key],
     })
   await unthrottle(app.page)
+  await waitIndexed(app.page, { atLeast: pending.total, timeout: 300_000, log: console.log })
+  const leapDay = Date.UTC(2024, 1, 29, 23, 59, 59) / 1000
+  const reread = await lib(app.page, 'Asset', plain.id)
+  const correction = await lib(app.page, 'Asset', corrected.id)
+  s.check('upgraded metadata shows the valid leap-day capture date', reread.dateFrom === 'exif' && reread.takenAt === leapDay,
+    { previous: plain.takenAt, current: reread.takenAt })
+  s.check('upgraded metadata retains the chosen date and repairs the original underneath it',
+    correction.dateFrom === 'user' && correction.takenAt === chosen &&
+    correction.originalDate?.from === 'exif' && correction.originalDate.takenAt === leapDay, correction.originalDate)
   let progress
   let completedJobs
   const deadline = Date.now() + 300_000

@@ -238,7 +238,7 @@ func TestMetadataStandingUsesTheKindVersionAndRejectsEpochs(t *testing.T) {
 		{"unknown", core.KindPhoto, "unknown", ordinary, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := metadataStand(store.JobItem{Kind: c.kind, Prior: c.prior, TakenAt: c.taken}); got != c.want {
+			if got := metadataStand(store.JobItem{Kind: c.kind, Path: "camera.dng", Prior: c.prior, TakenAt: c.taken}); got != c.want {
 				t.Errorf("metadata stands = %v, want %v", got, c.want)
 			}
 		})
@@ -269,26 +269,23 @@ func TestThumbnailStandingUsesOnlyTheKindVersion(t *testing.T) {
 	}
 }
 
-func TestJPEGXLDecoderUpgradeRefreshesOnlyItsMetadataAndThumbnails(t *testing.T) {
+func TestJPEGXLDecoderUpgradeRefreshesItsThumbnails(t *testing.T) {
 	for _, path := range []string{"photo.jpg", "photo.JXL"} {
 		want := core.FamilyOf(path) != core.FamilyJXL
-		metadata := store.JobItem{Kind: core.KindPhoto, Path: path, Prior: media.BeforeJXLMetadataVersion + "+" + media.VideoMetadataVersion}
-		if got := metadataStand(metadata); got != want {
-			t.Errorf("metadata at %s stands=%v, want %v", path, got, want)
-		}
-		thumbnail := store.JobItem{Kind: core.KindPhoto, Path: path, Prior: media.BeforeJXLColourVersion + "+" + media.VideoThumbnailVersion}
-		if got := thumbnailsStand(thumbnail); got != want {
+		j := store.JobItem{Kind: core.KindPhoto, Path: path, Prior: media.BeforeJXLColourVersion + "+" + media.VideoThumbnailVersion}
+		if got := thumbnailsStand(j); got != want {
 			t.Errorf("thumbnail at %s stands=%v, want %v", path, got, want)
 		}
 	}
 }
 
-func TestContentUpgradeReadsOnlyMetadataThatMayHaveBeenMisread(t *testing.T) {
-	prior := media.BeforeContentMetadataVersion + "+" + media.VideoMetadataVersion
-	for _, width := range []int{0, 640} {
-		j := store.JobItem{Kind: core.KindPhoto, Path: "photo.jpg", Prior: prior, Width: width}
-		if got, want := metadataStand(j), width > 0; got != want {
-			t.Errorf("metadata of a photo %d pixels wide stands = %v, want %v", width, got, want)
+func TestCalendarUpgradeReadsExistingPhotoTagsAndKeepsIndependentRAWMetadata(t *testing.T) {
+	for _, prior := range []string{media.BeforeJXLMetadataVersion, media.BeforeContentMetadataVersion, media.BeforeCalendarMetadataVersion} {
+		for _, path := range []string{"photo.jpg", "renamed.bmp", "photo.jxl", "camera.dng"} {
+			j := store.JobItem{Kind: core.KindPhoto, Path: path, Prior: prior + "+" + media.VideoMetadataVersion, Width: 640}
+			if got, want := metadataStand(j), core.FamilyOf(path) == core.FamilyRAW; got != want {
+				t.Errorf("%s at %s stands=%v, want %v", path, prior, got, want)
+			}
 		}
 	}
 }
