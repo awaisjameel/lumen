@@ -165,7 +165,7 @@ func TestFacesOnRealPhotos(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The same photo at 60%: the same faces, scaled.
-		small, err := dec.Decode(ctx, p, core.KindPhoto, 1, 2048*6/10)
+		small, err := dec.Decode(ctx, p, core.KindPhoto, 1, max(im.W, im.H)*6/10)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -29,6 +29,9 @@ const BeforeJXLMetadataVersion = "imagemeta-1.1+goexif+vips-4"
 // photo's reader by its name alone.
 const BeforeContentMetadataVersion = "imagemeta-1.1+goexif+vips-5"
 
+// BeforeCalendarMetadataVersion is the last metadata version that normalised invalid EXIF dates.
+const BeforeCalendarMetadataVersion = "imagemeta-1.1+goexif+vips-6"
+
 // BeforeContentVersion is the last decoder version that chose a photo's
 // decoder by its name alone.
 const BeforeContentVersion = "vips-8.18-4"

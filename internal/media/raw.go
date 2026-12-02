@@ -173,7 +173,7 @@ func (d Decoders) rawInspection(ctx context.Context, path string) (core.MediaIns
 		out.Exposure = exposureTime(info.Shutter)
 	}
 	if info.Aperture > 0 {
-		out.Aperture = strconv.FormatFloat(info.Aperture, 'f', -1, 32)
+		out.Aperture = fNumber(info.Aperture)
 	}
 	if info.ISO > 0 {
 		out.ISO = strconv.FormatFloat(info.ISO, 'f', -1, 32)
@@ -191,6 +191,12 @@ func exposureTime(seconds float64) string {
 		return strconv.Itoa(tenths) + "/10"
 	}
 	return strconv.Itoa(int(seconds+0.5)) + "/1"
+}
+
+// fNumber writes an aperture as its shortest single-precision decimal,
+// "2.8" rather than the binary noise of a converted fraction.
+func fNumber(aperture float64) string {
+	return strconv.FormatFloat(aperture, 'f', -1, 32)
 }
 
 // rawSource develops a RAW file for libvips, halved by the worker while its

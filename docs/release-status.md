@@ -35,7 +35,11 @@ It does not change which assets are published or close the gates below.
   Sandbox acceptance because the previous setup executable was unavailable.
 - Clean-machine AI startup with the shipped Visual C++ runtime; local import and
   payload checks are useful evidence but do not replace this.
-- Real-face corpus, additional GPU/hardware and camera-quality acceptance.
+- Broader face-recognition, GPU and camera-quality acceptance. On 2 December
+  the local candidate passed recognition and correction checks on 72 labelled
+  portraits and processed 32 real camera RAW files on one Windows PC. The same
+  run reached a clean Sandbox account, where Application Control blocked the
+  unsigned installer. See the [candidate audit](history/end-to-end-audit-2026-12-02.md#follow-up-on-the-merged-application).
 - Public Authenticode identity, timestamps and SmartScreen observation, production
   trust custody/feed hosting, and two genuinely signed installed updater releases.
 

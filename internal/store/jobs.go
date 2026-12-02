@@ -246,19 +246,20 @@ func (s *Store) RetryFailed(ctx context.Context, sourceID int64) (n int64, err e
 
 // MetadataResult is the outcome of the metadata stage for one asset.
 type MetadataResult struct {
-	AssetID     int64
-	TakenAt     int64 // 0 uses the scanner's guess, restoring it if EXIF no longer supplies a date
-	Modified    int64 // when the file says it was last saved: replaces an older-looking guess from the file's time; 0 = unknown
-	Width       int
-	Height      int
-	Orientation int
-	Camera      string
-	Lat, Lon    *float64
-	Duration    int64
-	VideoCodec  string
-	AudioCodec  string
-	Err         string
-	Skipped     bool
+	AssetID          int64
+	TakenAt          int64 // 0 uses the scanner's guess, restoring it if EXIF no longer supplies a date
+	RejectedModified bool  // recheck the file-time guess if EXIF supplied an invalid save date
+	Modified         int64 // when the file says it was last saved: replaces an older-looking guess from the file's time; 0 = unknown
+	Width            int
+	Height           int
+	Orientation      int
+	Camera           string
+	Lat, Lon         *float64
+	Duration         int64
+	VideoCodec       string
+	AudioCodec       string
+	Err              string
+	Skipped          bool
 	// Unchanged: the metadata read at the job's prior version stands (see
 	// index.metadataStand); only the new version is recorded.
 	Unchanged bool
@@ -330,14 +331,14 @@ func (s *Store) RequeueVersions(ctx context.Context, versions map[core.Stage]Sta
 // Metadata date rules read the underlying metadata even while a correction is
 // active. Both effective and retained values therefore use exactly one rule.
 const metadataTakenAtSQL = `CASE WHEN ?1 != 0 THEN ?1
-	WHEN COALESCE(original_date_from, date_from) = 'exif' AND ?15 != '' THEN
+	WHEN ?15 != '' THEN
 		CASE WHEN ?12 != 0 AND ?15 = 'file' AND ?12 < ?14 THEN ?12 ELSE ?14 END
 	WHEN ?12 != 0 AND COALESCE(original_date_from, date_from) = 'file'
 		AND ?12 < COALESCE(original_taken_at, taken_at) THEN ?12
 	ELSE COALESCE(original_taken_at, taken_at) END`
 
 const metadataDateFromSQL = `CASE WHEN ?1 != 0 THEN 'exif'
-	WHEN COALESCE(original_date_from, date_from) = 'exif' AND ?15 != '' THEN ?15
+	WHEN ?15 != '' THEN ?15
 	ELSE COALESCE(original_date_from, date_from) END`
 
 // SaveMetadata stores a batch of metadata results and closes their jobs,
@@ -437,13 +438,13 @@ type dateGuess struct {
 }
 
 // metadataDateGuesses restores the scanner's best guess across remaining copies
-// when a metadata re-run rejects the date that EXIF previously supplied.
+// when a re-read rejects a capture date or the EXIF save date used as a file time.
 func metadataDateGuesses(ctx context.Context, tx *sql.Tx, rs []MetadataResult) (map[int64]dateGuess, error) {
 	guesses := make(map[int64]dateGuess)
-	var ids []int64
+	ids := make(map[int64]bool)
 	for _, r := range rs {
 		if r.TakenAt == 0 && r.Err == "" && !r.Skipped && !r.Unchanged {
-			ids = append(ids, r.AssetID)
+			ids[r.AssetID] = r.RejectedModified
 		}
 	}
 	if len(ids) == 0 {
@@ -454,8 +455,10 @@ func metadataDateGuesses(ctx context.Context, tx *sql.Tx, rs []MetadataResult) (
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT a.id, f.path, f.mtime
-		FROM json_each(?) ids CROSS JOIN assets a ON a.id = ids.value
-		JOIN files f ON f.asset_id = a.id WHERE COALESCE(a.original_date_from, a.date_from) = 'exif' ORDER BY f.id`, string(list))
+		FROM json_each(?) ids CROSS JOIN assets a ON a.id = CAST(ids.key AS INTEGER)
+		JOIN files f ON f.asset_id = a.id
+		WHERE COALESCE(a.original_date_from, a.date_from) = 'exif'
+		   OR (ids.value AND COALESCE(a.original_date_from, a.date_from) = 'file') ORDER BY f.id`, string(list))
 	if err != nil {
 		return nil, err
 	}

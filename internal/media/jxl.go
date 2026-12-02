@@ -10,7 +10,8 @@ import (
 	"image/png"
 	"io"
 	"strconv"
-	"time"
+
+	"github.com/bep/imagemeta"
 
 	"lumen/internal/core"
 	"lumen/internal/media/vips"
@@ -103,21 +104,12 @@ func (d Decoders) jxlMetadata(ctx context.Context, path string) (Metadata, error
 	if err != nil {
 		return m, err
 	}
-	fillFromImagemeta(bytes.NewReader(data), &m)
-	if m.TakenAt.IsZero() && m.Camera == "" {
-		fillFromGoexif(bytes.NewReader(data), &m)
-	}
+	readPhotoEXIF(bytes.NewReader(data), imagemeta.TIFF).metadata(&m)
 	v, err := d.probe(ctx, path)
 	if err != nil {
 		return m, err
 	}
 	m.Width, m.Height, m.Orientation = v.Width, v.Height, 1
-	if !core.Plausible(m.TakenAt) {
-		m.TakenAt = time.Time{}
-	}
-	if !core.Plausible(m.Modified) {
-		m.Modified = time.Time{}
-	}
 	return m, nil
 }
 
@@ -127,7 +119,8 @@ func (d Decoders) jxlInspection(ctx context.Context, path string) (core.MediaIns
 	if err != nil {
 		return info, err
 	}
-	fillInspectionEXIF(bytes.NewReader(data), &info)
+	readPhotoEXIF(bytes.NewReader(data), imagemeta.TIFF).inspection(&info)
+	info.Orientation = 1 // The decoded JPEG XL is already upright.
 	decoded, err := d.jxlPNG(ctx, path)
 	if errors.Is(err, errOutputBudget) {
 		return info, nil // too large to read its profile within the bound; shown without one

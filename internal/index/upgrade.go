@@ -33,8 +33,12 @@ func thumbnailsStand(j store.JobItem) bool {
 	return photo == media.ThumbnailVersion || media.DecodesAsAt(j.Path, photo)
 }
 
-// metadataStand keeps a photo's metadata unless this upgrade rejects its
-// stored capture date. Videos read every tag again when ffprobe's part changes.
+// metadataStand reports whether j's metadata, read at j.Prior, is what the
+// metadata stage would read now. Videos and photos have their own versions:
+// a video's stands if ffprobe's part is the same. Every photo reader except
+// the RAW worker changed with calendar validation, so those photos are read
+// again. A RAW name has always chosen the worker (see media's contentFamily),
+// so camera RAW keeps what it read, unless it kept an unset clock's epoch.
 func metadataStand(j store.JobItem) bool {
 	photo, video, ok := strings.Cut(j.Prior, "+ffprobe-")
 	if !ok {
@@ -46,23 +50,18 @@ func metadataStand(j store.JobItem) bool {
 	if photo == media.MetadataVersion {
 		return true
 	}
-	// A JPEG XL was only read as one under its own name, so another photo of
-	// unknown size may be one.
-	if photo == media.BeforeContentMetadataVersion {
-		return j.Width > 0
-	}
-	if core.FamilyOf(j.Path) == core.FamilyJXL {
+	if core.FamilyOf(j.Path) != core.FamilyRAW {
 		return false
 	}
-	if photo == media.BeforeJXLMetadataVersion {
+	switch photo {
+	case media.BeforeCalendarMetadataVersion, media.BeforeContentMetadataVersion, media.BeforeJXLMetadataVersion:
 		return true
+	case media.EpochDatesMetadataVersion:
+		unix := core.WallClock(time.Date(1970, time.January, 1, 0, 0, 0, 0, time.UTC))
+		quicktime := core.WallClock(time.Date(1904, time.January, 1, 0, 0, 0, 0, time.UTC))
+		return j.TakenAt != unix && j.TakenAt != quicktime
 	}
-	if photo != media.EpochDatesMetadataVersion {
-		return false
-	}
-	unix := core.WallClock(time.Date(1970, time.January, 1, 0, 0, 0, 0, time.UTC))
-	quicktime := core.WallClock(time.Date(1904, time.January, 1, 0, 0, 0, 0, time.UTC))
-	return j.TakenAt != unix && j.TakenAt != quicktime
+	return false
 }
 
 // facesBeforeAnalysis is the faces version from before ai.FaceAnalysisVersion

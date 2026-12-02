@@ -2,7 +2,7 @@
 
 These suites drive the **built app** (`bin\Lumen.exe`, the production build in its native WebView2) the way a person does: they click, type and press keys through the WebView's DevTools port, call the same bound services the frontend calls, and check the files on disk. They complement the Go tests (engine and services) and the Vitest tests (components in jsdom), which cannot show that a codec plays, a dialog takes the pointer or a file really moved.
 
-Every run uses a scratch library (`LUMEN_DATA_DIR`). The suites never open your own library. They read only fixtures generated or downloaded into this repository's ignored folders, unless you name an outside input yourself: a corpus for the Go tests (`LUMEN_RAW_SAMPLES`, `LUMEN_FACE_PHOTOS`) or a previous build (`LUMEN_PREVIOUS_EXE`).
+Every run uses a scratch library (`LUMEN_DATA_DIR`). The suites never open your own library. They read the repository’s fixtures and ignored test caches unless you name an outside input yourself: a corpus for the Go tests (`LUMEN_RAW_SAMPLES`, `LUMEN_FACE_PHOTOS`) or a previous build (`LUMEN_PREVIOUS_EXE`).
 
 ## Running
 
@@ -33,6 +33,7 @@ Install the pinned fixture tooling with `python -m pip install -r e2e/requiremen
 | `interface` | Themes and preferences, command palette, keyboard in grid and viewer, Escape, reduced motion, forced colours, DPI, narrow windows, video playback (direct and converted), PIN-locked blocks | base library + `videos` |
 | `collections` | Makes an album, trashes and restores from the viewer, smart albums, custom Things, About | base library |
 | `collection-recovery` | Uses empty Things, Places and Events recovery links by keyboard in both themes at 1440 and 800 px, unblocks behind the PIN, undoes event name edits and restarts | twelve generated photos in its own library |
+| `real-faces` | Detects 72 labelled faces, checks cluster membership against the participant IDs, names a person, reviews thumbnails and restarts | offline London Set portraits |
 | `people-relationships` | Chooses Me, sets relationships by keyboard and by typing a label, searches `me`, `my mum` and an ambiguous `my friend`, resolves a merge conflict, declines replacing Me, restarts and hides a person | six generated photos with one seeded face each |
 | `search-history` | Clears recent searches, runs a new query and reopens the controls after navigation and restart | an empty source in its own library |
 | `favourite-undo` | Restores 500 favourite flags, cancels/resumes across navigation, retries a blocked target, preserves a newer edit and restarts; records bridge calls, payloads and frame gaps | 500 indexed synthetic photos, copied for each measurement |
@@ -52,12 +53,14 @@ Install the pinned fixture tooling with `python -m pip install -r e2e/requiremen
 | `customise` | Changes every preference in Settings and sees it take effect (page, grid, viewer) and survive a restart; reassigns a shortcut and uses it; turns a photo format off and on; holds an animation still; clears the viewing copies; saves an export preset; resets a section and everything | base library + three files of its own |
 | `compression` | Reviewed JPEG/PNG copies, JPEG XL native rendering and byte-exact JPEG restoration, partial outcomes, pause/cancel, restart, collisions and compression defaults | Generated scratch JPEG/PNG/BMP files, duplicate JPEG and XMP |
 | `updates` | Opens Application updates in a build without release trust: automatic checks off, stable channel, public delivery disabled, the privacy text, no request leaving the PC, a narrow window | base library |
-| `upgrade` | A previous build writes favourites, albums, manual tags, date/location corrections, blocks, settings and queued OCR work; the candidate reopens and verifies them | 24 generated photos; only when named, with `LUMEN_PREVIOUS_EXE` set |
+| `upgrade` | Reopens favourites, albums, tags, date and location corrections, blocks, settings and queued OCR work. Checks the repaired EXIF date both with and without a user correction. | 24 generated photos and two date fixtures, with `LUMEN_PREVIOUS_EXE` set |
 | `showcase` | The component showcase of a development run. Only when named: it starts `wails3 dev`, so it needs the build toolchain in the environment | base library |
 
 ## Fixtures
 
-No test media is committed. `fixtures/build.py` generates the fixtures deterministically on first use, into `.work/fixtures/`:
+The offline [face corpus](fixtures/faces/README.md) holds 72 real portraits. The `real-faces` suite compares detected groups with the source participant IDs, names one through the UI, opens the face thumbnails and checks persistence after restart.
+
+`fixtures/build.py` generates the following fixtures deterministically on first use, into `.work/fixtures/`:
 
 - `library`: dated synthetic JPEGs in year/month folders (600; `LUMEN_E2E_PHOTOS` changes it).
 - `videos`: one H.264 MP4 that WebView2 plays directly, two MPEG-4 files it cannot.
@@ -75,11 +78,11 @@ python fixtures/fetch_raw.py .cache/raw                # all 32, about 1.2 GB, f
 
 ## Tests on real files, in Go
 
-Some Go tests run on real files and skip without them (from the repository root, after `source scripts/env.sh`, with `CGO_ENABLED=1` and `CC` set as for a build):
+Some Go tests run on real files (from the repository root, after `source scripts/env.sh`, with `CGO_ENABLED=1` and `CC` set as for a build). RAW tests skip without the camera samples; face tests use the included portraits unless `LUMEN_FACE_PHOTOS` names another corpus:
 
 ```bash
 LUMEN_RAW_SAMPLES="$PWD/e2e/.cache/raw" go test -race -p 1 -count=1 -timeout 1800s ./internal/media ./internal/index
-LUMEN_FACE_PHOTOS="<a folder of photos of people>" go test -race -p 1 -count=1 -timeout 1800s ./internal/ai ./internal/index
+LUMEN_FACE_PHOTOS="<optional alternative portrait corpus>" go test -race -p 1 -count=1 -timeout 1800s ./internal/ai ./internal/index
 python e2e/perf/raw_matrix.py     # lumen-raw on every sample: time, peak memory, output size
 python e2e/perf/compression.py    # pinned encoder time, peak private commit and sizes on generated fixtures
 ```

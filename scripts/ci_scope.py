@@ -58,6 +58,10 @@ GO_READS_FRONTEND = (
     "frontend/package-lock.json",
 )
 
+# Test inputs under e2e/ that the Go tests read too (internal/testenv): the
+# offline portraits. scripts/ci_scope_test.py checks this the same way.
+GO_READS_E2E = ("e2e/fixtures/faces/",)
+
 # What the latency benchmark compiles (the store's test binary and its Lumen
 # imports, checked against `go list` by the test) and how it is run.
 LATENCY_PREFIXES = (
@@ -111,7 +115,7 @@ def classify(path: str) -> Scope:
     vuln = Scope(vuln=path in DEPENDENCY_FILES)
     if path.startswith(DOCS_PREFIXES) or path.endswith(DOCS_SUFFIXES):
         return Scope(docs=True)
-    if path.startswith(GO_READS_FRONTEND):
+    if path.startswith(GO_READS_FRONTEND + GO_READS_E2E):
         return Scope(app=True, go=True) | vuln
     if path in APP_ONLY_FILES or path.startswith(APP_ONLY_PREFIXES) or path.endswith(APP_ONLY_SUFFIXES):
         return Scope(app=True) | vuln

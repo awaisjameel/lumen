@@ -9,25 +9,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/evanoberholster/imagemeta"
-	goexif "github.com/rwcarlsen/goexif/exif"
-
 	"lumen/internal/core"
 	"lumen/internal/media/vips"
 )
 
 // Metadata is what the metadata stage extracts from one file.
 type Metadata struct {
-	TakenAt     time.Time // zero if the file has no capture date
-	Modified    time.Time // when its EXIF says it was last saved (not a capture date); zero if unknown
-	Width       int       // as displayed, i.e. after orientation
-	Height      int
-	Orientation int // EXIF 1..8
-	Camera      string
-	Lat, Lon    *float64
-	Duration    int64  // a video's length, ms
-	VideoCodec  string // a video's codecs, as FFmpeg names them
-	AudioCodec  string // "" = silent
+	TakenAt          time.Time // zero if the file has no capture date
+	RejectedModified bool      // an invalid EXIF save time may already be stored as a file-time guess
+	Modified         time.Time // when its EXIF says it was last saved (not a capture date); zero if unknown
+	Width            int       // as displayed, i.e. after orientation
+	Height           int
+	Orientation      int // EXIF 1..8
+	Camera           string
+	Lat, Lon         *float64
+	Duration         int64  // a video's length, ms
+	VideoCodec       string // a video's codecs, as FFmpeg names them
+	AudioCodec       string // "" = silent
 }
 
 // ReadMetadata reads capture date, size, orientation, camera and GPS. A file
@@ -53,15 +51,7 @@ func ReadMetadata(path string, kind core.Kind) (Metadata, error) {
 		return m, err
 	}
 
-	fillFromImagemeta(f, &m)
-
-	// imagemeta (needed for HEIC) silently returns nothing for some real JPEGs,
-	// e.g. GoPro files. goexif reads those, so it backs it up for JPEG/TIFF.
-	if family := contentFamily(path); m.TakenAt.IsZero() && m.Camera == "" && (family == core.FamilyJPEG || family == core.FamilyTIFF) {
-		if _, err := f.Seek(0, io.SeekStart); err == nil {
-			fillFromGoexif(f, &m)
-		}
-	}
+	readPhotoEXIF(f, exifFormats[contentFamily(path)]).metadata(&m)
 
 	// Neither Go nor the EXIF knows the size: libvips reads the header of
 	// the rest (AVIF, HEIC).
@@ -73,96 +63,7 @@ func ReadMetadata(path string, kind core.Kind) (Metadata, error) {
 	if m.Orientation >= 5 { // 5..8 are rotated a quarter turn
 		m.Width, m.Height = m.Height, m.Width
 	}
-	if !core.Plausible(m.TakenAt) {
-		m.TakenAt = time.Time{}
-	}
-	if !core.Plausible(m.Modified) {
-		m.Modified = time.Time{}
-	}
 	return m, nil
-}
-
-// fillFromImagemeta gives embedded TIFF and ordinary image EXIF the same
-// preferred camera names, dates and coordinate interpretation.
-func fillFromImagemeta(r io.ReadSeeker, m *Metadata) {
-	ex, exErr := imagemeta.Decode(r)
-	if exErr == nil {
-		// Only the dates of taking the photo; SelectedDate would fall back to
-		// the last time it was saved.
-		m.TakenAt = ex.ExifIFD.GetDateTimeOriginal()
-		if m.TakenAt.IsZero() {
-			m.TakenAt = ex.ExifIFD.GetCreateDate()
-		}
-		m.Modified = ex.ModifyDate()
-		if o := int(ex.IFD0.Orientation); o >= 1 && o <= 8 {
-			m.Orientation = o
-		}
-		if m.Width == 0 || m.Height == 0 {
-			m.Width, m.Height = int(ex.ExifIFD.PixelXDimension), int(ex.ExifIFD.PixelYDimension)
-		}
-		if m.Width == 0 || m.Height == 0 {
-			m.Width, m.Height = int(ex.IFD0.ImageWidth), int(ex.IFD0.ImageHeight)
-		}
-		m.Camera = cameraName(strings.TrimSpace(ex.CameraMake()), strings.TrimSpace(ex.IFD0.Model))
-		if lat, lon := ex.GPS.Latitude(), ex.GPS.Longitude(); validGPS(lat, lon) {
-			m.Lat, m.Lon = &lat, &lon
-		}
-	}
-}
-
-// fillFromGoexif fills whatever m is missing from a second EXIF parser.
-func fillFromGoexif(r io.Reader, m *Metadata) {
-	x, err := goexif.Decode(r)
-	if err != nil {
-		return
-	}
-	date := func(n goexif.FieldName) time.Time {
-		if tag, err := x.Get(n); err == nil {
-			if s, err := tag.StringVal(); err == nil {
-				t, _ := time.Parse("2006:01:02 15:04:05", strings.TrimSpace(strings.TrimRight(s, "\x00")))
-				return t // wall-clock time, as imagemeta returns it
-			}
-		}
-		return time.Time{}
-	}
-	if m.TakenAt.IsZero() {
-		if m.TakenAt = date(goexif.DateTimeOriginal); m.TakenAt.IsZero() {
-			m.TakenAt = date(goexif.DateTimeDigitized)
-		}
-	}
-	if m.Modified.IsZero() {
-		m.Modified = date(goexif.DateTime)
-	}
-	str := func(n goexif.FieldName) string {
-		if tag, err := x.Get(n); err == nil {
-			if s, err := tag.StringVal(); err == nil {
-				return strings.TrimSpace(strings.TrimRight(s, "\x00"))
-			}
-		}
-		return ""
-	}
-	num := func(n goexif.FieldName) int {
-		if tag, err := x.Get(n); err == nil {
-			if v, err := tag.Int(0); err == nil {
-				return v
-			}
-		}
-		return 0
-	}
-	if m.Camera == "" {
-		m.Camera = cameraName(str(goexif.Make), str(goexif.Model))
-	}
-	if o := num(goexif.Orientation); o >= 1 && o <= 8 && m.Orientation == 1 {
-		m.Orientation = o
-	}
-	if m.Width == 0 || m.Height == 0 {
-		m.Width, m.Height = num(goexif.PixelXDimension), num(goexif.PixelYDimension)
-	}
-	if m.Lat == nil {
-		if lat, lon, err := x.LatLong(); err == nil && validGPS(lat, lon) {
-			m.Lat, m.Lon = &lat, &lon
-		}
-	}
 }
 
 func validGPS(lat, lon float64) bool {

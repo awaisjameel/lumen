@@ -45,6 +45,10 @@ export const SUITES = {
     port: 9426,
     about: 'Me and relationships through People, keyboard, search ambiguity, merge conflicts, a hidden person and restart',
   },
+  'real-faces': {
+    port: 9429,
+    about: 'real portraits through detection, labelled cluster membership, naming, face review and restart',
+  },
   'search-history': {
     port: 9416,
     about: 'clear recent searches, run a new query and preserve engine history through navigation and restart',

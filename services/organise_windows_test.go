@@ -554,11 +554,18 @@ func TestARunInterruptedByAShutdownIsSettledAtTheNextStartAndCanBeResumed(t *tes
 	again.organise.emit = l.s.organise.emit
 	check(t, again.ServiceStartup(ctx, application.ServiceOptions{}))
 	t.Cleanup(func() { check(t, again.ServiceShutdown()) })
+	// Recovery marks the run failed before it releases the organiser, so a
+	// resume waits for both.
+	recovered := func() bool {
+		again.organise.mu.Lock()
+		defer again.organise.mu.Unlock()
+		return again.organise.active == 0
+	}
 	var run core.OrganiseRun
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		runs, err := again.OrganiseRuns(ctx)
 		check(t, err)
-		if run = runs[0]; run.State == core.OrganiseFailed {
+		if run = runs[0]; run.State == core.OrganiseFailed && recovered() {
 			break
 		}
 	}

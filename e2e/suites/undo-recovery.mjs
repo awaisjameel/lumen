@@ -141,6 +141,7 @@ try {
     (await lib(page, 'Albums')).find((album) => album.id === albumA)?.count === 0 && (await lib(page, 'Counts')).photos === 2)
   await library(page)
   await unblock(page, blocked)
+  await page.waitForSelector(`#cell-${second}`, { visible: true })
   await selectPhoto(page, third)
   const focus = await page.$eval('.scroller', (el) => el.getAttribute('aria-activedescendant'))
   s.check('the failed original membership remains after unblocking', (await lib(page, 'AssetAlbums', second)).includes(albumA))
