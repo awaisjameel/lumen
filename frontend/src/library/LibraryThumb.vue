@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { thumbUrl } from '../bridge'
+import { THUMB_SMALL, thumbUrl } from '../bridge'
+import type { ThumbSize } from '../bridge'
 import { t } from '../shared/i18n'
 import Icon from '../shared/Icon.vue'
 
-const props = defineProps<{ id: number; thumb: number }>()
+const props = withDefaults(defineProps<{ id: number; thumb: number; size?: ThumbSize }>(), { size: THUMB_SMALL })
 const failed = ref(false)
 const attempt = ref(0)
 watch(
-  () => [props.id, props.thumb],
+  () => [props.id, props.thumb, props.size],
   () => {
     failed.value = false
     attempt.value = 0
   },
 )
 const src = computed(() => {
-  const url = thumbUrl(props.id, props.thumb)
+  const url = thumbUrl(props.id, props.thumb, props.size)
   return url && attempt.value ? `${url}&retry=${attempt.value}` : url
 })
 function retry() {

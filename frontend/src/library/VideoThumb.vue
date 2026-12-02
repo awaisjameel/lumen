@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { SPRITE_COLS, SPRITE_ROWS } from '../bridge'
-import type { GridItem } from '../bridge'
+import type { GridItem, ThumbSize } from '../bridge'
 import LibraryThumb from './LibraryThumb.vue'
 import { videoSpriteStyle } from '../shared/videoSprite'
 
-const props = defineProps<{ item: GridItem; cell: number }>()
+const props = defineProps<{ item: GridItem; cell: number; size?: ThumbSize }>()
 const frame = ref(-1)
 const count = SPRITE_COLS * SPRITE_ROWS
 
@@ -30,7 +30,7 @@ const sprite = computed(() => {
 
 <template>
   <span class="video-thumb" @pointermove="move" @pointerleave="frame = -1">
-    <LibraryThumb v-show="frame < 0" :id="item.id" :thumb="item.t" />
+    <LibraryThumb v-show="frame < 0" :id="item.id" :thumb="item.t" :size="size" />
     <span v-if="frame >= 0" class="sprite-frame" :style="sprite" />
   </span>
 </template>

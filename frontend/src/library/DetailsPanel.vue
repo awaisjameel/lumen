@@ -24,6 +24,7 @@ import {
   MAX_NAME_LEN,
   TagSource,
   TrackKind,
+  THUMB_LARGE,
   thumbUrl,
 } from '../bridge'
 import type { AssetDetail, AssetTag, Face, MediaInspection } from '../bridge'
@@ -98,7 +99,9 @@ function stepTo(by: number) {
   const next = lib.selectedLoaded[step.value + by]
   if (next) lib.selected = next
 }
-const previewUrl = computed(() => (props.sel ? thumbUrl(props.sel.id, lib.itemAt(props.sel)?.t ?? 0) : undefined))
+const previewUrl = computed(() =>
+  props.sel ? thumbUrl(props.sel.id, lib.itemAt(props.sel)?.t ?? 0, THUMB_LARGE) : undefined,
+)
 const placeName = ref('') // the city near the photo, once known
 const tags = ref<AssetTag[]>([])
 const faces = ref<Face[]>([])
