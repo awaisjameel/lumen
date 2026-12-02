@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { destination as navigateTo } from '../shared/navigation/contract'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onBlocksChanged } from '../shared/block'
 import UAlert from '@nuxt/ui/components/Alert.vue'
 import UButton from '../shared/navigation/NavButton.vue'
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue'
@@ -402,16 +403,20 @@ async function restore(job: CompressionJob) {
   })
 }
 
-useLiveReload(
-  async () => {
+// Indexing changes the library every second: what is shown, and which copies
+// the user chose, stay while the run is read again.
+useLiveReload(refresh, (change) => change.assets, 1)
+// A block hides the files it covers at once, before the run is read again.
+onBeforeUnmount(
+  onBlocksChanged(async () => {
     generation++
     jobs.value = []
     runs.value = []
     selected.value = new Set()
+    seenReady.clear()
+    selectedJobs.clear()
     await refresh()
-  },
-  (change) => change.assets,
-  1,
+  }),
 )
 onMounted(async () => {
   try {

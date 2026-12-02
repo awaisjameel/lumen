@@ -92,18 +92,25 @@ const readPlaces = coalescedLoad(
       return { asked, top }
     } catch (e) {
       if (!placesActive || asked !== placesAsked || isCancelled(e)) return { asked, top: [] }
+      places.value = [] // names that cannot be read again are not known to be true
       placesError.value = errorText(e)
       throw e
     }
   },
   ({ asked, top }) => {
-    if (placesActive && asked === placesAsked) places.value = top
+    if (!placesActive || asked !== placesAsked) return
+    places.value = top
+    placesError.value = ''
   },
 )
 async function loadPlaces(cancel = false) {
+  clearPlaces(cancel)
+  await refreshPlaces()
+}
+async function refreshPlaces() {
   clearTimeout(placesTimer)
   placesTimer = undefined
-  clearPlaces(cancel)
+  placesAsked++
   placesPending.value++
   try {
     await readPlaces()
@@ -120,12 +127,14 @@ watch(
 )
 // The library owns change admission. Reuse its revision rather than adding
 // another event subscription or guessing changes from count/day equality.
+// The names stay until the next are read: indexing changes the library every
+// second, and clearing them each time would make the header flicker.
 watch(
   [() => props.revision, () => props.count],
   () => {
-    clearPlaces()
+    placesAsked++
     if (!view.value || placesTimer !== undefined) return
-    placesTimer = setTimeout(() => void loadPlaces().catch(logError), 3000)
+    placesTimer = setTimeout(() => void refreshPlaces().catch(logError), 3000)
   },
   { flush: 'sync' },
 )

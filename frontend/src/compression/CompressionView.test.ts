@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createTestNavigation } from '../shared/navigation/testing'
 import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { CompressionMode, CompressionState, engine } from '../bridge'
+import { CompressionMode, CompressionState, engine, onLibraryChanged } from '../bridge'
 import type * as Bridge from '../bridge'
 import type { CompressionJob, CompressionRun } from '../bridge'
 import { confirm } from '../shared/confirm'
@@ -136,6 +136,29 @@ it('publishes exactly the checked candidates after confirmation', async () => {
   await view.get('[data-compression-commit]').trigger('click')
   await flushPromises()
   expect(confirm).toHaveBeenCalledOnce()
+  expect(engine.commitCompression).toHaveBeenCalledExactlyOnceWith(7, [1])
+})
+
+it('keeps the chosen copies and a plan under way while indexing changes the library', async () => {
+  const changed = () => {
+    for (const [listener] of vi.mocked(onLibraryChanged).mock.calls)
+      listener({ assets: true, thumbs: true, tags: true, people: true })
+  }
+  let finish: ((value: CompressionRun) => void) | undefined
+  vi.mocked(engine.planCompression).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+  const view = await open()
+  await view.get('[data-compression-plan]').trigger('click')
+  changed()
+  await new Promise((done) => setTimeout(done, 20))
+  finish?.(run())
+  await flushPromises()
+  await view.findAll('[role="checkbox"]')[1]?.trigger('click')
+  changed()
+  await new Promise((done) => setTimeout(done, 20))
+  await flushPromises()
+  expect(view.findAll('[role="checkbox"]').map((box) => box.attributes('aria-checked'))).toEqual(['true', 'false'])
+  await view.get('[data-compression-commit]').trigger('click')
+  await flushPromises()
   expect(engine.commitCompression).toHaveBeenCalledExactlyOnceWith(7, [1])
 })
 

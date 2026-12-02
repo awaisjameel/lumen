@@ -233,6 +233,28 @@ it('keeps select all across unloaded pages and replaces a stale ranking', async 
   expect(wrapper.text()).toContain('27 selected')
 })
 
+it('keeps as many faces shown when the ranking changes while they are read again', async () => {
+  const all = Array.from({ length: 80 }, (_, i) => ({ ...face, id: 11 + i }))
+  vi.mocked(engine.personFaceReview)
+    .mockResolvedValueOnce(review(all, 24, 6))
+    .mockResolvedValueOnce(review(all, 24, 7))
+    .mockResolvedValueOnce(review(all, 24, 8))
+  vi.mocked(engine.personFacePage)
+    .mockResolvedValueOnce({ faces: all.slice(24, 72), stale: false })
+    .mockResolvedValueOnce({ faces: [], stale: true })
+    .mockResolvedValueOnce({ faces: all.slice(24, 72), stale: false })
+  const w = await mounted()
+  await w
+    .findAll('button')
+    .find((button) => button.text().includes('Show 48 more'))
+    ?.trigger('click')
+  await flushPromises()
+  expect(w.findAll('[data-face]')).toHaveLength(72)
+  await w.get('[aria-label="Refresh person"]').trigger('click')
+  await flushPromises()
+  expect(w.findAll('[data-face]')).toHaveLength(72)
+})
+
 it('discards an in-flight page when blocking clears the review', async () => {
   const all = Array.from({ length: 27 }, (_, i) => ({ ...face, id: 11 + i }))
   vi.mocked(engine.personFaceReview)

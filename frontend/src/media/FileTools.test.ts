@@ -20,8 +20,13 @@ import type { ExportJob, Selection } from '../bridge'
 import { t } from '../shared/i18n'
 import { startPortalLayers } from '../shared/overlay'
 
+const { changes } = vi.hoisted(() => ({ changes: new Set<(c: Bridge.Changes) => void>() }))
 vi.mock('../bridge', async (original) => ({
   ...(await original<typeof Bridge>()),
+  onLibraryChanged: (listener: (c: Bridge.Changes) => void) => {
+    changes.add(listener)
+    return () => changes.delete(listener)
+  },
   engine: {
     planFileMoves: vi.fn(),
     startOrganise: vi.fn(),
@@ -150,6 +155,28 @@ it('discards a preview when its source selection changes while planning', async 
     expect(
       new DOMWrapper(document.body).findAll('button').some((button) => button.text() === t('files.exportNow')),
     ).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('keeps the history open while the library changes', async () => {
+  vi.mocked(engine.exportJobs).mockResolvedValueOnce([job])
+  const wrapper = await mountFiles({ open: true, ids: [1], frame: 1500 })
+  try {
+    await flushPromises()
+    const details = new DOMWrapper(document.body).get('.file-history')
+    details.element.setAttribute('open', '')
+    const pending = deferred<ExportJob[]>()
+    vi.mocked(engine.exportJobs).mockReturnValueOnce(pending.promise)
+    for (const changed of changes) changed({ assets: true, thumbs: false, tags: false, people: false })
+    await new Promise((done) => setTimeout(done, 20))
+    expect(engine.exportJobs).toHaveBeenCalledTimes(2)
+    pending.resolve([job, { ...job, id: 2 }])
+    await flushPromises()
+    const shown = new DOMWrapper(document.body).get('.file-history')
+    expect(shown.element).toBe(details.element)
+    expect(shown.element.hasAttribute('open')).toBe(true)
   } finally {
     wrapper.unmount()
   }

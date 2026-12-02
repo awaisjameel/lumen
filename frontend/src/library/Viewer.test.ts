@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, reactive } from 'vue'
 import USlider from '@nuxt/ui/components/Slider.vue'
 import ConfirmDialog from '../shared/ConfirmDialog.vue'
 import { confirm, question } from '../shared/confirm'
@@ -1024,4 +1024,39 @@ it('keeps adjustment shortcuts owned while disabling peer actions during a save'
     await active
   }
   expect(commandById('viewer.flip')?.enabled()).toBe(true)
+})
+
+it('keeps the filmstrip while the neighbours of the next photo are read', async () => {
+  const near = [5, 6, 7].map((id) => ({ id, w: 4, h: 3, t: 1 }))
+  vi.mocked(engine.asset).mockImplementation((id) => Promise.resolve({ ...detail, id, video: null }))
+  const shown = reactive({ id: 5 })
+  let finish: ((items: typeof near) => void) | undefined
+  const later = new Promise<typeof near>((resolve) => (finish = resolve))
+  const read = vi.fn().mockResolvedValue(near)
+  const source = {
+    ...fakeSource(),
+    window: read,
+    get id() {
+      return shown.id
+    },
+    get item() {
+      return near.find((entry) => entry.id === shown.id) ?? null
+    },
+  }
+  wrapper = mountViewer(source)
+  const prefs = usePreferences()
+  prefs.prefs = { ...prefs.prefs, viewer: { ...prefs.viewer, filmstrip: true } }
+  await flushPromises()
+  await vi.waitFor(() => view().get('nav.filmstrip'))
+  const strip = view().get('nav.filmstrip').element
+  read.mockReset().mockReturnValueOnce(later)
+  shown.id = 7
+  await flushPromises()
+  expect(read).toHaveBeenCalledOnce()
+  expect(view().get('nav.filmstrip').element).toBe(strip)
+  // The end of the old neighbourhood does not say there is nothing further.
+  expect(view().get('button[aria-label="Next"]').attributes('disabled')).toBeUndefined()
+  finish?.(near)
+  await flushPromises()
+  expect(view().get('button[aria-label="Next"]').attributes('disabled')).toBeDefined()
 })
