@@ -278,6 +278,15 @@ func (s *LibraryService) Days(ctx context.Context, from, to string, view core.Vi
 	return s.store.DayItems(ctx, from, to, view, minScore)
 }
 
+// TimelinePage reads an aligned part of a day, optionally locating an anchor.
+func (s *LibraryService) TimelinePage(ctx context.Context, day string, view core.View, start int, anchor int64) (core.DayPage, error) {
+	minScore, err := tagConfidence(ctx, s.store)
+	if err != nil {
+		return core.DayPage{}, err
+	}
+	return s.store.TimelinePage(ctx, day, view, minScore, start, anchor)
+}
+
 // PreviewCollection reads a cover sample or a preview from just the newest day.
 func (s *LibraryService) PreviewCollection(ctx context.Context, view core.View, newestDayOnly bool) ([]core.CollectionPreviewItem, error) {
 	minScore, err := tagConfidence(ctx, s.store)

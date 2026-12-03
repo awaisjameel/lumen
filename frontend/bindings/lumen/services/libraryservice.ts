@@ -488,6 +488,13 @@ export function Selection(view: core$0.View, ids: number[] | null, search: boole
 }
 
 /**
+ * SelectionDay resolves the current visible IDs of one day in the view.
+ */
+export function SelectionDay(view: core$0.View, day: string): $CancellablePromise<core$0.Selection> {
+    return $Call.ByID(623101221, view, day);
+}
+
+/**
  * SelectionRange resolves just the inclusive range in the supplied timeline view.
  */
 export function SelectionRange(view: core$0.View, $from: number, to: number): $CancellablePromise<core$0.Selection> {
@@ -737,6 +744,13 @@ export function SuggestedFolders(): $CancellablePromise<string[] | null> {
  */
 export function Timeline(view: core$0.View): $CancellablePromise<core$0.DayBucket[] | null> {
     return $Call.ByID(636808110, view);
+}
+
+/**
+ * TimelinePage reads an aligned part of a day, optionally locating an anchor.
+ */
+export function TimelinePage(day: string, view: core$0.View, start: number, anchor: number): $CancellablePromise<core$0.DayPage> {
+    return $Call.ByID(1059939637, day, view, start, anchor);
 }
 
 /**

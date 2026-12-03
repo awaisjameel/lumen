@@ -90,6 +90,7 @@ import type {
   CompressionRun,
   DayBucket,
   DayItems as RawDayItems,
+  DayPage as RawDayPage,
   DiskDeletion as RawDiskDeletion,
   DuplicateGroup as RawDuplicateGroup,
   DuplicateItem as RawDuplicateItem,
@@ -234,6 +235,7 @@ type NonNullLists<T, K extends keyof T> = Omit<T, K> & { [P in K]-?: NonNullable
 export type AssetDetail = NonNullLists<RawAssetDetail, 'paths'>
 /** One day of the grid. */
 export type DayItems = NonNullLists<RawDayItems, 'items'>
+export type DayPage = NonNullLists<RawDayPage, 'items'>
 /** An exact smart-rule count with a bounded representative sample. */
 export type AlbumPreview = NonNullLists<RawAlbumPreview, 'items'>
 /** A part of a search that names people: a name, "me" or "my …". */
@@ -368,6 +370,7 @@ export const EXPORT_QUALITY_DEFAULT = 92 // core.ExportQualityDefault
 export const MAX_EXPORT_PRESETS = 12 // core.MaxExportPresets
 export const MAX_SHORTCUTS = 64 // core.MaxShortcuts
 export const COMPRESSION_PAGE_SIZE = 100 // core.CompressionPageSize: outcomes in one page of a run
+export const DAY_PAGE_SIZE = 128 // core.DayPageSize: items in a large timeline day's page
 export const COMPRESSION_SAVINGS_MAX = 90 // core.CompressionMinSavingsMax: percent
 /**
  * The members of a generated enum that a mirrored list names, in the list's
@@ -646,6 +649,20 @@ export const engine = {
       ...d,
       items: d.items ?? [],
     })),
+  timelinePage: async (
+    day: string,
+    view: View,
+    start: number,
+    anchor: number,
+    signal?: AbortSignal,
+  ): Promise<DayPage> => {
+    const page = await cancellable(LibraryService.TimelinePage(day, view, start, anchor), signal)
+    return { ...page, items: page.items ?? [] }
+  },
+  selectionDay: async (view: View, day: string, signal?: AbortSignal): Promise<Selection> => {
+    const result = await cancellable(LibraryService.SelectionDay(view, day), signal)
+    return { ...result, ids: result.ids ?? [] }
+  },
   previewCollection: async (
     view: View,
     newestDayOnly: boolean,

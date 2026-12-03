@@ -61,6 +61,10 @@ export const SUITES = {
     port: 9427,
     about: 'covered media across pages and PIN relocking, timeline Shift ranges, and batch Undo',
   },
+  'timeline-pages': {
+    port: 9430,
+    about: 'large-day paging, keyboard and viewer order, selection and blocking during scroll',
+  },
   'undo-recovery': {
     port: 9418,
     about: 'partial album inverses, failed-only retry, correction provenance, privacy, deleted identities and restart',

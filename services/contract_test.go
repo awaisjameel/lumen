@@ -92,6 +92,7 @@ func TestBridgeMirrorsTheEngine(t *testing.T) {
 		"MAX_EXPORT_PRESETS":        core.MaxExportPresets,
 		"MAX_SHORTCUTS":             core.MaxShortcuts,
 		"COMPRESSION_PAGE_SIZE":     core.CompressionPageSize,
+		"DAY_PAGE_SIZE":             core.DayPageSize,
 		"COMPRESSION_SAVINGS_MAX":   core.CompressionMinSavingsMax,
 	} {
 		if got := constant(name); got != want {

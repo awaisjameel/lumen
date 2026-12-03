@@ -110,7 +110,7 @@ const positionText = computed(() => {
   const selection = src.value.sel
   if (!props.source && selection && lib.total) {
     const bucket = lib.buckets.findIndex((entry) => entry.day === selection.day)
-    const index = lib.days.get(selection.day)?.findIndex((entry) => entry.id === selection.id) ?? -1
+    const index = lib.indexOf(selection)
     if (bucket >= 0 && index >= 0)
       return t('viewer.position', {
         n: lib.buckets.slice(0, bucket).reduce((sum, entry) => sum + entry.count, 0) + index + 1,

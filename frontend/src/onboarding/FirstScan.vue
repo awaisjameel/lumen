@@ -30,12 +30,14 @@ const stages = computed(() => {
   }))
 })
 watch(done, (value) => emit('ready', value), { immediate: true })
-const previews = computed(() => Array.from(lib.days.values()).flat().slice(0, 12))
-watch(
-  () => lib.buckets.slice(0, 2).map((b) => b.day),
-  (days) => void lib.ensureDays(days),
-  { immediate: true },
+const previewDays = computed(() => lib.buckets.slice(0, 2))
+const previews = computed(() =>
+  previewDays.value
+    .flatMap(({ day, count }) => Array.from({ length: Math.min(count, 12) }, (_, index) => lib.gridItemAt(day, index)))
+    .filter((item) => item !== null)
+    .slice(0, 12),
 )
+watch([previewDays, () => lib.days], ([days]) => void lib.ensureDays(days.map(({ day }) => day)), { immediate: true })
 const fraction = computed(() => {
   const p = lib.progress
   if (!p || p.scanning || !p.total) return undefined

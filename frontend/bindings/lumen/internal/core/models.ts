@@ -669,6 +669,16 @@ export interface DayItems {
 }
 
 /**
+ * DayPage is a window into one day's grid order. Start is -1 if the requested
+ * anchor no longer belongs to this day. Place is populated for the first page.
+ */
+export interface DayPage {
+    "start": number;
+    "items": GridItem[] | null;
+    "place"?: string;
+}
+
+/**
  * Density is how much room controls and rows take.
  */
 export enum Density {
