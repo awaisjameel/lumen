@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick, watch } from 'vue'
 import {
+  DAY_PAGE_SIZE,
   Device,
   engine,
   ErrorCode,
@@ -15,7 +16,7 @@ import {
 } from '../bridge'
 import type * as Bridge from '../bridge'
 import type * as Errors from '../shared/errors'
-import type { Changes, DayBucket, DayItems, GridItem, Progress, SearchResults, Selection } from '../bridge'
+import type { Changes, DayBucket, DayItems, DayPage, GridItem, Progress, SearchResults, Selection } from '../bridge'
 import { destination } from '../shared/navigation/contract'
 import { scopeOf } from './navigation'
 import { affects, scopeKey, useLibrary } from './store'
@@ -34,6 +35,8 @@ vi.mock('../bridge', async (importOriginal) => ({
   engine: {
     timeline: vi.fn(),
     days: vi.fn(),
+    timelinePage: vi.fn(),
+    selectionDay: vi.fn(),
     search: vi.fn(),
     searchHits: vi.fn(),
     sources: vi.fn(),
@@ -98,6 +101,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.mocked(engine.timeline).mockReset().mockResolvedValue(buckets)
   vi.mocked(engine.days).mockReset()
+  vi.mocked(engine.timelinePage).mockReset()
+  vi.mocked(engine.selectionDay).mockReset()
   vi.mocked(engine.search).mockReset()
   vi.mocked(engine.searchHits).mockReset()
   vi.mocked(engine.sources).mockReset().mockResolvedValue([])
@@ -149,6 +154,150 @@ it('does not apply a pending day selection after the scope changes', async () =>
   pending.resolve([{ day, items: hits(1, 2) }])
   await selecting
   expect(lib.selectedIDs.size).toBe(0)
+})
+
+describe('large timeline days', () => {
+  const count = 10_000
+  const page = (start: number): DayPage => ({
+    start,
+    items: hits(...Array.from({ length: Math.min(DAY_PAGE_SIZE, count - start) }, (_, index) => start + index + 1)),
+    ...(start === 0 ? { place: 'Lahore' } : {}),
+  })
+
+  async function largeLibrary() {
+    vi.mocked(engine.timeline).mockResolvedValue([{ day, count }])
+    vi.mocked(engine.timelinePage).mockImplementation((_day, _view, start) => Promise.resolve(page(start)))
+    const lib = shownLibrary()
+    await lib.setScope(all)
+    return lib
+  }
+
+  it('loads the intersecting pages and keeps nearby pages for a return visit', async () => {
+    const lib = await largeLibrary()
+    const newer = '2026-09-02'
+    const older = '2026-08-31'
+    vi.mocked(engine.timeline).mockResolvedValue([
+      { day: newer, count: 1 },
+      { day, count },
+      { day: older, count: 1 },
+    ])
+    vi.mocked(engine.days).mockResolvedValue([])
+    await lib.refresh()
+    await lib.ensureViewport([newer, day, older], [{ day, start: DAY_PAGE_SIZE - 1, end: DAY_PAGE_SIZE + 1 }])
+    expect(vi.mocked(engine.days).mock.calls.map(([from, to]) => [from, to])).toEqual([
+      [newer, newer],
+      [older, older],
+    ])
+    expect(vi.mocked(engine.timelinePage).mock.calls.map(([, , start]) => start)).toEqual([0, DAY_PAGE_SIZE])
+    expect(lib.gridItemAt(day, DAY_PAGE_SIZE)?.id).toBe(DAY_PAGE_SIZE + 1)
+    expect(lib.dayPlaces.get(day)).toBe('Lahore')
+    await lib.ensureViewport([day], [{ day, start: 520, end: 540 }])
+    await lib.ensureViewport([day], [{ day, start: 0, end: 16 }])
+    expect(engine.timelinePage).toHaveBeenCalledTimes(3)
+    expect(lib.gridItemAt(day, 0)?.id).toBe(1)
+  })
+
+  it('coalesces a fling to its latest window and shares a read with the keyboard', async () => {
+    const lib = await largeLibrary()
+    const first = deferred<DayPage>()
+    vi.mocked(engine.timelinePage).mockReturnValueOnce(first.promise)
+    const reading = lib.ensureViewport([day], [{ day, start: 0, end: 12 }])
+    const key = lib.ensurePosition(day, 12)
+    void lib.ensureViewport([day], [{ day, start: 131, end: 148 }])
+    const last = lib.ensureViewport([day], [{ day, start: 9000, end: 9010 }])
+    expect(engine.timelinePage).toHaveBeenCalledTimes(1)
+    first.resolve(page(0))
+    await Promise.all([reading, key, last])
+    expect(vi.mocked(engine.timelinePage).mock.calls.map(([, , start]) => start)).toEqual([0, 8960])
+    expect(lib.gridItemAt(day, 9000)?.id).toBe(9001)
+  })
+
+  it('keeps a failed page retryable when the other page in the same viewport succeeds', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const lib = await largeLibrary()
+      vi.mocked(engine.timelinePage).mockRejectedValueOnce(new Error('disk busy'))
+      const windows = [{ day, start: DAY_PAGE_SIZE - 1, end: DAY_PAGE_SIZE + 1 }]
+      await lib.ensureViewport([day], windows)
+      expect(lib.daysError).toContain('disk busy')
+      expect(lib.gridItemAt(day, DAY_PAGE_SIZE)?.id).toBe(DAY_PAGE_SIZE + 1)
+      await lib.ensureViewport([day], windows)
+      expect(engine.timelinePage).toHaveBeenCalledTimes(2)
+      lib.retryDays()
+      await lib.ensureViewport([day], windows)
+      expect(lib.daysError).toBe('')
+      expect(lib.gridItemAt(day, DAY_PAGE_SIZE - 1)?.id).toBe(DAY_PAGE_SIZE)
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  it('retires old pages when the cache fills and keeps the selected and viewed pages', async () => {
+    const lib = await largeLibrary()
+    for (let index = 0; index < count; index += DAY_PAGE_SIZE) {
+      await lib.ensureViewport([day], [{ day, start: index, end: index + 1 }])
+      if (index === 0) lib.selected = lib.selAt(day, index)
+      if (index === DAY_PAGE_SIZE) lib.viewer = lib.selAt(day, index)
+    }
+    expect(lib.selectedItem?.id).toBe(1)
+    expect(lib.viewerItem?.id).toBe(DAY_PAGE_SIZE + 1)
+    expect(lib.gridItemAt(day, DAY_PAGE_SIZE * 2)).toBeNull()
+    expect(lib.gridItemAt(day, count - 1)?.id).toBe(count)
+    expect(Array.from({ length: count }, (_, i) => lib.gridItemAt(day, i)).filter(Boolean).length).toBeLessThanOrEqual(
+      8192,
+    )
+  })
+
+  it('steps between pages and selects every visible ID of a day without loading its full grid', async () => {
+    const lib = await largeLibrary()
+    await lib.ensurePosition(day, DAY_PAGE_SIZE - 1)
+    const last = lib.selAt(day, DAY_PAGE_SIZE - 1)
+    if (!last) throw new Error('the first page did not load')
+    expect(await lib.neighbour(last, 1)).toEqual({ day, id: DAY_PAGE_SIZE + 1 })
+    await lib.selectItems(last, false, false)
+    vi.mocked(engine.selectionDay).mockResolvedValue({
+      ids: Array.from({ length: count }, (_, i) => i + 1),
+      revision: 2,
+    })
+    await lib.selectDay(day)
+    expect(lib.selectedIDs.size).toBe(count)
+    expect(lib.selectedDayCount(day)).toBe(count)
+    await lib.selectDay(day)
+    expect(lib.selectedIDs.size).toBe(0)
+    expect(engine.days).not.toHaveBeenCalled()
+    expect(engine.selectionDay).toHaveBeenCalledOnce()
+  })
+
+  it('relocates an open viewer by ID when changes move its photo to another page', async () => {
+    const lib = await largeLibrary()
+    await lib.ensurePosition(day, DAY_PAGE_SIZE)
+    lib.viewer = lib.selAt(day, DAY_PAGE_SIZE)
+    const anchor = DAY_PAGE_SIZE + 1
+    const shifted = { ...page(0), items: [...page(0).items.slice(0, -1), ...hits(anchor)] }
+    vi.mocked(engine.timelinePage).mockResolvedValueOnce(shifted)
+    await lib.refresh()
+    expect(engine.timelinePage).toHaveBeenLastCalledWith(day, all.view, 0, anchor, expect.anything())
+    expect(lib.viewer).toEqual({ day, id: anchor })
+    expect(lib.indexOf({ day, id: anchor })).toBe(DAY_PAGE_SIZE - 1)
+    expect(lib.gridItemAt(day, DAY_PAGE_SIZE)).toBeNull()
+  })
+
+  it('clears pages immediately on a block and discards a late response from before it', async () => {
+    const lib = await largeLibrary()
+    await lib.ensurePosition(day, 0)
+    const old = deferred<DayPage>()
+    vi.mocked(engine.timelinePage).mockReturnValueOnce(old.promise)
+    const stale = lib.ensurePosition(day, DAY_PAGE_SIZE)
+    const blocked = lib.refreshVisibility()
+    expect(lib.gridItemAt(day, 0)).toBeNull()
+    expect(vi.mocked(engine.timelinePage).mock.calls[1]?.[4]?.aborted).toBe(true)
+    await blocked
+    await lib.ensurePosition(day, 0)
+    old.resolve(page(DAY_PAGE_SIZE))
+    await stale
+    expect(lib.gridItemAt(day, DAY_PAGE_SIZE)).toBeNull()
+    expect(lib.gridItemAt(day, 0)?.id).toBe(1)
+  })
 })
 
 it.each([

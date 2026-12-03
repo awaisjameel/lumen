@@ -1,3 +1,8 @@
+// Generated bindings call by ID. A native test can also call by service name.
+export function runtimeMethod(args, methods) {
+  return methods.get(args?.methodID) ?? args?.methodName?.split('.').at(-1) ?? args?.methodID
+}
+
 // Keep browser resource failures tied to the actual failing request. A planned
 // refusal must not hide another request, an uncaught error or a media failure.
 export function errorRecorder(methods = new Map()) {
@@ -8,7 +13,8 @@ export function errorRecorder(methods = new Map()) {
     void promise.finally(() => pending.delete(promise))
   }
   function watch(page, { context = () => '', expected = () => false } = {}) {
-    const append = row => { row.expected = expected(row); records.push(row) }
+    // Tests can match the target of a refusal without writing arguments to reports.
+    const append = (row, args) => { row.expected = expected(row, args); records.push(row) }
     page.on('pageerror', error => append({ kind: 'page', context: context(), message: String(error) }))
     page.on('console', message => {
       if (message.type() !== 'error') return
@@ -25,9 +31,9 @@ export function errorRecorder(methods = new Map()) {
       if (new URL(row.url).pathname !== '/wails/runtime') { append(row); return }
       let request
       try { request = JSON.parse(response.request().postData() ?? 'null') } catch { /* Invalid requests remain failures. */ }
-      row.method = methods.get(request?.args?.methodID) ?? request?.args?.methodName?.split('.').at(-1) ?? request?.args?.methodID
+      row.method = runtimeMethod(request?.args, methods)
       track(response.json().then(value => append({ ...row, errorKind: value?.kind, code: value?.cause?.code,
-        message: value?.message }), error => append({ ...row, message: String(error) })))
+        message: value?.message }, request?.args?.args), error => append({ ...row, message: String(error) })))
     })
   }
   function optionalScript(row) {

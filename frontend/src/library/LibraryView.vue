@@ -22,6 +22,7 @@ import {
   INSPECTOR_WIDTH_DEFAULT,
   INSPECTOR_WIDTH_MAX,
   INSPECTOR_WIDTH_MIN,
+  isCancelled,
   SIDEBAR_WIDTH_DEFAULT,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
@@ -71,7 +72,7 @@ import type { Row } from './layout'
 import TrashBar from '../trash/TrashBar.vue'
 import TrashCaption from '../trash/TrashCaption.vue'
 import { BEST, isResults, scopeKey, useLibrary } from './store'
-import type { Sel } from './store'
+import type { DayWindow, Sel } from './store'
 import TimelineScrubber from './TimelineScrubber.vue'
 import VideoThumb from './VideoThumb.vue'
 import LibraryThumb from './LibraryThumb.vue'
@@ -135,6 +136,33 @@ const fileMenu = computed(() => [
     },
   },
 ])
+// Scrolling mounts cells continuously. The grid shares one menu and gives
+// it the current cell when a pointer opens it.
+const fileMenuKey = ref(0)
+let fileMenuTarget: Sel | null = null
+
+function selectFileMenuTarget(event: MouseEvent) {
+  const cell = event.target instanceof Element ? event.target.closest('[data-menu-day]') : null
+  const day = cell?.getAttribute('data-menu-day')
+  const id = Number(cell?.id.slice('cell-'.length))
+  if (!day || !id) {
+    event.preventDefault()
+    return
+  }
+  fileMenuTarget = { day, id }
+  if (!lib.selectedIDs.has(id)) void lib.selectItems(fileMenuTarget, false, false)
+}
+
+watch(
+  () => lib.days,
+  () => {
+    if (fileMenuTarget && !lib.itemAt(fileMenuTarget)) {
+      fileMenuTarget = null
+      fileMenuKey.value++
+    }
+  },
+)
+
 const prefs = usePreferences()
 const mode = useLayoutMode()
 const things = useThings()
@@ -363,34 +391,34 @@ const virtualizer = useVirtualizer(
       const row = layout.value.rows[i]
       return row ? rowHeight(row, layout.value) : layout.value.cell
     },
-    overscan: 4,
+    overscan: 2,
     useAnimationFrameWithResizeObserver: true,
   })),
 )
 watch(layout, () => virtualizer.value.measure())
 
-interface VisibleRow {
+interface VirtualRow {
   key: string
   top: number
   height: number
   row: Row
-  items: (GridItem | null)[] // null = not loaded yet
 }
 
-const visible = computed<VisibleRow[]>(() => {
-  const L = layout.value
-  const days = lib.days
-  return virtualizer.value.getVirtualItems().flatMap((v) => {
-    const row = L.rows[v.index]
+const virtualRows = computed<VirtualRow[]>(() =>
+  virtualizer.value.getVirtualItems().flatMap((v) => {
+    const row = layout.value.rows[v.index]
     if (!row) return [] // the layout shrank; the virtualizer catches up next tick
-    let items: (GridItem | null)[] = []
-    if (row.kind === 'cells') {
-      const loaded = days.get(row.day)
-      items = Array.from({ length: row.n }, (_, k) => loaded?.[row.start + k] ?? null)
-    }
-    return [{ key: `${row.day}:${row.kind === 'cells' ? row.start : 'h'}`, top: v.start, height: v.size, row, items }]
-  })
-})
+    return [{ key: `${row.day}:${row.kind === 'cells' ? row.start : 'h'}`, top: v.start, height: v.size, row }]
+  }),
+)
+const visible = computed(() =>
+  virtualRows.value.map((v) => {
+    const { row } = v
+    const items =
+      row.kind === 'cells' ? Array.from({ length: row.n }, (_, k) => lib.gridItemAt(row.day, row.start + k)) : []
+    return { ...v, items }
+  }),
+)
 
 /** The days of layout rows from to to (clamped). */
 function daysOfRows(from: number, to: number): string[] {
@@ -403,23 +431,20 @@ function daysOfRows(from: number, to: number): string[] {
   return [...out]
 }
 
-// Load the days on screen, and tell the engine to prioritise them. Days are
-// fetched a few screens at a time: once the rows within a screen of the view
-// need a day not loaded yet, everything within three screens comes in one
-// request (fetching only what was on screen made a request every few rows).
-// Off-screen days with too many items wait until the viewport reaches them.
-let focusTimer = 0
+// Ordinary days are cheap to fetch together, a few screens at a time.
+// Oversized days fetch only the pages intersecting their virtual rows.
+const viewportDays = computed(() => {
+  const range = virtualizer.value.range
+  if (lib.total > PREFETCH_ITEMS_PER_SIDE && range) return daysOfRows(range.startIndex, range.endIndex)
+  return [...new Set(virtualRows.value.map(({ row }) => row.day))]
+})
 watch(
-  [visible, () => lib.days],
+  [virtualRows, () => lib.days],
   () => {
     if (lib.isSearch) return
-    // Small scopes already fit the speculative budget in their entirety.
     const range = lib.total > PREFETCH_ITEMS_PER_SIDE ? virtualizer.value.range : null
-    const days = range
-      ? daysOfRows(range.startIndex, range.endIndex)
-      : [...new Set(visible.value.map((v) => v.row.day))]
-    const [newest, oldest] = [days[0], days.at(-1)]
-    if (newest === undefined || oldest === undefined) return
+    const days = viewportDays.value
+    if (!days.length) return
     const items = virtualizer.value.getVirtualItems()
     const first = items[0]?.index ?? 0
     const last = items.at(-1)?.index ?? first
@@ -428,11 +453,29 @@ watch(
       range ? prefetchDays(layout.value, range.startIndex, range.endIndex, from, to) : daysOfRows(from, to)
     const near = readDays(first - screen, last + screen)
     const want = lib.needsDays(near) ? readDays(first - 3 * screen, last + 3 * screen) : days
-    void lib.ensureDays(want)
+    const inView = new Set(days)
+    const windows = new Map<string, DayWindow>()
+    for (const { row } of virtualRows.value) {
+      const { day } = row
+      if (!inView.has(day) || !lib.isPaged(day)) continue
+      const start = row.kind === 'cells' ? row.start : 0
+      const end = start + (row.kind === 'cells' ? row.n : 1)
+      const window = windows.get(day)
+      if (window) window.end = end
+      else windows.set(day, { day, start, end })
+    }
+    void lib.ensureViewport(want, [...windows.values()])
+  },
+  { flush: 'post' },
+)
+
+let focusTimer = 0
+watch(
+  [() => viewportDays.value[0], () => viewportDays.value.at(-1), () => lib.inTrash, () => lib.isSearch],
+  ([newest, oldest, trash, search]) => {
     clearTimeout(focusTimer)
-    // The Trash's days are when items were trashed, which says nothing of
-    // what indexing should do first.
-    if (!lib.inTrash) focusTimer = window.setTimeout(() => void engine.focus(oldest, newest).catch(logError), 300)
+    if (!trash && !search && newest && oldest)
+      focusTimer = window.setTimeout(() => void engine.focus(oldest, newest).catch(logError), 300)
   },
   { flush: 'post' },
 )
@@ -481,9 +524,6 @@ function selectVisible() {
       )
       .flatMap((row) => row.items.flatMap((item) => (item ? [item.id] : []))),
   )
-}
-function contextSelect(day: string, item: GridItem | null) {
-  if (item && !lib.selectedIDs.has(item.id)) select(day, item)
 }
 function clearSelection() {
   lib.clearSelection()
@@ -714,11 +754,27 @@ const selectionOptions = computed(() => [
   { label: t('library.sidebar'), kbds: capsOf('app.toggleSidebar'), onSelect: () => runCommand('app.toggleSidebar') },
   { label: t('selection.clear'), disabled: !lib.selectedIDs.size, onSelect: clearSelection },
 ])
-function dayState(day: string): boolean | 'indeterminate' {
-  const items = lib.days.get(day) ?? []
-  const selected = items.filter((item) => lib.selectedIDs.has(item.id)).length
-  return selected === 0 ? false : selected === (layout.value.countOfDay.get(day) ?? 0) ? true : 'indeterminate'
-}
+const visibleHeaders = computed(() => virtualRows.value.flatMap(({ row }) => (row.kind === 'header' ? [row] : [])))
+const dayStates = computed(
+  () =>
+    new Map(
+      visibleHeaders.value.map(({ day, count }) => {
+        const selected = lib.selectedDayCount(day)
+        return [day, selected === 0 ? false : selected === count ? true : 'indeterminate'] as const
+      }),
+    ),
+)
+watch(
+  [visibleHeaders, () => lib.selectedIDs.size > 1, () => lib.days],
+  ([headers, selecting]) => {
+    const large = selecting ? headers.find(({ day }) => lib.isPaged(day)) : undefined
+    if (large)
+      void lib.readDaySelection(large.day).catch((e: unknown) => {
+        if (!isCancelled(e)) logError(e)
+      })
+  },
+  { flush: 'post' },
+)
 function check(day: string, item: GridItem | null, event: MouseEvent) {
   if (!item) return
   void lib.selectItems({ day, id: item.id }, true, event.shiftKey)
@@ -744,14 +800,14 @@ async function onKey(e: KeyboardEvent) {
     if (!sel) {
       const first = lib.buckets[0]
       if (first) {
-        await lib.ensureDays([first.day])
+        await lib.ensurePosition(first.day, 0)
         await select(first.day, 0)
       }
       return
     }
     const pos = move(layout.value, { day: sel.day, i: lib.indexOf(sel) }, dir)
     if (!pos) return
-    await lib.ensureDays([pos.day])
+    await lib.ensurePosition(pos.day, pos.i)
     await select(pos.day, pos.i)
   } else if (e.key === 'Escape') {
     clearSelection()
@@ -1115,70 +1171,75 @@ function resultsHead(day: string): [string, string] {
             }}</UButton>
           </FeatureState>
 
-          <div class="rows" :style="{ height: virtualizer.getTotalSize() + 'px' }">
+          <UContextMenu :key="fileMenuKey" :items="fileMenu">
             <div
-              v-for="v in visible"
-              :key="v.key"
-              class="row"
-              :style="{ transform: `translateY(${v.top}px)`, height: v.height + 'px', padding: `0 ${PAD}px` }"
+              class="rows"
+              :style="{ height: virtualizer.getTotalSize() + 'px' }"
+              @contextmenu.capture="selectFileMenuTarget"
             >
-              <!-- Each cell says its day, so the headings are for the eye only. -->
-              <div v-if="v.row.kind === 'header'" class="day-header" :class="{ selecting: lib.selectedIDs.size > 0 }">
-                <!-- The Trash groups by the day items were moved there, and
+              <div
+                v-for="v in visible"
+                :key="v.key"
+                class="row"
+                :style="{ transform: `translateY(${v.top}px)`, height: v.height + 'px', padding: `0 ${PAD}px` }"
+              >
+                <!-- Each cell says its day, so the headings are for the eye only. -->
+                <div v-if="v.row.kind === 'header'" class="day-header" :class="{ selecting: lib.selectedIDs.size > 0 }">
+                  <!-- The Trash groups by the day items were moved there, and
                 offers its day's selection in words, as its tiles are files. -->
-                <template v-if="lib.inTrash">
-                  <h2>{{ t('trash.movedOn', { day: dateLabel(v.row.day) }) }}</h2>
-                  <UButton
-                    class="day-select"
-                    color="neutral"
-                    variant="ghost"
-                    size="sm"
-                    :aria-label="
-                      t(dayState(v.row.day) === true ? 'trash.clearDay' : 'trash.selectDay', {
-                        day: dateLabel(v.row.day),
-                      })
-                    "
-                    data-trash-select-day
-                    @click="lib.selectDay(v.row.day)"
-                    >{{ t(dayState(v.row.day) === true ? 'selection.clear' : 'trash.selectAll') }}</UButton
+                  <template v-if="lib.inTrash">
+                    <h2>{{ t('trash.movedOn', { day: dateLabel(v.row.day) }) }}</h2>
+                    <UButton
+                      class="day-select"
+                      color="neutral"
+                      variant="ghost"
+                      size="sm"
+                      :aria-label="
+                        t(dayStates.get(v.row.day) === true ? 'trash.clearDay' : 'trash.selectDay', {
+                          day: dateLabel(v.row.day),
+                        })
+                      "
+                      data-trash-select-day
+                      @click="lib.selectDay(v.row.day)"
+                      >{{ t(dayStates.get(v.row.day) === true ? 'selection.clear' : 'trash.selectAll') }}</UButton
+                    >
+                  </template>
+                  <template v-else-if="isResults(v.row.day)">
+                    <h2>{{ resultsHead(v.row.day)[0] }}</h2>
+                    <span class="results-hint">{{ resultsHead(v.row.day)[1] }}</span>
+                    <span class="day-count">{{ t('search.groupCount', { n: v.row.count }) }}</span>
+                  </template>
+                  <template v-else>
+                    <UCheckbox
+                      class="day-check"
+                      :ui="{ base: 'size-6' }"
+                      :model-value="dayStates.get(v.row.day) ?? false"
+                      :aria-label="t('library.selectDay', { day: dayLabel(v.row.day) })"
+                      @update:model-value="lib.selectDay(v.row.day)"
+                    />
+                    <h2>{{ dayLabel(v.row.day) }}</h2>
+                    <span v-if="lib.dayPlaces.get(v.row.day)" class="day-place" data-day-place
+                      ><Icon name="places" :size="14" />{{ lib.dayPlaces.get(v.row.day) }}</span
+                    >
+                    <span class="day-count">{{ t('library.dayCount', { n: v.row.count }) }}</span>
+                  </template>
+                </div>
+                <div v-else class="cells" role="presentation" :style="{ gap: GAP + 'px' }">
+                  <div
+                    v-for="(it, k) in v.items"
+                    :id="it ? cellId(it.id) : undefined"
+                    :key="it?.id ?? `p${k}`"
+                    class="cell"
+                    :class="{ selected: isSelected(it), shown: isShown(it) }"
+                    :style="{ width: layout.cell + 'px', height: layout.cell + layout.caption + 'px' }"
+                    :role="it ? 'option' : undefined"
+                    :aria-label="it ? cellLabel(v.row.day, it) : undefined"
+                    :aria-selected="it ? isSelected(it) : undefined"
+                    :aria-hidden="it ? undefined : 'true'"
+                    :data-menu-day="it ? v.row.day : undefined"
+                    @click="select(v.row.day, it, $event)"
+                    @dblclick="open(v.row.day, it)"
                   >
-                </template>
-                <template v-else-if="isResults(v.row.day)">
-                  <h2>{{ resultsHead(v.row.day)[0] }}</h2>
-                  <span class="results-hint">{{ resultsHead(v.row.day)[1] }}</span>
-                  <span class="day-count">{{ t('search.groupCount', { n: v.row.count }) }}</span>
-                </template>
-                <template v-else>
-                  <UCheckbox
-                    class="day-check"
-                    :ui="{ base: 'size-6' }"
-                    :model-value="dayState(v.row.day)"
-                    :aria-label="t('library.selectDay', { day: dayLabel(v.row.day) })"
-                    @update:model-value="lib.selectDay(v.row.day)"
-                  />
-                  <h2>{{ dayLabel(v.row.day) }}</h2>
-                  <span v-if="lib.dayPlaces.get(v.row.day)" class="day-place" data-day-place
-                    ><Icon name="places" :size="14" />{{ lib.dayPlaces.get(v.row.day) }}</span
-                  >
-                  <span class="day-count">{{ t('library.dayCount', { n: v.row.count }) }}</span>
-                </template>
-              </div>
-              <div v-else class="cells" role="presentation" :style="{ gap: GAP + 'px' }">
-                <div
-                  v-for="(it, k) in v.items"
-                  :id="it ? cellId(it.id) : undefined"
-                  :key="it?.id ?? `p${k}`"
-                  class="cell"
-                  :class="{ selected: isSelected(it), shown: isShown(it) }"
-                  :style="{ width: layout.cell + 'px', height: layout.cell + layout.caption + 'px' }"
-                  :role="it ? 'option' : undefined"
-                  :aria-label="it ? cellLabel(v.row.day, it) : undefined"
-                  :aria-selected="it ? isSelected(it) : undefined"
-                  :aria-hidden="it ? undefined : 'true'"
-                  @click="select(v.row.day, it, $event)"
-                  @dblclick="open(v.row.day, it)"
-                >
-                  <UContextMenu :items="fileMenu" @contextmenu="contextSelect(v.row.day, it)">
                     <MediaTile
                       :id="it?.id ?? 0"
                       :style="{ height: layout.cell + 'px' }"
@@ -1208,12 +1269,12 @@ function resultsHead(day: string): [string, string] {
                         <VideoThumb v-else :key="it.id" :item="it" :cell="layout.cell" :size="thumbSize(it)" />
                       </template>
                     </MediaTile>
-                  </UContextMenu>
-                  <TrashCaption v-if="lib.inTrash && it" :item="it" @info="showInfo(v.row.day, it)" />
+                    <TrashCaption v-if="lib.inTrash && it" :item="it" @info="showInfo(v.row.day, it)" />
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          </UContextMenu>
         </div>
 
         <TimelineScrubber

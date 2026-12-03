@@ -17,6 +17,11 @@ func (s *LibraryService) SelectionRange(ctx context.Context, view core.View, fro
 	return s.store.SelectionRange(ctx, view, from, to)
 }
 
+// SelectionDay resolves the current visible IDs of one day in the view.
+func (s *LibraryService) SelectionDay(ctx context.Context, view core.View, day string) (core.Selection, error) {
+	return s.store.SelectionDay(ctx, view, day)
+}
+
 // ValidateSelection refuses stale membership before an action is admitted.
 func (s *LibraryService) ValidateSelection(ctx context.Context, sel core.Selection) error {
 	return s.store.ValidateSelection(ctx, sel)

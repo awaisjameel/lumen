@@ -74,6 +74,7 @@ export type {
     CustomisationPreview,
     DayBucket,
     DayItems,
+    DayPage,
     DiskDeletion,
     DisplayAdjustment,
     DuplicateGroup,

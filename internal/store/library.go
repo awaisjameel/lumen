@@ -152,39 +152,6 @@ const trashColumns = `COALESCE((SELECT path FROM files WHERE asset_id = assets.i
 	(SELECT COALESCE(sum(size), 0) FROM files WHERE asset_id = assets.id),
 	(SELECT count(*) FROM files WHERE asset_id = assets.id)`
 
-// trashDayItems is DayItems for the Trash, whose days are those items were
-// trashed on.
-func (s *Store) trashDayItems(ctx context.Context, from, to time.Time, v core.View, minScore float64) ([]core.DayItems, error) {
-	where, args, err := s.viewSQL(ctx, v, minScore)
-	if err != nil {
-		return nil, err
-	}
-	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, s.zone).Unix()
-	end := time.Date(to.Year(), to.Month(), to.Day()+1, 0, 0, 0, 0, s.zone).Unix()
-	rows, err := s.r.QueryContext(ctx, `SELECT id, trashed_at, `+gridColumns+`, `+trashColumns+`
-		FROM assets WHERE `+where+` AND trashed_at >= ? AND trashed_at < ?
-		ORDER BY trashed_at DESC, id DESC`, append(args, start, end)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []core.DayItems{}
-	for rows.Next() {
-		var it core.GridItem
-		var at int64
-		if err := rows.Scan(append(append([]any{&it.ID, &at}, gridFields(&it)...), &it.Name, &it.Size, &it.Files)...); err != nil {
-			return nil, err
-		}
-		it.Name = filepath.Base(it.Name)
-		day := s.trashDay(at)
-		if n := len(out); n == 0 || out[n-1].Day != day {
-			out = append(out, core.DayItems{Day: day})
-		}
-		out[len(out)-1].Items = append(out[len(out)-1].Items, it)
-	}
-	return out, rows.Err()
-}
-
 // viewOrder is the order a view's grid shows its assets in.
 func viewOrder(v core.View) string {
 	return viewDateColumn(v) + " DESC, id DESC"
@@ -368,30 +335,30 @@ func (s *Store) DayItems(ctx context.Context, from, to string, v core.View, minS
 	if a.After(b) {
 		a, b = b, a
 	}
-	if trashView(v) {
-		return s.trashDayItems(ctx, a, b, v, minScore)
-	}
 	where, args, err := s.viewSQL(ctx, v, minScore)
 	if err != nil {
 		return nil, err
 	}
+	bounds, days := s.dayBounds(v, a, b), dayGrid{trash: trashView(v)}
+	where += " AND " + bounds.sql
+	args = append(args, bounds.start, bounds.end)
 	out := []core.DayItems{}
 	err = s.read(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id, taken_at, COALESCE(place_id, 0), `+gridColumns+`
-			FROM assets WHERE `+where+` AND taken_at >= ? AND taken_at < ?
-			ORDER BY taken_at DESC, id DESC`, append(args, a.Unix(), b.AddDate(0, 0, 1).Unix())...)
+		rows, err := tx.QueryContext(ctx, days.query(v, where), args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		var places []dayPlaces // beside out, one per day
 		for rows.Next() {
-			var it core.GridItem
-			var takenAt, place int64
-			if err := rows.Scan(append([]any{&it.ID, &takenAt, &place}, gridFields(&it)...)...); err != nil {
+			it, takenAt, place, err := days.scan(rows)
+			if err != nil {
 				return err
 			}
 			day := time.Unix(takenAt, 0).UTC().Format(time.DateOnly)
+			if days.trash {
+				day = s.trashDay(takenAt)
+			}
 			if n := len(out); n == 0 || out[n-1].Day != day {
 				out = append(out, core.DayItems{Day: day})
 				places = append(places, dayPlaces{})
@@ -405,6 +372,133 @@ func (s *Store) DayItems(ctx context.Context, from, to string, v core.View, minS
 		return s.nameDayPlaces(ctx, tx, out, places)
 	})
 	return out, err
+}
+
+type dayBoundaries struct {
+	sql        string
+	start, end int64
+}
+
+// dayBounds uses local calendar midnights for the Trash, including days with
+// a clock change. Photo dates already represent the camera's wall clock.
+func (s *Store) dayBounds(v core.View, from, to time.Time) dayBoundaries {
+	zone := time.UTC
+	if trashView(v) {
+		zone = s.zone
+	}
+	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, zone).Unix()
+	end := time.Date(to.Year(), to.Month(), to.Day()+1, 0, 0, 0, 0, zone).Unix()
+	date := viewDateColumn(v)
+	return dayBoundaries{date + " >= ? AND " + date + " < ?", start, end}
+}
+
+type dayGrid struct{ trash bool }
+
+func (g dayGrid) query(view core.View, where string) string {
+	columns := "id, " + viewDateColumn(view) + ", " + gridColumns
+	if g.trash {
+		columns += ", " + trashColumns
+	} else {
+		columns += ", COALESCE(place_id, 0)"
+	}
+	return "SELECT " + columns + " FROM assets WHERE " + where + " ORDER BY " + viewOrder(view)
+}
+
+func (g dayGrid) scan(rows *sql.Rows) (item core.GridItem, at, place int64, err error) {
+	fields := append([]any{&item.ID, &at}, gridFields(&item)...)
+	if g.trash {
+		fields = append(fields, &item.Name, &item.Size, &item.Files)
+	} else {
+		fields = append(fields, &place)
+	}
+	err = rows.Scan(fields...)
+	if g.trash {
+		item.Name = filepath.Base(item.Name)
+	}
+	return item, at, place, err
+}
+
+// TimelinePage materialises only one aligned page of the chosen day. An
+// anchor can locate a selected asset again after a change moves its index.
+func (s *Store) TimelinePage(ctx context.Context, day string, view core.View, minScore float64, start int, anchor int64) (core.DayPage, error) {
+	var page core.DayPage
+	when, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return page, err
+	}
+	if start < 0 || start%core.DayPageSize != 0 || anchor < 0 {
+		return page, ErrInvalidFilter
+	}
+	where, args, err := s.viewSQL(ctx, view, minScore)
+	if err != nil {
+		return page, err
+	}
+	bounds, grid := s.dayBounds(view, when, when), dayGrid{trash: trashView(view)}
+	where += " AND " + bounds.sql
+	args = append(args, bounds.start, bounds.end)
+	err = s.read(ctx, func(tx *sql.Tx) error {
+		if anchor > 0 {
+			rank, err := timelineRank(ctx, tx, viewDateColumn(view), where, args, anchor)
+			if err != nil {
+				return err
+			}
+			if rank < 0 {
+				page.Start = -1
+				return nil
+			}
+			start = rank / core.DayPageSize * core.DayPageSize
+		}
+		page.Start = start
+		page.Items, err = queryAll(ctx, tx, func(rows *sql.Rows) (core.GridItem, error) {
+			item, _, _, err := grid.scan(rows)
+			return item, err
+		}, grid.query(view, where)+" LIMIT ? OFFSET ?", append(slices.Clone(args), core.DayPageSize, start)...)
+		if err != nil || start != 0 || grid.trash {
+			return err
+		}
+		page.Place, err = s.timelineDayPlace(ctx, tx, where, args, viewOrder(view))
+		return err
+	})
+	return page, err
+}
+
+func timelineRank(ctx context.Context, tx *sql.Tx, date, where string, args []any, anchor int64) (int, error) {
+	var at int64
+	err := tx.QueryRowContext(ctx, "SELECT "+date+" FROM assets WHERE "+where+" AND id = ?",
+		append(slices.Clone(args), anchor)...).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return -1, nil
+	}
+	if err != nil {
+		return -1, err
+	}
+	var rank int
+	err = tx.QueryRowContext(ctx, "SELECT count(*) FROM assets WHERE "+where+" AND ("+date+", id) > (?, ?)",
+		append(slices.Clone(args), at, anchor)...).Scan(&rank)
+	return rank, err
+}
+
+func (s *Store) timelineDayPlace(ctx context.Context, tx *sql.Tx, where string, args []any, order string) (string, error) {
+	var places dayPlaces
+	rows, err := tx.QueryContext(ctx, "SELECT place_id FROM assets WHERE "+where+
+		" AND place_id IS NOT NULL ORDER BY "+order, args...)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return "", err
+		}
+		places.add(id)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	var day [1]core.DayItems
+	err = s.nameDayPlaces(ctx, tx, day[:], []dayPlaces{places})
+	return day[0].Place, err
 }
 
 // dayPlaces counts a day's items by place, remembering which came first, so

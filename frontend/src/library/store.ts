@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, nextTick, onScopeDispose, ref, shallowRef } from 'vue'
 import {
+  DAY_PAGE_SIZE,
   engine,
   ErrorCode,
   errorCode,
@@ -38,6 +39,22 @@ import { deleteFromDisk } from '../trash/actions'
 import { showTrashUndo } from '../trash/undo'
 import { usePreferences } from '../shared/preferences'
 import { turns } from '../shared/turns'
+import { PREFETCH_ITEMS_PER_SIDE } from './layout'
+
+/** The item indices needed to paint a set of rows in one day. */
+export interface DayWindow {
+  day: string
+  start: number
+  end: number
+}
+
+interface DayRead {
+  day: string
+  start: number | null
+}
+const keyOf = ({ day, start }: DayRead) => (start === null ? day : `${day}:${start}`)
+const pageStart = (index: number) => Math.floor(index / DAY_PAGE_SIZE) * DAY_PAGE_SIZE
+const GRID_CACHE_ITEMS = 8192
 
 /** The settings sections whose reset changes engine settings (core.PrefCategory), which are then read again. */
 const ENGINE_CATEGORIES: readonly PrefCategory[] = [
@@ -258,8 +275,8 @@ export const useLibrary = defineStore('library', () => {
   const searchInfo = ref<SearchInfo | null>(null)
   const searchLoading = ref(false)
 
-  // day -> items. A shallowRef keeps big maps cheap; notifyDays tells
-  // everything shown from it that it changed.
+  // One item map for complete days, large-day pages and search results.
+  // notifyDays tells consumers when cached items or pages have changed.
   const days = shallowRef(new Map<string, GridItem[]>())
   // day -> where most of its items were taken, for its heading; set with days.
   const dayPlaces = shallowRef(new Map<string, string>())
@@ -272,8 +289,27 @@ export const useLibrary = defineStore('library', () => {
   function notifyDays() {
     days.value = new Map(days.value)
   }
-  const fresh = new Set<string>() // days loaded since the last change
-  const inflight = new Map<string, Promise<void>>() // day -> the load under way
+  const fresh = new Set<string>() // windows loaded since the last change
+  const inflight = new Map<string, Promise<void>>() // window -> the load under way
+  const failedWindows = new Map<string, string>()
+  // One recency budget for whole ordinary days and the pages of large ones.
+  // Results are already bounded by search and are outside the timeline cache.
+  const retained = new Map<string, { read: DayRead; weight: number }>()
+  let retainedWeight = 0
+  let gridKeys = new Set<string>()
+  const daySummary = shallowRef<{ day: string; ids: number[] } | null>(null)
+  let summaryRequest: { day: string; revision: number; result: Promise<number[]> } | null = null
+  const bucketCounts = computed(() => new Map(buckets.value.map(({ day, count }) => [day, count])))
+  const isPaged = (day: string) => !isResults(day) && (bucketCounts.value.get(day) ?? 0) > PREFETCH_ITEMS_PER_SIDE
+  const wholeBands = computed(() => {
+    let band = 0
+    const bands = new Map<string, number>()
+    for (const { day } of buckets.value) {
+      if (isPaged(day)) band++
+      else bands.set(day, band)
+    }
+    return bands
+  })
   let generation = 0 // changes even when returning to a previously visited scope
   let loadRequest = 0
   let dayRevision = 0
@@ -373,22 +409,67 @@ export const useLibrary = defineStore('library', () => {
   async function selectDay(day: string) {
     const mine = ++selectionRequest
     const current = generation
-    await ensureDays([day])
-    if (mine !== selectionRequest || current !== generation || daysError.value) return
-    const items = days.value.get(day) ?? []
-    if (!items.length) return
+    const revision = dayRevision
+    let items: number[]
+    try {
+      if (isPaged(day)) items = await readDaySelection(day)
+      else {
+        await ensureDays([day])
+        items = fresh.has(day) ? (days.value.get(day) ?? []).map((item) => item.id) : []
+      }
+    } catch (e) {
+      if (mine === selectionRequest && current === generation && !isCancelled(e)) reportError(e)
+      return
+    }
+    if (mine !== selectionRequest || current !== generation || revision !== dayRevision || !items.length) return
     const ids = new Set(selectedIDs.value)
-    const all = items.every((item) => ids.has(item.id))
-    for (const item of items) {
-      if (all) ids.delete(item.id)
-      else ids.add(item.id)
+    const all = items.every((id) => ids.has(id))
+    for (const id of items) {
+      if (all) ids.delete(id)
+      else ids.add(id)
     }
     selectedIDs.value = ids
     selectionSnapshot.value = null
-    const focused = [...days.value].flatMap(([key, rows]) =>
-      rows.filter((item) => ids.has(item.id)).map((item) => ({ day: key, id: item.id })),
-    )[0]
-    selected.value = focused ?? null
+    if (!selected.value || !ids.has(selected.value.id)) {
+      const first = items[0]
+      selected.value = first !== undefined && !all ? { day, id: first } : findLoaded((item) => ids.has(item.id))
+      if (selected.value && !itemAt(selected.value)) await refreshFocus(selected.value)
+    }
+  }
+
+  function readDaySelection(day: string): Promise<number[]> {
+    const { value: s } = scope
+    if (s.kind !== 'timeline') return Promise.resolve([])
+    if (daySummary.value?.day === day) return Promise.resolve(daySummary.value.ids)
+    const current = generation
+    const revision = dayRevision
+    if (summaryRequest?.day === day && summaryRequest.revision === revision) return summaryRequest.result
+    const result = engine
+      .selectionDay(s.view, day, daysAbort.signal)
+      .then(({ ids }) => {
+        if (current === generation && revision === dayRevision) {
+          daySummary.value = { day, ids }
+          return ids
+        }
+        return []
+      })
+      .finally(() => {
+        if (summaryRequest?.result === result) summaryRequest = null
+      })
+    summaryRequest = { day, revision, result }
+    return result
+  }
+
+  function selectedDayCount(day: string): number {
+    const ids = selectedIDs.value
+    if (!ids.size) return 0
+    const summary = daySummary.value
+    if (summary?.day === day) return summary.ids.reduce((count, id) => count + Number(ids.has(id)), 0)
+    let count = 0
+    for (const items of loadedDayParts(day)) {
+      for (const item of items) if (ids.has(item.id)) count++
+    }
+    return count
   }
 
   function clearSelection() {
@@ -417,7 +498,9 @@ export const useLibrary = defineStore('library', () => {
     if (ids.size < 2) return []
     const out: Sel[] = []
     for (const { day } of buckets.value) {
-      for (const item of days.value.get(day) ?? []) if (ids.has(item.id)) out.push({ day, id: item.id })
+      for (const items of loadedDayParts(day)) {
+        for (const item of items) if (ids.has(item.id)) out.push({ day, id: item.id })
+      }
     }
     return out
   })
@@ -428,13 +511,52 @@ export const useLibrary = defineStore('library', () => {
   const countsLoaded = ref(false)
   const trashCount = computed(() => counts.value.trash)
 
+  function* loadedDayParts(day: string): Iterable<GridItem[]> {
+    const whole = days.value.get(day)
+    if (whole) yield whole
+    else if (isPaged(day)) {
+      // Read in grid order for the details panel's selected items.
+      const starts: number[] = []
+      for (const { read } of retained.values()) {
+        if (read.day === day && read.start !== null) starts.push(read.start)
+      }
+      for (const start of starts.sort((a, b) => a - b)) {
+        const items = days.value.get(keyOf({ day, start }))
+        if (items) yield items
+      }
+    }
+  }
+
+  function findLoaded(matches: (item: GridItem) => boolean): Sel | null {
+    for (const [key, items] of days.value) {
+      const item = items.find(matches)
+      if (item) return { day: retained.get(key)?.read.day ?? key, id: item.id }
+    }
+    return null
+  }
+
+  function gridItemAt(day: string, index: number): GridItem | null {
+    if (index < 0) return null
+    const list = days.value.get(day)
+    if (list) return list[index] ?? null
+    const start = pageStart(index)
+    return days.value.get(keyOf({ day, start }))?.[index - start] ?? null
+  }
+
   function itemAt(p: Sel | null): GridItem | null {
     if (!p) return null
-    return days.value.get(p.day)?.find((x) => x.id === p.id) ?? null
+    return gridItemAt(p.day, indexOf(p))
   }
 
   function indexOf(p: Sel): number {
-    return days.value.get(p.day)?.findIndex((x) => x.id === p.id) ?? -1
+    const whole = days.value.get(p.day)
+    if (whole) return whole.findIndex((x) => x.id === p.id)
+    for (const [key, { read }] of retained) {
+      if (read.day !== p.day || read.start === null) continue
+      const index = days.value.get(key)?.findIndex((item) => item.id === p.id) ?? -1
+      if (index >= 0) return read.start + index
+    }
+    return -1
   }
 
   // Assets being taken out of the view (trashed, restored, deleted) -> where
@@ -447,7 +569,7 @@ export const useLibrary = defineStore('library', () => {
 
   /** The asset at index i of a day, as a selection (if that day is loaded). */
   function selAt(day: string, i: number): Sel | null {
-    const it = days.value.get(day)?.[i]
+    const it = gridItemAt(day, i)
     return it ? { day, id: it.id } : null
   }
 
@@ -562,11 +684,23 @@ export const useLibrary = defineStore('library', () => {
       } else {
         const b = await engine.timeline(s.view, signal)
         if (current !== generation || request !== loadRequest) return
+        const focused = [selected, viewer].flatMap((target) =>
+          target.value ? [{ target, position: target.value, paged: isPaged(target.value.day) }] : [],
+        )
         buckets.value = b
-        const present = new Set(b.map((bucket) => bucket.day))
-        days.value = new Map([...days.value].filter(([day]) => present.has(day)))
-        if (selected.value && !present.has(selected.value.day)) selected.value = movedOn(selected.value)
-        if (viewer.value && !present.has(viewer.value.day)) viewer.value = movedOn(viewer.value)
+        for (const [key, { read }] of retained) {
+          const { day, start } = read
+          if (!bucketCounts.value.has(day) || (start !== null) !== isPaged(day) || (start !== null && !fresh.has(key)))
+            forgetWindow(key)
+        }
+        await Promise.all(
+          focused.map(async ({ target, position, paged }) => {
+            if (!bucketCounts.value.has(position.day)) target.value = movedOn(position)
+            else if (paged || isPaged(position.day)) await refreshFocus(position)
+          }),
+        )
+        if (current !== generation || request !== loadRequest) return
+        notifyDays()
       }
       timelineLoaded.value = true
     } catch (e) {
@@ -603,7 +737,8 @@ export const useLibrary = defineStore('library', () => {
     dayRevision++
     daysAbort.abort()
     daysAbort = new AbortController()
-    daysError.value = '' // the grid asks for its days again
+    daySummary.value = null
+    clearWindowErrors() // the grid asks for its days again
   }
 
   /** Search hits as they are now (see engine.searchHits), each keeping the moment it was found at. */
@@ -711,7 +846,6 @@ export const useLibrary = defineStore('library', () => {
             // A failed older read must not discard a newer library change.
             continue
           }
-          notifyDays() // the view re-requests what it shows
           if (revision === contentRevision.value || isSearch.value || disposed) break
         }
       } finally {
@@ -736,8 +870,7 @@ export const useLibrary = defineStore('library', () => {
       staleDays()
       inflight.clear()
       fresh.clear()
-      days.value = new Map()
-      dayPlaces.value = new Map()
+      clearGrid()
       selected.value = null
       viewer.value = null
       await refresh({ assets: true, thumbs: false, tags: true, people: true })
@@ -746,75 +879,249 @@ export const useLibrary = defineStore('library', () => {
 
   /** Whether any of the days is neither loaded nor on its way. */
   function needsDays(want: string[]): boolean {
-    return !isSearch.value && want.some((d) => !fresh.has(d) && !inflight.has(d))
+    return !isSearch.value && want.some((day) => !isPaged(day) && needsWindow(day))
+  }
+
+  const needsWindow = (key: string) => !fresh.has(key) && !inflight.has(key)
+
+  function clearGrid() {
+    retained.clear()
+    retainedWeight = 0
+    gridKeys.clear()
+    gridReads = []
+    days.value = new Map()
+    dayPlaces.value = new Map()
+  }
+
+  function placeForDay(day: string, place?: string) {
+    const current = dayPlaces.value
+    if (current.get(day) === place || (!place && !current.has(day))) return
+    const next = new Map(current)
+    if (place) next.set(day, place)
+    else next.delete(day)
+    dayPlaces.value = next
+  }
+
+  function forgetWindow(key: string) {
+    const entry = retained.get(key)
+    if (!entry) return
+    const { read, weight } = entry
+    retainedWeight -= weight
+    retained.delete(key)
+    fresh.delete(key)
+    days.value.delete(key)
+    if (!read.start) placeForDay(read.day)
+  }
+
+  function keepWindow(read: DayRead, items: GridItem[], place?: string) {
+    const key = keyOf(read)
+    const previous = retained.get(key)
+    if (previous) retainedWeight -= previous.weight
+    retained.delete(key)
+    const weight = Math.max(1, items.length)
+    retained.set(key, { read, weight })
+    retainedWeight += weight
+    if (items.length) days.value.set(key, items)
+    else days.value.delete(key)
+    if (!read.start) placeForDay(read.day, place)
+    fresh.add(key)
+  }
+
+  function trimWindows(protectedKeys: readonly string[]) {
+    if (retainedWeight <= GRID_CACHE_ITEMS) return
+    const keep = new Set([...gridKeys, ...protectedKeys])
+    for (const position of [selected.value, viewer.value]) {
+      if (position) {
+        const index = indexOf(position)
+        if (index >= 0) keep.add(keyOf(readFor(position.day, index)))
+      }
+    }
+    for (const key of retained.keys()) {
+      if (!keep.has(key)) forgetWindow(key)
+      if (retainedWeight <= GRID_CACHE_ITEMS) break
+    }
+  }
+
+  function readFor(day: string, index: number): DayRead {
+    return { day, start: isPaged(day) ? pageStart(index) : null }
+  }
+
+  function publishWindows(protectedKeys: readonly string[]) {
+    trimWindows(protectedKeys)
+    for (const key of protectedKeys) failedWindows.delete(key)
+    daysError.value = failedWindows.values().next().value ?? ''
+    notifyDays()
+  }
+
+  function clearWindowErrors() {
+    failedWindows.clear()
+    daysError.value = ''
   }
 
   /**
-   * Make sure the given days are loaded (one request for the whole span),
-   * waiting for any already on their way. Never throws: a failed load is
-   * logged and said in daysError.
+   * Keep one viewport read at a time. A fling queues the latest window, and
+   * the cache still shares any ready pages with keyboard and viewer reads.
    */
-  async function ensureDays(want: string[]) {
-    const s = scope.value
-    if (s.kind === 'search') return // results arrive all at once
-    const waiting = want.flatMap((d) => inflight.get(d) ?? [])
-    const missing = want.filter((d) => !fresh.has(d) && !inflight.has(d)).sort()
-    const [from, to] = [missing[0], missing.at(-1)]
-    if (from !== undefined && to !== undefined) {
-      const current = generation
-      const revision = dayRevision
-      const request: Promise<void> = loadDays(s.view, missing, from, to).finally(() => {
-        for (const d of missing) if (inflight.get(d) === request) inflight.delete(d)
-        // Released before the grid hears of it, so it asks for these days again.
-        if (current === generation && revision !== dayRevision) notifyDays()
-      })
-      missing.forEach((d) => inflight.set(d, request))
-      waiting.push(request)
+  let gridReads: DayRead[] = []
+  const readViewport = coalescedLoad(
+    () => ensureWindows(gridReads.filter((read) => !failedWindows.has(keyOf(read)))),
+    () => undefined,
+  )
+
+  function ensureViewport(want: string[], windows: DayWindow[]) {
+    const reads = new Map<string, DayRead>()
+    for (const day of want) {
+      if (!isPaged(day)) reads.set(day, readFor(day, 0))
     }
+    for (const { day, start, end } of windows) {
+      if (!isPaged(day)) {
+        reads.set(day, readFor(day, 0))
+        continue
+      }
+      for (let i = pageStart(start); i < end; i += DAY_PAGE_SIZE) {
+        const read = { day, start: i }
+        reads.set(keyOf(read), read)
+      }
+    }
+    for (const key of gridKeys) {
+      if (!reads.has(key)) failedWindows.delete(key)
+    }
+    daysError.value = failedWindows.values().next().value ?? ''
+    gridKeys = new Set(reads.keys())
+    gridReads = [...reads.values()]
+    if ([...gridKeys].some((key) => needsWindow(key) && !failedWindows.has(key))) return readViewport()
+    touchWindows(gridKeys)
+    return Promise.resolve()
+  }
+
+  function ensureDays(want: string[]) {
+    return ensureWindows(want.map((day) => readFor(day, 0)))
+  }
+
+  function ensurePosition(day: string, index: number) {
+    return ensureWindows([readFor(day, index)])
+  }
+
+  function touchWindows(keys: Iterable<string>) {
+    for (const key of keys) {
+      const entry = retained.get(key)
+      if (!entry) continue
+      retained.delete(key)
+      retained.set(key, entry)
+    }
+  }
+
+  async function ensureWindows(reads: DayRead[]) {
+    const s = scope.value
+    if (s.kind !== 'timeline') return
+    const wanted = new Map(reads.map((read) => [keyOf(read), read]))
+    touchWindows(wanted.keys())
+    const waiting = new Set<Promise<void>>()
+    const whole = new Map<number, string[]>()
+    for (const [key, { day, start }] of wanted) {
+      const pending = inflight.get(key)
+      if (pending) waiting.add(pending)
+      else if (needsWindow(key)) {
+        if (start !== null) {
+          waiting.add(
+            requestWindows([key], async (signal) => {
+              const page = await engine.timelinePage(day, s.view, start, 0, signal)
+              return () => keepWindow({ day, start }, page.items, page.place)
+            }),
+          )
+        } else {
+          // A contiguous whole-day request must never cross an oversized day.
+          const band = wholeBands.value.get(day) ?? 0
+          let bandDays = whole.get(band)
+          if (!bandDays) whole.set(band, (bandDays = []))
+          bandDays.push(day)
+        }
+      }
+    }
+    for (const days of whole.values()) waiting.add(loadDays(s.view, days.sort()))
     await Promise.all(waiting)
   }
 
-  async function loadDays(view: View, missing: string[], from: string, to: string) {
+  function requestWindows(keys: string[], read: (signal: AbortSignal) => Promise<() => void>) {
     const current = generation
     const revision = dayRevision
-    try {
-      const got = await engine.days(from, to, view, daysAbort.signal)
-      if (current !== generation || revision !== dayRevision) return
-      const next = new Map(days.value)
-      const nextPlaces = new Map(dayPlaces.value)
-      const inSpan = new Set(missing)
-      for (const d of got) {
-        if (!inSpan.has(d.day)) continue // another request owns intervening days
-        next.set(d.day, d.items)
-        if (d.place) nextPlaces.set(d.day, d.place)
-        else nextPlaces.delete(d.day)
-        fresh.add(d.day)
-        inSpan.delete(d.day)
+    const admit = () => current === generation && revision === dayRevision
+    const request = read(daysAbort.signal)
+      .then((apply) => {
+        if (admit()) {
+          apply()
+          publishWindows(keys)
+        }
+      })
+      .catch((e: unknown) => {
+        if (!admit() || isCancelled(e)) return
+        logError(e)
+        const message = errorText(e)
+        for (const key of keys) failedWindows.set(key, message)
+        daysError.value = message
+      })
+      .finally(() => {
+        for (const key of keys) if (inflight.get(key) === request) inflight.delete(key)
+        // Release before the grid asks again about a superseded read.
+        if (current === generation && revision !== dayRevision) notifyDays()
+      })
+    for (const key of keys) inflight.set(key, request)
+    return request
+  }
+
+  function loadDays(view: View, missing: string[]) {
+    const [from, to] = [missing[0], missing.at(-1)]
+    if (from === undefined || to === undefined) return Promise.resolve()
+    return requestWindows(missing, async (signal) => {
+      const got = await engine.days(from, to, view, signal)
+      const found = new Map(got.map((day) => [day.day, day]))
+      return () => {
+        for (const day of missing) {
+          const row = found.get(day)
+          keepWindow({ day, start: null }, row?.items ?? [], row?.place)
+        }
+        // A filter or source edit can remove a selected item while its day remains.
+        for (const target of [selected, viewer]) {
+          const position = target.value
+          if (position && missing.includes(position.day) && !itemAt(position)) target.value = movedOn(position)
+        }
       }
-      for (const d of inSpan) {
-        next.delete(d) // the day emptied (e.g. files deleted)
-        nextPlaces.delete(d)
-        fresh.add(d)
-      }
-      dayPlaces.value = nextPlaces
-      days.value = next
-      daysError.value = ''
-      // A filter edit or source removal can remove the selected item while
-      // leaving its day in place. Do not leave a panel with inactive actions.
-      if (selected.value && missing.includes(selected.value.day) && !itemAt(selected.value))
-        selected.value = movedOn(selected.value)
-      if (viewer.value && missing.includes(viewer.value.day) && !itemAt(viewer.value))
-        viewer.value = movedOn(viewer.value)
-    } catch (e) {
-      if (isCancelled(e)) return
-      logError(e)
-      if (current === generation && revision === dayRevision) daysError.value = errorText(e)
-    }
+    })
+  }
+
+  function focusFresh(position: Sel): boolean {
+    const index = indexOf(position)
+    if (isPaged(position.day) && index < 0) return false
+    return fresh.has(keyOf(readFor(position.day, Math.max(0, index))))
+  }
+
+  function refreshFocus(position: Sel) {
+    const s = scope.value
+    if (s.kind !== 'timeline' || focusFresh(position)) return Promise.resolve()
+    const { day, id } = position
+    if (!isPaged(day)) return ensureDays([day])
+    const key = `${day}:id:${id}`
+    return (
+      inflight.get(key) ??
+      requestWindows([key], async (signal) => {
+        const page = await engine.timelinePage(day, s.view, 0, id, signal)
+        return () => {
+          if (page.start >= 0) keepWindow({ day, start: page.start }, page.items, page.place)
+          else {
+            for (const target of [selected, viewer]) {
+              if (target.value?.day === day && target.value.id === id) target.value = movedOn(target.value)
+            }
+          }
+        }
+      })
+    )
   }
 
   /** Ask again for the days the grid shows, after a load of them failed. */
   function retryDays() {
-    daysError.value = ''
+    clearWindowErrors()
+    for (const position of [selected.value, viewer.value])
+      if (position && isPaged(position.day)) void refreshFocus(position)
     notifyDays()
   }
 
@@ -824,17 +1131,27 @@ export const useLibrary = defineStore('library', () => {
    * changed) is asked for again once.
    */
   async function neighbour(sel: Sel, dir: 1 | -1): Promise<Sel | null> {
-    const list = days.value.get(sel.day) ?? []
-    const i = list.findIndex((x) => x.id === sel.id)
-    const near = i >= 0 ? list[i + dir] : undefined
-    if (near) return { day: sel.day, id: near.id }
+    const current = generation
+    const revision = dayRevision
+    if (isPaged(sel.day) && !focusFresh(sel)) await refreshFocus(sel)
+    if (current !== generation || revision !== dayRevision) return null
+    const i = indexOf(sel)
+    const count = days.value.get(sel.day)?.length ?? bucketCounts.value.get(sel.day) ?? 0
+    const next = i + dir
+    if (i >= 0 && next >= 0 && next < count) {
+      if (isPaged(sel.day)) await ensurePosition(sel.day, next)
+      return current === generation && revision === dayRevision ? selAt(sel.day, next) : null
+    }
     const k = buckets.value.findIndex((b) => b.day === sel.day)
     const nb = buckets.value[k + dir]
     if (k < 0 || !nb) return null
-    for (let tries = 0; tries < 2 && !days.value.has(nb.day); tries++) await ensureDays([nb.day])
-    const next = days.value.get(nb.day)
-    const edge = dir > 0 ? next?.[0] : next?.at(-1)
-    return edge ? { day: nb.day, id: edge.id } : null
+    const index = dir > 0 ? 0 : nb.count - 1
+    for (let tries = 0; tries < 2 && !gridItemAt(nb.day, index); tries++) {
+      await ensurePosition(nb.day, index)
+      if (current !== generation || revision !== dayRevision) return null
+    }
+    const end = dir < 0 ? (days.value.get(nb.day)?.length ?? nb.count) - 1 : 0
+    return selAt(nb.day, end)
   }
 
   /** Show another scope. Searching again with the same words re-runs the search. */
@@ -853,8 +1170,7 @@ export const useLibrary = defineStore('library', () => {
     viewer.value = null
     if (!refreshingSearch) {
       searchInfo.value = null
-      days.value = new Map()
-      dayPlaces.value = new Map()
+      clearGrid()
       buckets.value = []
     }
     fresh.clear()
@@ -997,14 +1313,8 @@ export const useLibrary = defineStore('library', () => {
       .catch(() => undefined)
       .then(async () => {
         await nextTick()
-        while (
-          !disposed &&
-          shown &&
-          scope.value.kind === 'timeline' &&
-          selected.value &&
-          !fresh.has(selected.value.day)
-        ) {
-          await ensureDays([selected.value.day])
+        while (!disposed && shown && scope.value.kind === 'timeline' && selected.value && !focusFresh(selected.value)) {
+          await refreshFocus(selected.value)
           if (daysError.value) throw new Error(daysError.value)
           await nextTick()
         }
@@ -1113,6 +1423,8 @@ export const useLibrary = defineStore('library', () => {
     inTrash,
     trashCount,
     itemAt,
+    gridItemAt,
+    findLoaded,
     indexOf,
     selAt,
     init,
@@ -1121,6 +1433,11 @@ export const useLibrary = defineStore('library', () => {
     refreshVisibility,
     needsDays,
     ensureDays,
+    ensurePosition,
+    ensureViewport,
+    isPaged,
+    readDaySelection,
+    selectedDayCount,
     retryDays,
     neighbour,
     setScope,
@@ -1191,7 +1508,7 @@ export function libraryViewerSource(lib: Library): ViewerSource {
       const day = lib.buckets[0]?.day
       const from = lib.viewer
       if (!day || !from) return
-      await lib.ensureDays([day])
+      await lib.ensurePosition(day, 0)
       if (lib.viewer === from) lib.viewer = lib.selAt(day, 0)
     },
     async window() {
@@ -1215,12 +1532,8 @@ export function libraryViewerSource(lib: Library): ViewerSource {
       return [...before, ...(current ? [current] : []), ...after]
     },
     jump(id) {
-      for (const [day, items] of lib.days) {
-        if (items.some((item) => item.id === id)) {
-          lib.viewer = { day, id }
-          return
-        }
-      }
+      const position = lib.findLoaded((item) => item.id === id)
+      if (position) lib.viewer = position
     },
     get id() {
       return lib.viewer?.id ?? null

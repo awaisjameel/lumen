@@ -158,6 +158,14 @@ expose retry and never restore old metadata. Place links use the existing place 
 
 **Visibility.** One rule feeds grids, search, counts, covers, media URLs and the video server, so a blocked item disappears everywhere at once. Blocked media is served only while the PIN-protected Blocked settings are open.
 
+The timeline lays out every day from its count. The grid reads ordinary days
+together and asks for aligned pages when a large day reaches the viewport.
+Both use the same visible ordering, including the Trash's local calendar.
+One bounded cache retains recent rows and the current selection and viewer
+positions. The viewer can locate a photo by ID when a revision changes its
+page. Selecting a large day asks for the visible IDs without loading its grid
+rows, and privacy changes retire pending reads and clear cached rows at once.
+
 Notifications sit above the work area and below portalled dialogs, using the
 shared layer tokens. Escape in a portalled overlay preserves its underlying
 recovery notices. Interactive work uses explicit work progress; its toast timer

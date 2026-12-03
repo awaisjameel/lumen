@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"lumen/internal/core"
 )
@@ -14,15 +15,25 @@ var ErrSelectionChanged = errors.New("the selection changed; select the results 
 
 // Selection resolves stable visible IDs and their membership revision.
 func (s *Store) Selection(ctx context.Context, view core.View, ids []int64, search bool) (core.Selection, error) {
-	return s.resolveSelection(ctx, view, ids, search, nil)
+	return s.resolveSelection(ctx, view, ids, search, nil, nil)
 }
 
 // SelectionRange resolves the inclusive range between two visible timeline assets.
 func (s *Store) SelectionRange(ctx context.Context, view core.View, from, to int64) (core.Selection, error) {
-	return s.resolveSelection(ctx, view, nil, false, &[2]int64{from, to})
+	return s.resolveSelection(ctx, view, nil, false, nil, &[2]int64{from, to})
 }
 
-func (s *Store) resolveSelection(ctx context.Context, view core.View, ids []int64, search bool, endpoints *[2]int64) (core.Selection, error) {
+// SelectionDay resolves only the IDs from one calendar day of the view.
+func (s *Store) SelectionDay(ctx context.Context, view core.View, day string) (core.Selection, error) {
+	when, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return core.Selection{}, err
+	}
+	bounds := s.dayBounds(view, when, when)
+	return s.resolveSelection(ctx, view, nil, false, &bounds, nil)
+}
+
+func (s *Store) resolveSelection(ctx context.Context, view core.View, ids []int64, search bool, day *dayBoundaries, endpoints *[2]int64) (core.Selection, error) {
 	var before int64
 	if err := s.r.QueryRowContext(ctx, selectionRevisionSQL).Scan(&before); err != nil {
 		return core.Selection{}, err
@@ -36,6 +47,10 @@ func (s *Store) resolveSelection(ctx context.Context, view core.View, ids []int6
 		return core.Selection{}, err
 	}
 	order := viewOrder(view)
+	if day != nil {
+		where += " AND " + day.sql
+		args = append(args, day.start, day.end)
+	}
 	if search {
 		data, err := json.Marshal(ids)
 		if err != nil {

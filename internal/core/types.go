@@ -718,6 +718,17 @@ type DayItems struct {
 	Place string     `json:"place,omitempty"` // where most of the day's items were taken; "" if nowhere known or its name is blocked
 }
 
+// DayPageSize bounds the number of grid items materialised for a large day.
+const DayPageSize = 128
+
+// DayPage is a window into one day's grid order. Start is -1 if the requested
+// anchor no longer belongs to this day. Place is populated for the first page.
+type DayPage struct {
+	Start int        `json:"start"`
+	Items []GridItem `json:"items"`
+	Place string     `json:"place,omitempty"`
+}
+
 // AssetDetail is everything the details panel shows.
 type AssetDetail struct {
 	// OriginalDate and OriginalLocation are present only while corrected.

@@ -61,6 +61,10 @@ export const SUITES = {
     port: 9427,
     about: 'covered media across pages and PIN relocking, timeline Shift ranges, and batch Undo',
   },
+  'timeline-pages': {
+    port: 9430,
+    about: 'large-day paging, keyboard and viewer order, selection and blocking during scroll',
+  },
   'undo-recovery': {
     port: 9418,
     about: 'partial album inverses, failed-only retry, correction provenance, privacy, deleted identities and restart',
@@ -187,8 +191,8 @@ export function suite(name) {
   /** Only cancelled reads are normal globally; fault suites identify their own refusals. */
   const watch = (page, options = {}) => diagnostics.watch(page, {
     ...options,
-    expected: row => (row.kind === 'response' && row.status === 422 && row.errorKind === 'RuntimeError' &&
-      row.message === 'context canceled' && cancellableReads.has(row.method)) || !!options.expected?.(row),
+    expected: (row, args) => (row.kind === 'response' && row.status === 422 && row.errorKind === 'RuntimeError' &&
+      row.message === 'context canceled' && cancellableReads.has(row.method)) || !!options.expected?.(row, args),
   })
   const appErrors = diagnostics.unexpected
   /** Writes report.json and sets the exit code. */
