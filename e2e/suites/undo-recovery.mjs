@@ -31,8 +31,14 @@ const reads = new Map([
 // refused as not found, which DetailsPanel shows as the photo being unavailable.
 // The picker phase meets that race by timing; the deleted-album phase forces it.
 const inspectionRefusals = new Set(['multi-album picker partial Undo', 'deleted album identity and failed-item recovery'])
+const selfCoveringPlace = 'self-covering place correction'
 function watch(page) {
-  s.watch(page, { context: () => phase, expected: row => row.kind === 'response' && inspectionRefusals.has(row.context) && row.method === 'Inspect' && row.code === 'not_found' })
+  s.watch(page, {
+    context: () => phase,
+    expected: row => row.kind === 'response' && row.status === 422 && row.code === 'not_found' &&
+      ((row.method === 'Inspect' && inspectionRefusals.has(row.context)) ||
+        (row.method === 'Asset' && row.context === selfCoveringPlace)),
+  })
   page.on('pageerror', (error) => console.log(`PAGE ERROR ${error.stack ?? error}`))
   page.on('console', (message) => {
     if (message.type() === 'error') {
@@ -230,7 +236,7 @@ try {
     !trace.calls.some((row) => row.write), trace.summary())
   await dismissNotices(page)
 
-  phase = 'self-covering place correction'
+  phase = selfCoveringPlace
   const city = (await lib(page, 'FindCities', 'Karachi', 5))[0]
   s.must('the offline atlas supplies the place fixture', !!city, city)
   await lib(page, 'SetLocation', [third], city.lat, city.lon)
@@ -243,6 +249,10 @@ try {
   const placeUndo = await notice(page)
   await until(async () => (await lib(page, 'Counts')).photos === 1, 'place correction did not apply coverage')
   await until(() => page.evaluate((id) => !document.getElementById(`cell-${id}`), first), 'covered photo remained visible')
+  // The inspector can ask for its previous selection during this transition.
+  // Exercise the same refusal even when that background read finishes early.
+  const refused = await lib(page, 'Asset', first).then(() => '', error => String(error))
+  s.must('the self-covering correction refuses the original photo details', refused.includes('"code":"not_found"'), refused)
   await selectPhoto(page, second)
   trace.reset()
   await button(page, 'Undo', root(placeUndo))
@@ -253,6 +263,10 @@ try {
     location.lon === null && !location.originalLocation && (await lib(page, 'Counts')).photos === 2, location)
   s.check('self-covering place Undo uses the opaque original target', trace.calls.some((row) => row.name === 'RestoreLocation' &&
     row.ids[0] === first) && !trace.calls.some((row) => row.name === 'Asset' && row.ids[0] === first), trace.summary())
+  await Promise.allSettled(diagnostics)
+  const placeRefusals = refusedReads.filter(row => row.phase === selfCoveringPlace && row.read === 'Asset')
+  s.check('only the newly covered photo details were refused', placeRefusals.length > 0 &&
+    placeRefusals.every(row => row.id === first && row.status === 422), placeRefusals)
   await unblock(page, placeBlock)
   await dismissNotices(page)
 
