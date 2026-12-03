@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"reflect"
 	"slices"
 )
 
@@ -99,16 +100,13 @@ func readPNG(ctx context.Context, path string, conversion bool) (pngRepresentati
 	return result, err
 }
 
-func verifyPNG(ctx context.Context, source, candidate string, conversion bool) error {
-	a, err := readPNG(ctx, source, conversion)
-	if err != nil {
-		return err
-	}
+func (a pngRepresentation) verify(ctx context.Context, candidate string, conversion bool) error {
 	b, err := readPNG(ctx, candidate, false)
 	if err != nil {
 		return err
 	}
-	if a.image.Bounds() != b.image.Bounds() {
+	bounds := a.image.Bounds()
+	if bounds != b.image.Bounds() {
 		return ErrPreservation
 	}
 	if !conversion && (!bytes.Equal(a.header, b.header) || !equalChunks(a.metadata, b.metadata) || !slices.Equal(a.positions, b.positions)) {
@@ -126,11 +124,27 @@ func verifyPNG(ctx context.Context, source, candidate string, conversion bool) e
 			}
 		}
 	}
-	for y := a.image.Bounds().Min.Y; y < a.image.Bounds().Max.Y; y++ {
+	// Equal decoded rows of the same direct colour representation prove
+	// sample equality without boxing each pixel in a colour interface.
+	var left, right []byte
+	var stride int
+	if reflect.TypeOf(a.image) == reflect.TypeOf(b.image) {
+		var otherStride int
+		left, stride = directPixels(a.image)
+		right, otherStride = directPixels(b.image)
+		if stride != otherStride {
+			left = nil
+		}
+	}
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		for x := a.image.Bounds().Min.X; x < a.image.Bounds().Max.X; x++ {
+		at := (y - bounds.Min.Y) * stride
+		if left != nil && bytes.Equal(left[at:at+stride], right[at:at+stride]) {
+			continue
+		}
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			// NRGBA64 keeps RGB under zero alpha, at original precision.
 			if nativeSample(a.image.At(x, y)) != nativeSample(b.image.At(x, y)) {
 				return ErrPreservation
@@ -138,6 +152,27 @@ func verifyPNG(ctx context.Context, source, candidate string, conversion bool) e
 		}
 	}
 	return nil
+}
+
+// PNG decoding produces whole images. Indexed pixels still need the palette
+// lookup, since an equal index alone says nothing about the colour.
+func directPixels(im image.Image) (pixels []byte, stride int) {
+	switch p := im.(type) {
+	case *image.RGBA:
+		return p.Pix, p.Stride
+	case *image.RGBA64:
+		return p.Pix, p.Stride
+	case *image.NRGBA:
+		return p.Pix, p.Stride
+	case *image.NRGBA64:
+		return p.Pix, p.Stride
+	case *image.Gray:
+		return p.Pix, p.Stride
+	case *image.Gray16:
+		return p.Pix, p.Stride
+	default:
+		return nil, 0
+	}
 }
 
 func standardSRGBChunk(chunk []byte) bool {

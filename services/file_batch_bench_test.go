@@ -1,0 +1,238 @@
+//go:build windows
+
+package services
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"lumen/internal/compress"
+	"lumen/internal/core"
+	"lumen/internal/fileops"
+	"lumen/internal/store"
+)
+
+// BenchmarkFileBatches measures the real planners, journals and filesystem
+// runners on scratch files. TMP and TEMP choose the drive for the fixture.
+func BenchmarkFileBatches(b *testing.B) {
+	b.Run("export", func(b *testing.B) {
+		const files = 384
+		data := bytes.Repeat([]byte("original media"), (64<<10)/14)
+		var planning, running time.Duration
+		for b.Loop() {
+			b.StopTimer()
+			st, source, ids := fileBatchFixture(b, files, ".jpg", data, true)
+			service := NewLibraryService(st, nil, nil, nil)
+			b.Cleanup(func() { benchCheck(b, service.ServiceShutdown()) })
+			destination := filepath.Join(filepath.Dir(source), "exports")
+			benchCheck(b, os.Mkdir(destination, 0o700))
+			b.StartTimer()
+			start := time.Now()
+			plan, err := service.PlanExport(b.Context(), ids, destination, core.ExportOptions{Format: core.ExportOriginal})
+			planning += time.Since(start)
+			benchCheck(b, err)
+			start = time.Now()
+			done, err := service.RunExport(b.Context(), plan[0].Batch)
+			running += time.Since(start)
+			benchCheck(b, err)
+			if len(done) != files {
+				b.Fatalf("export outcomes: %d", len(done))
+			}
+			for _, row := range done {
+				if row.State != core.ExportDone {
+					b.Fatalf("export failed: %s", row.Error)
+				}
+			}
+		}
+		reportBatchPhase(b, "plan", planning)
+		reportBatchPhase(b, "copy-and-publish", running)
+		b.SetBytes(int64(files * len(data)))
+	})
+	b.Run("organise", func(b *testing.B) {
+		const files = 320
+		var planning, moving, undoing time.Duration
+		for b.Loop() {
+			b.StopTimer()
+			st, _, _ := fileBatchFixture(b, files, ".jpg", []byte("original media"), false)
+			service := NewLibraryService(st, nil, nil, nil)
+			runner := fileops.Runner{Store: st}
+			b.StartTimer()
+			start := time.Now()
+			plan, err := service.PlanOrganise(b.Context(), "{Year}/{Name}", 0)
+			planning += time.Since(start)
+			benchCheck(b, err)
+			start = time.Now()
+			benchCheck(b, runner.Run(b.Context(), plan.RunID))
+			moving += time.Since(start)
+			start = time.Now()
+			benchCheck(b, runner.Undo(b.Context(), plan.RunID))
+			undoing += time.Since(start)
+			counts, err := st.OrganiseCounts(b.Context(), plan.RunID)
+			benchCheck(b, err)
+			if counts[core.MoveUndone] != files {
+				b.Fatalf("Undo outcomes: %+v", counts)
+			}
+		}
+		reportBatchPhase(b, "plan", planning)
+		reportBatchPhase(b, "move", moving)
+		reportBatchPhase(b, "undo", undoing)
+	})
+	b.Run("compression", func(b *testing.B) {
+		const files = 12
+		codec, raw := pngBatchFixture(b)
+		var planning, analysing, committing time.Duration
+		var candidates int64
+		for b.Loop() {
+			b.StopTimer()
+			st, source, ids := fileBatchFixture(b, files, ".png", raw, false)
+			coordinator := compress.Coordinator{Store: st, Root: filepath.Join(filepath.Dir(source), "candidates"), Codec: codec}
+			input := make([]core.CompressionInput, len(ids))
+			for i, id := range ids {
+				input[i].AssetID = id
+			}
+			b.StartTimer()
+			start := time.Now()
+			run, err := coordinator.Plan(b.Context(), input, "", core.DefaultCompressionOptions())
+			planning += time.Since(start)
+			benchCheck(b, err)
+			start = time.Now()
+			benchCheck(b, coordinator.Analyse(b.Context(), run))
+			analysing += time.Since(start)
+			b.StopTimer()
+			rows, err := st.CompressionJobs(b.Context(), run)
+			benchCheck(b, err)
+			selected := make([]int64, 0, len(rows))
+			for _, row := range rows {
+				if row.State != core.CompressionReady {
+					b.Fatalf("candidate: %s (%s)", row.State, row.Reason)
+				}
+				selected = append(selected, row.ID)
+				candidates += row.Size + row.OutputSize
+			}
+			b.StartTimer()
+			start = time.Now()
+			benchCheck(b, coordinator.Commit(b.Context(), run, selected))
+			committing += time.Since(start)
+			rows, err = st.CompressionJobs(b.Context(), run)
+			benchCheck(b, err)
+			for _, row := range rows {
+				if row.State != core.CompressionDone {
+					b.Fatalf("publication: %s (%s)", row.State, row.Reason)
+				}
+			}
+		}
+		reportBatchPhase(b, "plan", planning)
+		reportBatchPhase(b, "encode-and-verify", analysing)
+		reportBatchPhase(b, "publish", committing)
+		b.ReportMetric(float64(candidates)/float64(b.N), "review-bytes")
+		b.SetBytes(int64(files * len(raw)))
+	})
+	b.Run("png-codec", func(b *testing.B) {
+		codec, raw := pngBatchFixture(b)
+		dir := b.TempDir()
+		source := filepath.Join(dir, "source.png")
+		benchCheck(b, os.WriteFile(source, raw, 0o600))
+		options := core.DefaultCompressionOptions()
+		options.Effort = core.CompressFast
+		var encoding, verifying time.Duration
+		for b.Loop() {
+			b.StopTimer()
+			work := b.TempDir()
+			b.StartTimer()
+			start := time.Now()
+			var verifyStart time.Time
+			_, _, _, err := codec.Encode(b.Context(), source, work, options, func() error {
+				verifyStart = time.Now()
+				return nil
+			})
+			benchCheck(b, err)
+			encoding += verifyStart.Sub(start)
+			verifying += time.Since(verifyStart)
+		}
+		reportBatchPhase(b, "encode", encoding)
+		reportBatchPhase(b, "verify", verifying)
+	})
+	b.Run("settled-compression-journal", func(b *testing.B) {
+		st, source, ids := fileBatchFixture(b, 1, ".png", nil, false)
+		jobs := make([]core.CompressionJob, core.CompressionMaxInputs)
+		for i := range jobs {
+			jobs[i] = core.CompressionJob{AssetID: ids[0], From: filepath.Join(source, fmt.Sprintf("%05d.png", i)), State: core.CompressionSkipped}
+		}
+		run, err := st.SaveCompressionPlan(b.Context(), core.DefaultCompressionOptions(), jobs)
+		benchCheck(b, err)
+		coordinator := compress.Coordinator{Store: st}
+		for b.Loop() {
+			benchCheck(b, coordinator.Analyse(b.Context(), run))
+		}
+	})
+}
+
+func pngBatchFixture(b *testing.B) (codec compress.Codec, pngBytes []byte) {
+	b.Helper()
+	runtime, err := filepath.Abs(filepath.Join("..", "deps", "runtime"))
+	benchCheck(b, err)
+	codec = compress.Codec{Runtime: runtime}
+	if !codec.Available(b.Context()) {
+		b.Skip("the bundled compression tools are unavailable")
+	}
+	pixels := image.NewNRGBA(image.Rect(0, 0, 512, 512))
+	for y := range 512 {
+		for x := range 512 {
+			pixels.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: 91, A: 255})
+		}
+	}
+	var raw bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.NoCompression}
+	benchCheck(b, encoder.Encode(&raw, pixels))
+	return codec, raw.Bytes()
+}
+
+func fileBatchFixture(b *testing.B, n int, extension string, data []byte, repeatedName bool) (st *store.Store, photos string, ids []int64) {
+	b.Helper()
+	dir := b.TempDir()
+	photos = filepath.Join(dir, "photos")
+	benchCheck(b, os.Mkdir(photos, 0o700))
+	st, err := store.Open(filepath.Join(dir, "library.db"))
+	benchCheck(b, err)
+	b.Cleanup(func() { benchCheck(b, st.Close()) })
+	source, err := st.AddSource(b.Context(), photos)
+	benchCheck(b, err)
+	items := make([]store.IngestItem, n)
+	ids = make([]int64, n)
+	for i := range n {
+		path := filepath.Join(photos, fmt.Sprintf("%04d%s", i, extension))
+		if repeatedName {
+			folder := filepath.Join(photos, fmt.Sprintf("%04d", i))
+			benchCheck(b, os.Mkdir(folder, 0o700))
+			path = filepath.Join(folder, "photo"+extension)
+		}
+		benchCheck(b, os.WriteFile(path, data, 0o600))
+		info, err := os.Stat(path)
+		benchCheck(b, err)
+		items[i] = store.IngestItem{SourceID: source.ID, Path: path, Hash: []byte(path), Size: info.Size(), MTime: info.ModTime().UnixNano(),
+			Kind: core.KindPhoto, Ext: extension, TakenAt: 1_700_000_000, DateFrom: core.DateFromFile}
+		ids[i] = int64(i + 1)
+	}
+	_, err = st.Ingest(b.Context(), items)
+	benchCheck(b, err)
+	return st, photos, ids
+}
+
+func reportBatchPhase(b *testing.B, name string, elapsed time.Duration) {
+	b.Helper()
+	b.ReportMetric(float64(elapsed)/float64(b.N)/float64(time.Millisecond), "ms/"+name)
+}
+
+func benchCheck(b *testing.B, err error) {
+	b.Helper()
+	if err != nil {
+		b.Fatal(err)
+	}
+}

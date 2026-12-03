@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"iter"
 	"strconv"
 
 	"lumen/internal/core"
@@ -74,22 +75,74 @@ func (s *Store) VisibleExportJobs(ctx context.Context, batch int64) ([]core.Expo
 }
 
 func (s *Store) exportJobs(ctx context.Context, batch int64, visibleOnly bool) ([]core.ExportJob, error) {
-	where := ""
+	where := " WHERE batch = ?"
+	args := []any{batch}
+	if batch == 0 {
+		where, args = " WHERE 1", nil
+	}
 	order := " ORDER BY id"
 	if visibleOnly {
-		where = " AND asset_id IN (SELECT id FROM assets WHERE " + visible + ")"
+		where += " AND asset_id IN (SELECT id FROM assets WHERE " + visible + ")"
 	}
 	if visibleOnly && batch == 0 {
 		order = " ORDER BY id DESC LIMIT " + strconv.Itoa(exportHistory)
 	}
-	return queryAll(ctx, s.r, func(r *sql.Rows) (j core.ExportJob, err error) {
-		var options string
-		err = r.Scan(&j.ID, &j.Batch, &j.AssetID, &j.From, &j.To, &j.Size, &j.MTime, &j.State, &j.Error, &j.Temp, &j.Digest, &options)
-		if err == nil {
-			err = json.Unmarshal([]byte(options), &j.Options)
+	return queryAll(ctx, s.r, scanExportJob, exportSelect+where+order, args...)
+}
+
+const exportSelect = "SELECT id, batch, asset_id, from_path, to_path, size, mtime, state, error, temp, digest, options FROM export_jobs"
+
+func scanExportJob(r *sql.Rows) (j core.ExportJob, err error) {
+	var options string
+	err = r.Scan(&j.ID, &j.Batch, &j.AssetID, &j.From, &j.To, &j.Size, &j.MTime, &j.State, &j.Error, &j.Temp, &j.Digest, &options)
+	if err == nil {
+		err = json.Unmarshal([]byte(options), &j.Options)
+	}
+	return j, err
+}
+
+// RequireExportBatch also accepts a batch that has already settled.
+func (s *Store) RequireExportBatch(ctx context.Context, batch int64) error {
+	var exists bool
+	if err := s.r.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM export_jobs WHERE batch = ?)", batch).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// PendingExports reads the rows a run or retry can still act on.
+func (s *Store) PendingExports(ctx context.Context, batch int64) iter.Seq2[core.ExportJob, error] {
+	return journalEntries(int64(0), func(j core.ExportJob) int64 { return j.ID }, func(after int64) ([]core.ExportJob, error) {
+		return queryAll(ctx, s.r, scanExportJob, exportSelect+" WHERE batch = ? AND id > ? AND state IN (?, ?, ?) ORDER BY id LIMIT ?",
+			batch, after, core.ExportPlanned, core.ExportFailed, core.ExportCancelled, journalPageSize)
+	})
+}
+
+// InterruptedExports reads only rows that can still own an interrupted copy.
+func (s *Store) InterruptedExports(ctx context.Context, batch int64) iter.Seq2[core.ExportJob, error] {
+	where := " WHERE id > ? AND state IN (?, ?) ORDER BY id LIMIT ?"
+	if batch != 0 {
+		where = " WHERE batch = ? AND id > ? AND state IN (?, ?) ORDER BY id LIMIT ?"
+	}
+	return journalEntries(int64(0), func(j core.ExportJob) int64 { return j.ID }, func(after int64) ([]core.ExportJob, error) {
+		args := []any{after, core.ExportWriting, core.ExportReady, journalPageSize}
+		if batch != 0 {
+			args = append([]any{batch}, args...)
 		}
-		return j, err
-	}, "SELECT id, batch, asset_id, from_path, to_path, size, mtime, state, error, temp, digest, options FROM export_jobs WHERE (? = 0 OR batch = ?)"+where+order, batch, batch)
+		return queryAll(ctx, s.r, scanExportJob, exportSelect+where, args...)
+	})
+}
+
+// CancelRemainingExports settles the rest of a batch without touching earlier
+// outcomes or rows that still own a copy requiring recovery.
+func (s *Store) CancelRemainingExports(ctx context.Context, batch, from int64) error {
+	_, err := s.w.ExecContext(ctx, `UPDATE export_jobs SET state = ?, error = '', temp = '', digest = ''
+		WHERE batch = ? AND id >= ? AND state IN (?, ?, ?)`,
+		core.ExportCancelled, batch, from, core.ExportPlanned, core.ExportFailed, core.ExportCancelled)
+	return err
 }
 
 // ExportAllowed revalidates visibility and destination blocks at publication.

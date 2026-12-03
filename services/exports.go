@@ -1,11 +1,11 @@
 package services
 
 import (
-	"bytes"
 	"context"
 	"image"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,8 +35,8 @@ func (s *LibraryService) PlanExport(ctx context.Context, ids []int64, directory 
 	rendered := options.Format != core.ExportOriginal
 	options.Side = min(max(media.RenderSideMin, options.Side), media.RenderSide)
 	options.Quality = min(max(1, options.Quality), 100)
-	jobs := []core.ExportJob{}
-	destinations := make(map[string]bool, len(ids))
+	jobs := make([]core.ExportJob, 0, len(ids))
+	destinations := fileops.NewCopyNames(nil)
 	for _, id := range ids {
 		f, err := s.store.AssetFile(ctx, id, false)
 		if err != nil {
@@ -69,14 +69,13 @@ func (s *LibraryService) PlanExport(ctx context.Context, ids []int64, directory 
 		}
 		// A name another selected file or the folder already has takes the
 		// planner's " (2)", so one shared name never refuses the whole batch.
-		to, err := fileops.FreeName(ctx, directory, name, destinations)
+		to, err := destinations.Take(ctx, directory, name)
 		if err != nil {
 			return nil, err
 		}
 		if err := s.store.ExportAllowed(ctx, id, to); err != nil {
 			return nil, err
 		}
-		destinations[core.Fold(to)] = true
 		jobs = append(jobs, core.ExportJob{AssetID: id, From: path, To: to, Size: fi.Size(), MTime: fi.ModTime().UnixNano(), Options: options})
 	}
 	batch, err := s.store.SaveExportPlan(ctx, jobs)
@@ -114,7 +113,7 @@ func (s *LibraryService) RunExport(ctx context.Context, batch int64) ([]core.Exp
 	}
 	defer unhold()
 	runner := s.exportRunner()
-	if err := runner.Recover(ctx); err != nil {
+	if err := runner.Recover(ctx, batch); err != nil {
 		return nil, err
 	}
 	if err := runner.Run(ctx, batch); err != nil {
@@ -136,13 +135,13 @@ func (s *LibraryService) CancelExport(batch int64) {
 	}
 }
 
-func (s *LibraryService) exportPixels(ctx context.Context, job core.ExportJob) ([]byte, error) {
+func (s *LibraryService) exportPixels(ctx context.Context, job core.ExportJob, out io.Writer) error {
 	if s.media == nil {
-		return nil, media.ErrUnsupported
+		return media.ErrUnsupported
 	}
 	f, err := s.store.AssetFile(ctx, job.AssetID, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// The pixels are encoded once, after any adjustment: every further JPEG
 	// generation would lose detail the chosen quality did not ask to lose.
@@ -150,35 +149,33 @@ func (s *LibraryService) exportPixels(ctx context.Context, job core.ExportJob) (
 	if f.Kind == core.KindVideo {
 		frame, err := s.media.Decoder.FrameAt(ctx, job.From, job.Options.Frame, job.Options.Side)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		im = frame.RGBA()
 	} else {
 		path, _, err := s.media.RenderFile(ctx, job.AssetID, job.From, f.Orientation, job.Options.Side)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		data, err := os.ReadFile(path)
+		copyFile, err := core.OpenShared(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		im, err = jpeg.Decode(bytes.NewReader(data))
+		im, err = jpeg.Decode(copyFile)
+		_ = copyFile.Close()
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if job.Options.Adjust {
 		a, err := s.store.Adjustment(ctx, job.AssetID, false)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		im = media.Adjust(im, a)
 	}
-	var out bytes.Buffer
 	if job.Options.Format == core.ExportPNG {
-		err = png.Encode(&out, im)
-	} else {
-		err = jpeg.Encode(&out, im, &jpeg.Options{Quality: job.Options.Quality})
+		return png.Encode(out, im)
 	}
-	return out.Bytes(), err
+	return jpeg.Encode(out, im, &jpeg.Options{Quality: job.Options.Quality})
 }

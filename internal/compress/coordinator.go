@@ -36,7 +36,7 @@ func (c *Coordinator) Plan(ctx context.Context, inputs []core.CompressionInput, 
 		return 0, ErrPlan
 	}
 	jobs := make([]core.CompressionJob, 0, len(inputs))
-	reserved := make(map[string]bool)
+	names := fileops.NewCopyNames(c.Store.KnownDestination)
 	for _, input := range inputs {
 		f, err := c.Store.AssetFile(ctx, input.AssetID, false)
 		if err != nil {
@@ -57,10 +57,9 @@ func (c *Coordinator) Plan(ctx context.Context, inputs []core.CompressionInput, 
 		if path == "" {
 			path = f.Paths[0]
 		}
-		if !slices.Contains(f.Paths, path) || reserved[core.Fold(path)] {
+		if !slices.Contains(f.Paths, path) || !names.Reserve(path) {
 			return 0, ErrPlan
 		}
-		reserved[core.Fold(path)] = true
 		j := core.CompressionJob{AssetID: input.AssetID, From: path, Copies: len(f.Paths), State: core.CompressionPlanned}
 		dir := directory
 		if dir == "" {
@@ -71,11 +70,10 @@ func (c *Coordinator) Plan(ctx context.Context, inputs []core.CompressionInput, 
 			ext = ".jxl"
 		}
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)) + "-compressed" + ext
-		j.To, err = c.freeName(ctx, dir, name, reserved)
+		j.To, err = names.Take(ctx, dir, name)
 		if err != nil {
 			return 0, err
 		}
-		reserved[core.Fold(j.To)] = true
 		if err := c.Store.ExportAllowed(ctx, input.AssetID, j.To); err != nil {
 			return 0, err
 		}
@@ -102,30 +100,18 @@ func (c *Coordinator) Analyse(ctx context.Context, runID int64) error {
 	if err != nil {
 		return err
 	}
-	jobs, err := c.Store.CompressionJobs(ctx, runID)
-	if err != nil {
-		return err
-	}
-	for _, job := range jobs {
-		if err := ctx.Err(); err != nil {
+	for job, err := range c.Store.CompressionAnalysisJobs(ctx, runID) {
+		if err != nil {
 			return err
 		}
-		if job.State != core.CompressionPlanned && job.State != core.CompressionFailed && job.State != core.CompressionCancelled {
-			continue
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := c.analyseOne(ctx, job, run.Options); err != nil {
 			return err
 		}
 	}
-	current, err := c.Store.CompressionJobs(ctx, runID)
-	if err != nil {
-		return err
-	}
-	state := core.CompressionDone
-	if slices.ContainsFunc(current, func(j core.CompressionJob) bool { return j.State == core.CompressionReady }) {
-		state = core.CompressionReady
-	}
-	return c.Store.SetCompressionRun(ctx, runID, state)
+	return c.Store.FinishCompressionAnalysis(ctx, runID)
 }
 
 func (c *Coordinator) analyseOne(ctx context.Context, j core.CompressionJob, options core.CompressionOptions) error {
@@ -245,10 +231,7 @@ func (c *Coordinator) encodeOne(ctx context.Context, j *core.CompressionJob, opt
 	if !info.Mode().IsRegular() || info.Size() != j.Size || info.ModTime().UnixNano() != j.MTime {
 		return fileops.ErrSourceChanged
 	}
-	if err := snapshot(ctx, in, source); err != nil {
-		return err
-	}
-	j.Digest, _, err = fileops.FileDigest(ctx, source)
+	j.Digest, _, err = snapshot(ctx, in, source)
 	if err != nil {
 		return err
 	}
@@ -262,10 +245,7 @@ func (c *Coordinator) encodeOne(ctx context.Context, j *core.CompressionJob, opt
 			return ErrUnsupported
 		}
 		path := filepath.Join(dir, "sidecar.xmp")
-		if err := snapshot(ctx, side, path); err != nil {
-			return err
-		}
-		j.SidecarDigest, j.SidecarSize, err = fileops.FileDigest(ctx, path)
+		j.SidecarDigest, j.SidecarSize, err = snapshot(ctx, side, path)
 		if err != nil {
 			return err
 		}
@@ -339,7 +319,8 @@ func (c *Coordinator) RestorePlan(ctx context.Context, runID, jobID int64, direc
 	if !filepath.IsAbs(directory) {
 		return 0, ErrPlan
 	}
-	to, err := c.freeName(ctx, directory, strings.TrimSuffix(filepath.Base(old.From), filepath.Ext(old.From))+"-restored"+filepath.Ext(old.From), make(map[string]bool))
+	names := fileops.NewCopyNames(c.Store.KnownDestination)
+	to, err := names.Take(ctx, directory, strings.TrimSuffix(filepath.Base(old.From), filepath.Ext(old.From))+"-restored"+filepath.Ext(old.From))
 	if err != nil {
 		return 0, err
 	}
@@ -355,79 +336,36 @@ func (c *Coordinator) RestorePlan(ctx context.Context, runID, jobID int64, direc
 	return c.Store.SaveCompressionPlan(ctx, options, []core.CompressionJob{{AssetID: assetID, From: old.To, To: to, Copies: 1, Size: size, MTime: info.ModTime().UnixNano(), State: core.CompressionPlanned, RestoreDigest: old.Digest, RestoreSize: old.Size}})
 }
 
-func (c *Coordinator) freeName(ctx context.Context, dir, name string, reserved map[string]bool) (string, error) {
-	// Missing indexed copies still own their path; a new result must not
-	// reconnect unrelated content to their annotations on the next scan.
-	for range 10000 {
-		path, err := fileops.FreeName(ctx, dir, name, reserved)
-		if err != nil {
-			return "", err
-		}
-		known, err := c.Store.KnownDestinations(ctx, []string{path})
-		if err != nil {
-			return "", err
-		}
-		if !known[core.Fold(path)] {
-			return path, nil
-		}
-		reserved[core.Fold(path)] = true
-	}
-	return "", fileops.ErrExists
-}
-
-func snapshot(ctx context.Context, in io.Reader, path string) error {
+func snapshot(ctx context.Context, in io.Reader, path string) (digest string, size int64, err error) {
 	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return "", 0, err
 	}
 	defer func() { _ = out.Close() }()
-	buf := make([]byte, 64<<10)
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, err := in.Read(buf)
-		if n > 0 {
-			if _, err := out.Write(buf[:n]); err != nil {
-				return err
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			return out.Sync()
-		}
-		if err != nil {
-			return err
-		}
+	digest, size, err = core.CopyDigest(ctx, out, in)
+	if err != nil {
+		return "", size, err
 	}
+	if err := out.Sync(); err != nil {
+		return "", size, err
+	}
+	return digest, size, out.Close()
 }
 
 // Commit publishes only selected ready rows. Source changes require a new review.
 func (c *Coordinator) Commit(ctx context.Context, runID int64, ids []int64) error {
-	jobs, err := c.Store.CompressionJobs(ctx, runID)
+	if len(ids) == 0 || len(ids) > core.CompressionMaxInputs {
+		return ErrPlan
+	}
+	jobs, err := c.Store.ReadyCompressionJobs(ctx, runID, ids)
 	if err != nil {
 		return err
 	}
-	if len(ids) == 0 {
+	if len(jobs) != len(ids) {
 		return ErrPlan
-	}
-	seen := make(map[int64]bool)
-	ready := make(map[int64]bool, len(jobs))
-	for _, job := range jobs {
-		if job.State == core.CompressionReady {
-			ready[job.ID] = true
-		}
-	}
-	for _, id := range ids {
-		if seen[id] || !ready[id] {
-			return ErrPlan
-		}
-		seen[id] = true
 	}
 	publisher := fileops.CompressionPublisher{Store: c.Store}
 	for _, j := range jobs {
-		if !seen[j.ID] {
-			continue
-		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -590,13 +528,9 @@ func (c *Coordinator) discard(ctx context.Context, path string) error {
 
 // Cancel discards only uncommitted owned files and records cancellation.
 func (c *Coordinator) Cancel(ctx context.Context, runID int64) error {
-	jobs, err := c.Store.CompressionJobs(ctx, runID)
-	if err != nil {
-		return err
-	}
-	for _, j := range jobs {
-		if j.State == core.CompressionDone || j.State == core.CompressionSkipped || j.State == core.CompressionCommitting {
-			continue
+	for j, err := range c.Store.CompressionCancellableJobs(ctx, runID) {
+		if err != nil {
+			return err
 		}
 		if err := c.discard(ctx, j.Temp); err != nil {
 			return err

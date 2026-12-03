@@ -193,10 +193,7 @@ func (s *LibraryService) recoverOrganise(ctx context.Context) error {
 		return err
 	}
 	defer unhold()
-	if err := s.exportRunner().Recover(ctx); err != nil {
-		return err
-	}
-	return s.runner().RecoverAll(ctx)
+	return errors.Join(s.exportRunner().Recover(ctx, 0), s.runner().RecoverAll(ctx))
 }
 
 // holdScans keeps the indexer from scanning until the returned function is

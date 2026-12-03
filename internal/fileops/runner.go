@@ -94,35 +94,47 @@ func (r *Runner) Run(ctx context.Context, runID int64) error {
 	if err := r.Recover(ctx, runID); err != nil {
 		return err
 	}
-	moves, err := r.Store.OrganiseMoves(ctx, runID, false, core.MovePlanned)
+	total, err := r.Store.CountOrganiseWork(ctx, runID, core.MovePlanned)
 	if err != nil {
 		return err
 	}
 	if err := r.Store.SetOrganiseRunState(ctx, runID, core.OrganiseRunning); err != nil {
 		return err
 	}
-	rep := &reporter{fn: r.Progress, runID: runID, total: len(moves)}
+	rep := &reporter{fn: r.Progress, runID: runID, total: total}
 	rep.emit(core.OrganiseRunning)
 	dirs := &dirMaker{store: r.Store, runID: runID, journal: true, mkdir: r.mkdir, known: map[string]bool{}}
-	for _, m := range moves {
-		if err := ctx.Err(); err != nil {
-			return r.end(ctx, rep, core.OrganiseFailed, err)
-		}
-		if err := r.moveForward(ctx, runID, m, dirs); err != nil {
-			if errors.Is(err, errCrashed) {
-				return err
-			}
-			return r.end(ctx, rep, core.OrganiseFailed, err)
-		}
-		rep.step(core.OrganiseRunning)
+	if err := r.applyMoves(ctx, rep, core.MovePlanned, false, core.OrganiseRunning, func(m store.OrganiseMove) error {
+		return r.moveForward(ctx, runID, m, dirs)
+	}); err != nil {
+		return r.end(ctx, rep, core.OrganiseFailed, err)
 	}
 	// Nothing is left to go into a folder that was made and stayed empty.
 	r.removeEmptyDirs(ctx, runID)
 	return r.end(ctx, rep, core.OrganiseDone, nil)
 }
 
+func (r *Runner) applyMoves(ctx context.Context, rep *reporter, from core.OrganiseMoveState, descending bool, during core.OrganiseRunState, apply func(store.OrganiseMove) error) error {
+	for m, err := range r.Store.OrganiseWork(ctx, rep.runID, from, descending) {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := apply(m); err != nil {
+			return err
+		}
+		rep.step(during)
+	}
+	return nil
+}
+
 // end records where the run stopped, even when ctx has ended, and reports it.
 func (r *Runner) end(ctx context.Context, rep *reporter, state core.OrganiseRunState, cause error) error {
+	if errors.Is(cause, errCrashed) {
+		return cause
+	}
 	if err := r.Store.SetOrganiseRunState(context.WithoutCancel(ctx), rep.runID, state); err != nil && cause == nil {
 		cause = err
 	}
@@ -247,27 +259,20 @@ func (r *Runner) Undo(ctx context.Context, runID int64) error {
 	if err := r.Recover(ctx, runID); err != nil {
 		return err
 	}
-	moves, err := r.Store.OrganiseMoves(ctx, runID, true, core.MoveMoved)
+	total, err := r.Store.CountOrganiseWork(ctx, runID, core.MoveMoved)
 	if err != nil {
 		return err
 	}
 	if err := r.Store.SetOrganiseRunState(ctx, runID, core.OrganiseUndoing); err != nil {
 		return err
 	}
-	rep := &reporter{fn: r.Progress, runID: runID, total: len(moves)}
+	rep := &reporter{fn: r.Progress, runID: runID, total: total}
 	rep.emit(core.OrganiseUndoing)
 	dirs := &dirMaker{store: r.Store, runID: runID, mkdir: r.mkdir, known: map[string]bool{}}
-	for _, m := range moves {
-		if err := ctx.Err(); err != nil {
-			return r.end(ctx, rep, core.OrganiseDone, err)
-		}
-		if err := r.moveBack(ctx, runID, m, dirs); err != nil {
-			if errors.Is(err, errCrashed) {
-				return err
-			}
-			return r.end(ctx, rep, core.OrganiseDone, err)
-		}
-		rep.step(core.OrganiseUndoing)
+	if err := r.applyMoves(ctx, rep, core.MoveMoved, true, core.OrganiseUndoing, func(m store.OrganiseMove) error {
+		return r.moveBack(ctx, runID, m, dirs)
+	}); err != nil {
+		return r.end(ctx, rep, core.OrganiseDone, err)
 	}
 	r.removeEmptyDirs(ctx, runID)
 	left, err := r.Store.OrganiseCounts(ctx, runID)

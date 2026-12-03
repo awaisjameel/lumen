@@ -27,8 +27,9 @@ const app = await launch({ exe: s.exe, dataDir: await libraryCopy(join(s.run, 'd
 const { page } = app
 s.watch(page)
 async function clickText(selector, text) {
-  const handle = await page.evaluateHandle(
+  const handle = await page.waitForFunction(
     (selector, text) => [...document.querySelectorAll(selector)].find((e) => e.textContent.trim() === text),
+    { timeout: 15000 },
     selector,
     text,
   )
