@@ -16,6 +16,21 @@ test('generated and named calls identify the same method for diagnostic readers'
   assert.equal(runtimeMethod({ methodID: 99 }, methods), 99)
   assert.equal(runtimeMethod(undefined, methods), undefined)
 })
+test('the same read of a different asset cannot inherit a planned refusal', async () => {
+  const page = new EventEmitter()
+  const errors = errorRecorder(new Map([[2, 'Asset']]))
+  errors.watch(page, { expected: (row, args) => row.method === 'Asset' && row.code === 'not_found' && args?.[0] === 7 })
+  for (const id of [7, 8]) {
+    page.emit('response', { status: () => 422, url: () => url,
+      request: () => ({ postData: () => JSON.stringify({ args: { methodID: 2, args: [id] } }) }),
+      json: async () => ({ kind: 'RuntimeError', cause: { code: 'not_found' } }) })
+    resource(page)
+  }
+  await errors.settle()
+  assert.deepEqual(errors.records.filter(row => row.kind === 'response').map(row => row.expected), [true, false])
+  assert.ok(errors.records.every(row => !('args' in row)))
+  assert.equal(errors.unexpected().length, 2)
+})
 test('only the exact planned response accounts for its one resource error', async () => {
   const page = new EventEmitter()
   const errors = errorRecorder(new Map([[1, 'Albums'], [2, 'Asset']]))

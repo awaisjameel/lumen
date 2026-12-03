@@ -191,8 +191,8 @@ export function suite(name) {
   /** Only cancelled reads are normal globally; fault suites identify their own refusals. */
   const watch = (page, options = {}) => diagnostics.watch(page, {
     ...options,
-    expected: row => (row.kind === 'response' && row.status === 422 && row.errorKind === 'RuntimeError' &&
-      row.message === 'context canceled' && cancellableReads.has(row.method)) || !!options.expected?.(row),
+    expected: (row, args) => (row.kind === 'response' && row.status === 422 && row.errorKind === 'RuntimeError' &&
+      row.message === 'context canceled' && cancellableReads.has(row.method)) || !!options.expected?.(row, args),
   })
   const appErrors = diagnostics.unexpected
   /** Writes report.json and sets the exit code. */

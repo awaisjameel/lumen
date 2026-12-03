@@ -2,7 +2,7 @@
 // Fault setup uses only the scratch library's normal service contracts.
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { close, launch, lib, resize, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, launch, lib, media, resize, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { button, dismissNotices, selectAllResults, selectPhoto, undoNotice as notice, until } from '../lib/controls.mjs'
 import { runtimeMethod } from '../lib/errors.mjs'
 import { bindingID, mutationTrace } from '../lib/mutation-trace.mjs'
@@ -34,12 +34,14 @@ const readNames = new Set(reads.values())
 // The picker phase meets that race by timing; the deleted-album phase forces it.
 const inspectionRefusals = new Set(['multi-album picker partial Undo', 'deleted album identity and failed-item recovery'])
 const selfCoveringPlace = 'self-covering place correction'
+const coveredReads = new Set(['Asset', 'Inspect'])
+let coveredPhoto
 function watch(page) {
   s.watch(page, {
     context: () => phase,
-    expected: row => row.kind === 'response' && row.status === 422 && row.code === 'not_found' &&
+    expected: (row, args) => row.kind === 'response' && row.status === 422 && row.code === 'not_found' &&
       ((row.method === 'Inspect' && inspectionRefusals.has(row.context)) ||
-        (row.method === 'Asset' && row.context === selfCoveringPlace)),
+        (row.context === selfCoveringPlace && coveredReads.has(row.method) && coveredPhoto !== undefined && args?.[0] === coveredPhoto)),
   })
   page.on('pageerror', (error) => console.log(`PAGE ERROR ${error.stack ?? error}`))
   page.on('console', (message) => {
@@ -239,6 +241,7 @@ try {
   await dismissNotices(page)
 
   phase = selfCoveringPlace
+  coveredPhoto = first
   const city = (await lib(page, 'FindCities', 'Karachi', 5))[0]
   s.must('the offline atlas supplies the place fixture', !!city, city)
   await lib(page, 'SetLocation', [third], city.lat, city.lon)
@@ -251,10 +254,11 @@ try {
   const placeUndo = await notice(page)
   await until(async () => (await lib(page, 'Counts')).photos === 1, 'place correction did not apply coverage')
   await until(() => page.evaluate((id) => !document.getElementById(`cell-${id}`), first), 'covered photo remained visible')
-  // The inspector can ask for its previous selection during this transition.
-  // Exercise the same refusal even when that background read finishes early.
-  const refused = await lib(page, 'Asset', first).then(() => '', error => String(error))
-  s.must('the self-covering correction refuses the original photo details', refused.includes('"code":"not_found"'), refused)
+  // The inspector can ask for either read during the transition. Check both
+  // refusals even when the inspector's background reads finish early.
+  const refused = await Promise.allSettled([lib(page, 'Asset', first), media(page, 'Inspect', first)])
+  s.must('the self-covering correction refuses the original photo details and inspection',
+    refused.every(result => result.status === 'rejected' && String(result.reason).includes('"code":"not_found"')), refused)
   await selectPhoto(page, second)
   trace.reset()
   await button(page, 'Undo', root(placeUndo))
@@ -266,8 +270,9 @@ try {
   s.check('self-covering place Undo uses the opaque original target', trace.calls.some((row) => row.name === 'RestoreLocation' &&
     row.ids[0] === first) && !trace.calls.some((row) => row.name === 'Asset' && row.ids[0] === first), trace.summary())
   await Promise.allSettled(diagnostics)
-  const placeRefusals = refusedReads.filter(row => row.phase === selfCoveringPlace && row.read === 'Asset')
-  s.check('only the newly covered photo details were refused', placeRefusals.some(row => row.byName) &&
+  const placeRefusals = refusedReads.filter(row => row.phase === selfCoveringPlace && coveredReads.has(row.read))
+  s.check('both explicit refusals refer to the newly covered photo', [...coveredReads].every(method =>
+    placeRefusals.some(row => row.byName && row.read === method)) &&
     placeRefusals.every(row => row.id === first && row.status === 422), placeRefusals)
   await unblock(page, placeBlock)
   await dismissNotices(page)
