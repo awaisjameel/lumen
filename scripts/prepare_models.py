@@ -8,8 +8,10 @@ siglip2 writes:
 
   vision.onnx     fp16 image tower, input fixed to BATCH x 3 x 224 x 224 so
                   DirectML can compile the whole graph; only pooler_output kept
-  text.onnx       fp16 text tower with its 256k x 768 token table stored as int8
-                  (one scale per row, dequantised inside the graph); 565 -> ~370 MB
+  text.onnx       fp16 text graph with an int8 token table (one scale per row,
+                  dequantised inside the graph)
+  text.weights    the graph's large tensors, backed by a mapped file at run time.
+                  The two text files take ~370 MB instead of 565 MB.
   tokenizer.bin   the Gemma BPE tokenizer in a compact form the Go loader reads
                   in milliseconds (format below, mirrored by internal/ai/tokenizer.go)
   siglip2.json    what the engine needs to know about the model
@@ -32,6 +34,7 @@ import struct
 import sys
 import urllib.request
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import onnx
@@ -140,10 +143,23 @@ def text(src: Path, dst: Path) -> dict[str, str]:
     ]
     for i, n in enumerate(new):
         g.node.insert(idx + i, n)
-    onnx.checker.check_model(m)
-    onnx.save(m, dst)
-    print(f"text: {dst.stat().st_size >> 20} MB (token table int8, max abs error {err:.2e})")
+    size = save_text_graph(m, dst)
+    print(f"text: {size >> 20} MB (external weights, token table int8, max abs error {err:.2e})")
     return {"input": g.input[0].name, "output": g.output[0].name}
+
+
+def save_text_graph(model: onnx.ModelProto, path: Path) -> int:
+    """Write the graph and weights together so ONNX Runtime can map its large tensors."""
+    weights = path.with_suffix(".weights")
+    # ONNX appends to an existing external-data file. Assemble and validate a
+    # fresh pair before replacing either output, even when preparing in place.
+    with TemporaryDirectory(dir=path.parent, prefix=".text-") as directory:
+        graph = Path(directory) / path.name
+        onnx.save_model(model, graph, save_as_external_data=True, location=weights.name, size_threshold=4096)
+        onnx.checker.check_model(graph)
+        graph.with_name(weights.name).replace(weights)
+        graph.replace(path)
+    return path.stat().st_size + weights.stat().st_size
 
 
 def tokenizer(src: Path, dst: Path, fixtures: Path | None) -> None:

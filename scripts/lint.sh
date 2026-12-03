@@ -77,6 +77,7 @@ step "frontend: vue-tsc, eslint, prettier" npm --prefix frontend run -s check
 step "frontend: regression tests" npm --prefix frontend run -s test
 step "native harness: error attribution, exit and launch-wait regressions" node --test e2e/lib/errors.test.mjs e2e/lib/suite.test.mjs e2e/lib/webview.test.mjs
 step "python: ruff" bash -c "'$T/ruff' check --quiet && '$T/ruff' format --check --quiet"
+step "models: external weight preparation" deps/venv-3.15/Scripts/python scripts/prepare_models_test.py
 step "installer: payload cleanup regressions" python scripts/installer_payload_test.py
 step "dependencies: warm extraction regressions" python scripts/dependency_cache_test.py
 step "ci: change scope rules match the code" python scripts/ci_scope_test.py

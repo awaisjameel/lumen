@@ -178,12 +178,19 @@ for f in det.onnx det.yml det.README.md rec.onnx rec.dict.txt rec.json rec.READM
   ln -f "$D/cache/ocr-$f" "$RT/models/ocr/$f"
 done
 
-# prepare MODEL: scripts/prepare_models.py turns deps/src/MODEL into
-# deps/runtime/models/MODEL, again whenever the script changes.
+# prepare MODEL FILE...: reuse only a complete bundle written by the current
+# preparation code and toolchain requirements.
 prepare() {
-  local out=$RT/models/$1
-  [ -f "$out/$1.json" ] && [ ! "$ROOT/scripts/prepare_models.py" -nt "$out/$1.json" ] &&
-    [ ! "$ROOT/scripts/model-requirements.txt" -nt "$out/$1.json" ] && return
+  local model=$1 out=$RT/models/$1 ready=yes file
+  shift
+  for file in "$model.json" "$@"; do
+    if [ ! -s "$out/$file" ]; then
+      ready=no
+      break
+    fi
+  done
+  [ "$ready" = yes ] && [ ! "$ROOT/scripts/prepare_models.py" -nt "$out/$model.json" ] &&
+    [ ! "$ROOT/scripts/model-requirements.txt" -nt "$out/$model.json" ] && return
   local venv=$D/venv-3.15
   if [ ! -x "$venv/Scripts/python" ]; then
     python -m venv "$venv"
@@ -192,10 +199,10 @@ prepare() {
     "$venv/Scripts/python" -m pip install -q -r "$ROOT/scripts/model-requirements.txt"
     cp "$ROOT/scripts/model-requirements.txt" "$venv/.lumen-requirements"
   fi
-  PYTHONIOENCODING=utf-8 "$venv/Scripts/python" "$ROOT/scripts/prepare_models.py" "$1" "$D/src/$1" "$out"
+  PYTHONIOENCODING=utf-8 "$venv/Scripts/python" "$ROOT/scripts/prepare_models.py" "$model" "$D/src/$model" "$out"
 }
-prepare siglip2
-prepare faces
+prepare siglip2 vision.onnx text.onnx text.weights tokenizer.bin
+prepare faces yunet.onnx sface.onnx yunet.LICENSE sface.LICENSE
 
 # Development tools (never shipped): the linters scripts/lint.sh runs, into
 # deps/tools. golangci-lint is built with this machine's Go (go install
