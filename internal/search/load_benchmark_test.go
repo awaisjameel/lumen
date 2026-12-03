@@ -14,57 +14,65 @@ import (
 	"lumen/internal/store"
 )
 
-// BenchmarkSearchStartupLoad measures the real loader without loading a model.
+// BenchmarkSearchStartupLoad measures the real startup and first vector read
+// without loading a model.
 // Its peak is sampled every millisecond, so it is a lower bound on transient heap.
 func BenchmarkSearchStartupLoad(b *testing.B) {
 	for _, n := range []int{100000, 300000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
 			st := seedSearchLoad(b, n)
-			const dim = 768
-			model := ai.Model{Dim: dim, Version: "bench"}
-			b.ResetTimer()
-			for range b.N {
-				b.StopTimer()
-				runtime.GC()
-				var before runtime.MemStats
-				runtime.ReadMemStats(&before)
-				done := make(chan struct{})
-				var wg sync.WaitGroup
-				var peak uint64
-				wg.Go(func() {
-					tick := time.NewTicker(time.Millisecond)
-					defer tick.Stop()
-					for {
-						var m runtime.MemStats
-						runtime.ReadMemStats(&m)
-						peak = max(peak, m.HeapAlloc)
-						select {
-						case <-done:
-							return
-						case <-tick.C:
-						}
-					}
-				})
-				e := NewEngine(st, model)
-				b.StartTimer()
-				start := time.Now()
-				err := e.load(b.Context())
-				elapsed := time.Since(start)
-				b.StopTimer()
-				close(done)
-				wg.Wait()
-				var after runtime.MemStats
-				runtime.ReadMemStats(&after)
-				peak = max(peak, after.HeapAlloc)
-				if err != nil || e.Indexed() != n {
-					b.Fatalf("load: %d vectors, %v", e.Indexed(), err)
+			b.Run("startup", func(b *testing.B) { benchmarkSearchLoad(b, st, n, false) })
+			b.Run("first-use", func(b *testing.B) { benchmarkSearchLoad(b, st, n, true) })
+		})
+	}
+}
+
+func benchmarkSearchLoad(b *testing.B, st *store.Store, n int, firstUse bool) {
+	b.Helper()
+	model := ai.Model{Dim: 768, Version: "bench"}
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		e := NewEngine(st, model)
+		runtime.GC()
+		var before runtime.MemStats
+		runtime.ReadMemStats(&before)
+		done := make(chan struct{})
+		var wg sync.WaitGroup
+		var peak uint64
+		wg.Go(func() {
+			tick := time.NewTicker(time.Millisecond)
+			defer tick.Stop()
+			for {
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				peak = max(peak, m.HeapAlloc)
+				select {
+				case <-done:
+					return
+				case <-tick.C:
 				}
-				b.Logf("vectors=%d load_ms=%.3f allocated_bytes=%d peak_heap_bytes=%d baseline_heap_bytes=%d", n, float64(elapsed)/float64(time.Millisecond), after.TotalAlloc-before.TotalAlloc, peak, before.HeapAlloc)
-				runtime.KeepAlive(e)
-				e.Close()
-				b.StartTimer()
 			}
 		})
+		b.StartTimer()
+		start := time.Now()
+		err := e.load(b.Context())
+		if err == nil && firstUse {
+			_, err = e.useVectors(b.Context())
+		}
+		elapsed := time.Since(start)
+		b.StopTimer()
+		close(done)
+		wg.Wait()
+		var after runtime.MemStats
+		runtime.ReadMemStats(&after)
+		peak = max(peak, after.HeapAlloc)
+		if err != nil || firstUse && (e.vectors == nil || e.vectors.photos.Len() != n) || !firstUse && e.vectors != nil {
+			b.Fatalf("unexpected load state: first use = %v, err = %v", firstUse, err)
+		}
+		b.Logf("vectors=%d load_ms=%.3f allocated_bytes=%d peak_heap_bytes=%d baseline_heap_bytes=%d", n, float64(elapsed)/float64(time.Millisecond), after.TotalAlloc-before.TotalAlloc, peak, before.HeapAlloc)
+		e.Close()
+		b.StartTimer()
 	}
 }
 

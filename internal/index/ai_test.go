@@ -87,10 +87,10 @@ func TestIndexerFindsPhotosByDescription(t *testing.T) {
 		engine.Close()
 	}()
 	waitIdle(t, ix, 3)
-	if n := engine.Indexed(); n != 3 {
-		t.Fatalf("%d images searchable, want 3", n)
+	var embedded int
+	if err := st.Embeddings(ctx, m.Version, func(int64, []int8, float32) { embedded++ }); err != nil || embedded != 3 {
+		t.Fatalf("saved %d embeddings, want 3: %v", embedded, err)
 	}
-
 	byName := map[string]int64{}
 	days, _ := st.DayItems(ctx, "1970-01-01", "2100-01-01", core.View{}, core.TagConfidenceDefault)
 	for _, d := range days {

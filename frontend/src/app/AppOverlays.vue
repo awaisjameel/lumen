@@ -4,10 +4,10 @@ import { destination } from '../shared/navigation/contract'
 // block dialog, the command palette and the shortcut reference. It also
 // owns the page-wide shortcut listener and the commands that belong to the
 // app as a whole (going somewhere, the palette, the reference).
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useNavigation } from '../shared/navigation/router'
 import { useLibrary } from '../library/store'
-import BlockDialog from '../shared/BlockDialog.vue'
+import { blockRequest } from '../shared/block'
 import { onGlobalKey, useCommands } from '../shared/commands'
 import type { Command } from '../shared/commands'
 import ConfirmDialog from '../shared/ConfirmDialog.vue'
@@ -24,10 +24,15 @@ const lib = useLibrary()
 const CommandPalette = defineAsyncComponent(() => import('./CommandPalette.vue'))
 const ShortcutHelp = defineAsyncComponent(() => import('./ShortcutHelp.vue'))
 const UndoDialog = defineAsyncComponent(() => import('../shared/UndoDialog.vue'))
+const BlockDialog = defineAsyncComponent(() => import('../shared/BlockDialog.vue'))
 const palette = ref(false)
 const shortcuts = ref(false)
 const paletteUsed = ref(false)
 const shortcutsUsed = ref(false)
+const blockUsed = ref(!!blockRequest.value)
+watch(blockRequest, (request) => {
+  if (request) blockUsed.value = true
+})
 
 // Navigation only makes sense once there is a library to navigate.
 const inApp = () => lib.ready && lib.sources.length > 0
@@ -73,7 +78,7 @@ onBeforeUnmount(() => {
 
 <template>
   <ConfirmDialog />
-  <BlockDialog />
+  <BlockDialog v-if="blockUsed" />
   <UndoDialog v-if="undoOutcomes" />
   <CommandPalette v-if="paletteUsed" v-model:open="palette" />
   <ShortcutHelp v-if="shortcutsUsed" v-model:open="shortcuts" />

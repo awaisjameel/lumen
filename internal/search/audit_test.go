@@ -126,6 +126,7 @@ func searchFixture(t *testing.T) (engine *Engine, photo, video int64) {
 		t.Fatalf("fixture: %+v, %v", days, err)
 	}
 	e := NewEngine(st, ai.Model{Dim: 2, Version: "test", LogitScale: 20, LogitBias: -10})
+	t.Cleanup(e.Close)
 	close(e.loaded)
 	return e, days[0].Items[1].ID, days[0].Items[0].ID
 }
@@ -134,9 +135,12 @@ func TestRemovedAssetsDoNotSuppressVisibleSearchResults(t *testing.T) {
 	e, photo, video := searchFixture(t)
 	ctx := context.Background()
 	e.queries["beach"] = []float32{1, 0}
-	e.index.Put(photo, []int8{50, 87}, 0.01)
-	e.index.Put(video, []int8{100, 0}, 0.01)
-	e.video.replace(video, []store.FrameEmbedding{{At: 1000, Vec: []int8{100, 0}, Scale: 0.01}})
+	if err := e.store.SaveEmbeddings(ctx, e.model.Version, "test", []store.EmbedResult{
+		{AssetID: photo, Vec: []int8{50, 87}, Scale: 0.01},
+		{AssetID: video, Vec: []int8{100, 0}, Scale: 0.01, Frames: []store.FrameEmbedding{{At: 1000, Vec: []int8{100, 0}, Scale: 0.01}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	sources, err := e.store.ListSources(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -163,14 +167,18 @@ func TestVideoTagsUseMomentsWhenRescoringAndRetagging(t *testing.T) {
 	}
 	l := label{id: tag, vecs: [][]float32{{1, 0}}}
 	e.labels = []label{l}
-	e.index.Put(video, []int8{0, 100}, 0.01) // mean doesn't resemble this moment
-	e.video.replace(video, []store.FrameEmbedding{{At: 1000, Vec: []int8{100, 0}, Scale: 0.01}})
+	vectors, err := e.useVectors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vectors.photos.Put(video, []int8{0, 100}, 0.01) // mean doesn't resemble this moment
+	vectors.video.replace(video, []store.FrameEmbedding{{At: 1000, Vec: []int8{100, 0}, Scale: 0.01}})
 	for _, run := range []struct {
 		name string
 		fn   func() error
 	}{
-		{"new label", func() error { return e.rescore(ctx, l) }},
-		{"vocabulary update", func() error { return e.retag(ctx) }},
+		{"new label", func() error { return e.rescore(ctx, vectors, l) }},
+		{"vocabulary update", func() error { return e.retag(ctx, vectors) }},
 	} {
 		t.Run(run.name, func(t *testing.T) {
 			if err := run.fn(); err != nil {
@@ -184,9 +192,9 @@ func TestVideoTagsUseMomentsWhenRescoringAndRetagging(t *testing.T) {
 	}
 	// A mean vector may resemble a label that none of the sampled moments do.
 	// Creating that label must agree with indexing and vocabulary updates.
-	e.index.Put(video, []int8{100, 0}, 0.01)
-	e.video.replace(video, []store.FrameEmbedding{{At: 1000, Vec: []int8{0, 100}, Scale: 0.01}})
-	if err := e.rescore(ctx, l); err != nil {
+	vectors.photos.Put(video, []int8{100, 0}, 0.01)
+	vectors.video.replace(video, []store.FrameEmbedding{{At: 1000, Vec: []int8{0, 100}, Scale: 0.01}})
+	if err := e.rescore(ctx, vectors, l); err != nil {
 		t.Fatal(err)
 	}
 	tags, err := e.store.AssetTags(ctx, video, core.TagConfidenceDefault)
@@ -243,6 +251,10 @@ func TestVocabularyUpdateRemainsPendingUntilLoadCompletes(t *testing.T) {
 // committed, so the Thing's re-scoring of the index can't have missed it.
 func TestCommitRetagsABatchTaggedUnderOlderThings(t *testing.T) {
 	e, photo, _ := searchFixture(t)
+	vectors, err := e.useVectors(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	gen := e.LabelsGeneration()
 	batch := []store.EmbedResult{{AssetID: photo, Vec: []int8{127, 0}, Scale: 1.0 / 127}} // tagged: nothing
 	e.labelsMu.Lock()
@@ -256,8 +268,8 @@ func TestCommitRetagsABatchTaggedUnderOlderThings(t *testing.T) {
 	if len(saved) != 1 || len(saved[0].Tags) != 1 || saved[0].Tags[0].TagID != 42 {
 		t.Fatalf("saved tags = %+v, want the new Thing", saved)
 	}
-	if e.index.Len() != 1 {
-		t.Fatalf("committed batch not searchable: %d", e.index.Len())
+	if vectors.photos.Len() != 1 {
+		t.Fatalf("committed batch not searchable: %d", vectors.photos.Len())
 	}
 }
 
@@ -291,11 +303,12 @@ func TestInterruptedCreateLabelRecoversOnRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := NewEngine(st, model)
+	t.Cleanup(e.Close)
 	close(e.loaded)
 	e.queries["beach"], e.queries["a photo of beach"] = []float32{1, 0}, []float32{1, 0}
-	// Stop at the first index access during scoring, bypassing error cleanup
-	// as a terminated process would. The restarted engine has a normal index.
-	e.index = nil
+	// Cut the operation at the first scoring traversal, bypassing error
+	// cleanup as a terminated process would.
+	e.vectors = &assetVectors{photos: NewIndex(model.Dim)}
 	func() {
 		defer func() {
 			if recover() == nil {
@@ -320,12 +333,13 @@ func TestInterruptedCreateLabelRecoversOnRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := NewEngine(st, model)
+	t.Cleanup(restarted.Close)
 	restarted.queries["beach"], restarted.queries["a photo of beach"] = []float32{1, 0}, []float32{1, 0}
-	if err := st.Embeddings(ctx, model.Version, restarted.index.Put); err != nil {
-		t.Fatal(err)
-	}
 	if err := restarted.loadLabels(ctx, false); err != nil {
 		t.Fatal(err)
+	}
+	if restarted.vectors != nil {
+		t.Fatal("recovery left its temporary vectors resident")
 	}
 	got, err := st.AssetTags(ctx, photo, core.TagConfidenceDefault)
 	if err != nil || len(got) != 1 || got[0].ID != tag {
