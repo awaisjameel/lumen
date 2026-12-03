@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"iter"
+	"math"
 	"slices"
 	"time"
 
@@ -261,8 +263,30 @@ func (s *Store) OrganiseMoves(ctx context.Context, runID int64, descending bool,
 		}
 		args = append(args, string(list))
 	}
-	return queryAll(ctx, s.r, scanOrganiseMove, `SELECT seq, COALESCE(file_id, 0), asset_id, root, from_path, to_path, size, mtime,
-		renamed, sidecar, state, COALESCE(error, '') FROM organise_moves WHERE run_id = ?`+filter+" ORDER BY seq "+order, args...)
+	return queryAll(ctx, s.r, scanOrganiseMove, organiseMoveSelect+" WHERE run_id = ?"+filter+" ORDER BY seq "+order, args...)
+}
+
+const organiseMoveSelect = `SELECT seq, COALESCE(file_id, 0), asset_id, root, from_path, to_path, size, mtime,
+	renamed, sidecar, state, COALESCE(error, '') FROM organise_moves`
+
+// OrganiseWork visits eligible moves in execution or Undo order, closing each
+// page before the runner writes any checkpoints.
+func (s *Store) OrganiseWork(ctx context.Context, runID int64, state core.OrganiseMoveState, descending bool) iter.Seq2[OrganiseMove, error] {
+	after, comparison, order := -1, ">", "ASC"
+	if descending {
+		after, comparison, order = math.MaxInt, "<", "DESC"
+	}
+	return journalEntries(after, func(m OrganiseMove) int { return m.Seq }, func(after int) ([]OrganiseMove, error) {
+		return queryAll(ctx, s.r, scanOrganiseMove, organiseMoveSelect+" WHERE run_id = ? AND state = ? AND seq "+comparison+" ? ORDER BY seq "+order+" LIMIT ?",
+			runID, state, after, journalPageSize)
+	})
+}
+
+// CountOrganiseWork reports the progress denominator without loading paths.
+func (s *Store) CountOrganiseWork(ctx context.Context, runID int64, state core.OrganiseMoveState) (int, error) {
+	var count int
+	err := s.r.QueryRowContext(ctx, "SELECT count(*) FROM organise_moves WHERE run_id = ? AND state = ?", runID, state).Scan(&count)
+	return count, err
 }
 
 func scanOrganiseMove(r *sql.Rows) (m OrganiseMove, err error) {
@@ -272,8 +296,7 @@ func scanOrganiseMove(r *sql.Rows) (m OrganiseMove, err error) {
 
 // VisibleOrganiseMoves is the public file-operation outcome list.
 func (s *Store) VisibleOrganiseMoves(ctx context.Context, runID int64) ([]OrganiseMove, error) {
-	return queryAll(ctx, s.r, scanOrganiseMove, `SELECT seq, COALESCE(file_id, 0), asset_id, root, from_path, to_path, size, mtime,
-		renamed, sidecar, state, COALESCE(error, '') FROM organise_moves WHERE run_id = ?
+	return queryAll(ctx, s.r, scanOrganiseMove, organiseMoveSelect+` WHERE run_id = ?
 		AND asset_id IN (SELECT id FROM assets WHERE `+visible+`) ORDER BY seq`, runID)
 }
 

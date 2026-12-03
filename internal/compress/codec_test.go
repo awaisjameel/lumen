@@ -237,7 +237,11 @@ func TestPNGVerificationRejectsChangedInvisibleRGBAndAnimation(t *testing.T) {
 	if err := os.WriteFile(candidate, output.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyPNG(t.Context(), source, candidate, false); !errors.Is(err, ErrPreservation) {
+	original, err := readPNG(t.Context(), source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := original.verify(t.Context(), candidate, false); !errors.Is(err, ErrPreservation) {
 		t.Fatalf("invisible RGB change: %v", err)
 	}
 	data, err := os.ReadFile(source)

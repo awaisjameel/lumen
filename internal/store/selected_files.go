@@ -38,23 +38,31 @@ func (s *Store) SelectedFiles(ctx context.Context, ids []int64) (OrganiseSnapsho
 // KnownDestinations checks candidate paths against the canonical folded
 // index, including indexed files that happen to be absent from disk.
 func (s *Store) KnownDestinations(ctx context.Context, paths []string) (map[string]bool, error) {
-	known := make(map[string]bool, len(paths))
-	err := s.read(ctx, func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(ctx, "SELECT EXISTS (SELECT 1 FROM files WHERE "+foldPath+" = "+foldKey("?1")+")")
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for _, path := range paths {
-			var exists bool
-			if err := stmt.QueryRowContext(ctx, path).Scan(&exists); err != nil {
-				return err
-			}
-			if exists {
-				known[core.Fold(path)] = true
-			}
-		}
-		return nil
-	})
+	values, err := json.Marshal(paths)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := queryAll(ctx, s.r, func(r *sql.Rows) (path string, err error) {
+		err = r.Scan(&path)
+		return path, err
+	}, "SELECT candidate.value FROM json_each(?) candidate WHERE EXISTS (SELECT 1 FROM files WHERE "+knownDestination("candidate.value")+")", string(values))
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(matches))
+	for _, path := range matches {
+		known[core.Fold(path)] = true
+	}
+	return known, nil
+}
+
+// KnownDestination checks one name without building and decoding a list.
+func (s *Store) KnownDestination(ctx context.Context, path string) (bool, error) {
+	var known bool
+	err := s.r.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM files WHERE "+knownDestination("?1")+")", path).Scan(&known)
 	return known, err
+}
+
+func knownDestination(candidate string) string {
+	return foldPath + " = " + foldKey(candidate)
 }

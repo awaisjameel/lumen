@@ -119,10 +119,10 @@ func TestRenderedExportBakesTheDisplayRotationOnlyWhenAsked(t *testing.T) {
 		adjust bool
 		w, h   int
 	}{{false, 4, 2}, {true, 2, 4}} {
-		data, err := s.exportPixels(ctx, core.ExportJob{AssetID: id, From: f.Paths[0],
-			Options: core.ExportOptions{Format: core.ExportPNG, Side: 1024, Adjust: c.adjust, Frame: -1}})
-		check(t, err)
-		cfg, err := png.DecodeConfig(bytes.NewReader(data))
+		var output bytes.Buffer
+		check(t, s.exportPixels(ctx, core.ExportJob{AssetID: id, From: f.Paths[0],
+			Options: core.ExportOptions{Format: core.ExportPNG, Side: 1024, Adjust: c.adjust, Frame: -1}}, &output))
+		cfg, err := png.DecodeConfig(&output)
 		check(t, err)
 		if cfg.Width != c.w || cfg.Height != c.h {
 			t.Errorf("adjust %v: exported %dx%d, want %dx%d", c.adjust, cfg.Width, cfg.Height, c.w, c.h)

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -117,7 +118,7 @@ func TestExportRecoveryVerifiesPublishedBytesAndRemovesOwnTemporaryFile(t *testi
 	if err := l.st.SetExportJob(l.ctx, job.ID, core.ExportReady, "", tmp, hex.EncodeToString(digest[:])); err != nil {
 		t.Fatal(err)
 	}
-	if err := runner.Recover(l.ctx); err != nil {
+	if err := runner.Recover(l.ctx, 0); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := l.st.ExportJobs(l.ctx, job.Batch)
@@ -132,6 +133,58 @@ func TestExportRecoveryVerifiesPublishedBytesAndRemovesOwnTemporaryFile(t *testi
 	}
 }
 
+func TestExportRecoveryWaitsForItsDestinationFolderWithoutHoldingUpOtherBatches(t *testing.T) {
+	l, job, runner := exportFixture(t)
+	destination := filepath.Dir(job.To)
+	takenAway := destination + "-away"
+	t.Cleanup(func() {
+		if _, err := os.Stat(takenAway); err == nil {
+			if err := os.Rename(takenAway, destination); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	l.write(job.To, "complete output")
+	d := sha256.Sum256([]byte("complete output"))
+	tmp := filepath.Join(destination, ".lumen-export-owned")
+	state := core.ExportReady
+	if err := l.st.SetExportJob(l.ctx, job.ID, state, "", tmp, hex.EncodeToString(d[:])); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(destination, takenAway); err != nil {
+		t.Fatal(err)
+	}
+	other := job
+	other.To = filepath.Join(t.TempDir(), "other.jpg")
+	batch, err := l.st.SaveExportPlan(l.ctx, []core.ExportJob{other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Recover(l.ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Run(l.ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Recover(l.ctx, 0); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery while destination is away: %v", err)
+	}
+	rows, err := l.st.ExportJobs(l.ctx, job.Batch)
+	if err != nil || len(rows) != 1 || rows[0].State != state || rows[0].Temp != tmp {
+		t.Fatalf("checkpoint lost while its folder was away: %+v, %v", rows, err)
+	}
+	if err := os.Rename(takenAway, destination); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Recover(l.ctx, job.Batch); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = l.st.ExportJobs(l.ctx, job.Batch)
+	if err != nil || len(rows) != 1 || rows[0].State != core.ExportDone {
+		t.Fatalf("returning destination was not settled: %+v, %v", rows, err)
+	}
+}
+
 func TestExportRevalidatesAfterRenderingAndCleansTemporaryCopies(t *testing.T) {
 	for _, reason := range []string{"cancel", "source", "privacy"} {
 		t.Run(reason, func(t *testing.T) {
@@ -143,7 +196,7 @@ func TestExportRevalidatesAfterRenderingAndCleansTemporaryCopies(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(l.ctx)
 			defer cancel()
-			runner.Render = func(context.Context, core.ExportJob) ([]byte, error) {
+			runner.Render = func(_ context.Context, _ core.ExportJob, out io.Writer) error {
 				switch reason {
 				case "cancel":
 					cancel()
@@ -154,7 +207,8 @@ func TestExportRevalidatesAfterRenderingAndCleansTemporaryCopies(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				return []byte("rendered output"), nil
+				_, err := io.WriteString(out, "rendered output")
+				return err
 			}
 			if err := runner.Run(ctx, batch); err != nil {
 				t.Fatal(err)
@@ -178,17 +232,21 @@ func TestExportRevalidatesAfterRenderingAndCleansTemporaryCopies(t *testing.T) {
 	}
 }
 
-func TestFreeNameSkipsNamesOnDiskAndNamesAlreadyPlanned(t *testing.T) {
+func TestCopyNamesSkipNamesOnDiskAndNamesAlreadyPlanned(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.jpg"), []byte("kept"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reserved := map[string]bool{core.Fold(filepath.Join(dir, "A (2).JPG")): true}
-	got, err := FreeName(t.Context(), dir, "a.jpg", reserved)
+	names := NewCopyNames(nil)
+	names.Reserve(filepath.Join(dir, "A (2).JPG"))
+	got, err := names.Take(t.Context(), dir, "a.jpg")
 	if err != nil || got != filepath.Join(dir, "a (3).jpg") {
-		t.Fatalf("FreeName = %q, %v", got, err)
+		t.Fatalf("first name = %q, %v", got, err)
 	}
-	if got, err := FreeName(t.Context(), dir, "b.jpg", reserved); err != nil || got != filepath.Join(dir, "b.jpg") {
+	if got, err := names.Take(t.Context(), dir, "a.jpg"); err != nil || got != filepath.Join(dir, "a (4).jpg") {
+		t.Fatalf("the same name was reserved twice: %q, %v", got, err)
+	}
+	if got, err := names.Take(t.Context(), dir, "b.jpg"); err != nil || got != filepath.Join(dir, "b.jpg") {
 		t.Fatalf("a free name was changed: %q, %v", got, err)
 	}
 }
@@ -196,13 +254,14 @@ func TestFreeNameSkipsNamesOnDiskAndNamesAlreadyPlanned(t *testing.T) {
 func TestAnExportPreviewRefusesMissingFoldersFilesAndLinks(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "file")
+	names := NewCopyNames(nil)
 	if err := os.WriteFile(file, []byte("kept"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FreeName(t.Context(), filepath.Join(dir, "missing"), "copy.jpg", nil); !errors.Is(err, os.ErrNotExist) {
+	if _, err := names.Take(t.Context(), filepath.Join(dir, "missing"), "copy.jpg"); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing destination: %v", err)
 	}
-	if _, err := FreeName(t.Context(), file, "copy.jpg", nil); !errors.Is(err, ErrDestinationFolder) {
+	if _, err := names.Take(t.Context(), file, "copy.jpg"); !errors.Is(err, ErrDestinationFolder) {
 		t.Errorf("file destination: %v", err)
 	}
 	t.Run("links", func(t *testing.T) {
@@ -210,7 +269,7 @@ func TestAnExportPreviewRefusesMissingFoldersFilesAndLinks(t *testing.T) {
 		if err := os.Symlink(t.TempDir(), link); err != nil {
 			t.Skipf("symlink unavailable: %v", err)
 		}
-		if _, err := FreeName(t.Context(), link, "copy.jpg", nil); !errors.Is(err, ErrDestinationFolder) {
+		if _, err := names.Take(t.Context(), link, "copy.jpg"); !errors.Is(err, ErrDestinationFolder) {
 			t.Errorf("linked destination: %v", err)
 		}
 	})
@@ -232,7 +291,71 @@ func TestRunningAnExportWhosePreviewWasReplacedReportsNotFound(t *testing.T) {
 func TestExportNamePlanningHonoursCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := FreeName(ctx, t.TempDir(), "copy.jpg", nil); !errors.Is(err, context.Canceled) {
+	if _, err := NewCopyNames(nil).Take(ctx, t.TempDir(), "copy.jpg"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled preview: %v", err)
+	}
+}
+
+func TestLargeExportCancelsTheRemainingPagesAndRetriesWithoutReplacingOutputs(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	jobs := make([]core.ExportJob, 260)
+	for i := range jobs {
+		jobs[i] = first
+		jobs[i].Options.Format = core.ExportPNG
+		jobs[i].To = filepath.Join(filepath.Dir(first.To), fmt.Sprintf("copy-%03d.jpg", i))
+	}
+	batch, err := l.st.SaveExportPlan(l.ctx, jobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.write(jobs[0].To, "keep this collision")
+	ctx, cancel := context.WithCancel(l.ctx)
+	defer cancel()
+	runner.Render = func(_ context.Context, job core.ExportJob, out io.Writer) error {
+		if job.To == jobs[129].To {
+			cancel()
+		}
+		_, err := io.WriteString(out, "rendered output")
+		return err
+	}
+	if err := runner.Run(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	checkOutcomes := func(retried bool) {
+		t.Helper()
+		outcomes, err := l.st.ExportJobs(l.ctx, batch)
+		if err != nil || len(outcomes) != len(jobs) {
+			t.Fatalf("outcomes: %d, %v", len(outcomes), err)
+		}
+		for i, job := range outcomes {
+			want := core.ExportDone
+			switch {
+			case i == 0:
+				want = core.ExportFailed
+			case i >= 129 && !retried:
+				want = core.ExportCancelled
+			}
+			if job.State != want || job.Temp != "" {
+				t.Fatalf("row %d = %+v, want %s", i, job, want)
+			}
+		}
+	}
+	checkOutcomes(false)
+	runner.Render = func(_ context.Context, job core.ExportJob, out io.Writer) error {
+		if job.To > jobs[0].To && job.To < jobs[129].To {
+			t.Fatalf("retry rendered a settled row: %s", job.To)
+		}
+		_, err := io.WriteString(out, "retried output")
+		return err
+	}
+	if err := runner.Run(l.ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	checkOutcomes(true)
+	for i, want := range map[int]string{0: "keep this collision", 128: "rendered output", 129: "retried output", 259: "retried output"} {
+		data, err := os.ReadFile(jobs[i].To)
+		if err != nil || string(data) != want {
+			t.Errorf("copy %d = %q, %v", i, data, err)
+		}
 	}
 }

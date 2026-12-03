@@ -5,6 +5,7 @@ package fileops
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"testing"
 
@@ -25,17 +26,17 @@ func TestFailedTemporaryCleanupKeepsTheOwnedCopyInTheRecoveryJournal(t *testing.
 			_ = held.Close()
 		}
 	}()
-	runner.Render = func(ctx context.Context, current core.ExportJob) ([]byte, error) {
+	runner.Render = func(ctx context.Context, current core.ExportJob, _ io.Writer) error {
 		jobs, err := l.st.ExportJobs(ctx, current.Batch)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		// Windows refuses deletion while an ordinary file handle remains open.
 		held, err = os.Open(jobs[0].Temp)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		return nil, media.ErrUnsupported
+		return media.ErrUnsupported
 	}
 	var pending *pendingExportError
 	if err := runner.Run(l.ctx, batch); !errors.As(err, &pending) {
@@ -50,7 +51,7 @@ func TestFailedTemporaryCleanupKeepsTheOwnedCopyInTheRecoveryJournal(t *testing.
 		t.Fatal(err)
 	}
 	held = nil
-	if err := runner.Recover(l.ctx); err != nil {
+	if err := runner.Recover(l.ctx, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(temp); !errors.Is(err, os.ErrNotExist) {

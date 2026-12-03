@@ -136,7 +136,8 @@ func (c Codec) Encode(ctx context.Context, source, dir string, options core.Comp
 		if family != core.FamilyPNG {
 			return "", "", "", ErrUnsupported
 		}
-		if _, err := readPNG(ctx, source, true); err != nil {
+		original, err := readPNG(ctx, source, true)
+		if err != nil {
 			return "", "", "", err
 		}
 		path = filepath.Join(dir, "candidate.jxl")
@@ -151,14 +152,15 @@ func (c Codec) Encode(ctx context.Context, source, dir string, options core.Comp
 		if err := c.run(ctx, "djxl", dir, path, raster, "--bits_per_sample=0", threads); err != nil {
 			return "", "", "", err
 		}
-		if err := verifyPNG(ctx, source, raster, true); err != nil {
+		if err := original.verify(ctx, raster, true); err != nil {
 			return "", "", "", err
 		}
 		return path, "native-samples-alpha-precision-srgb", jxlTool + "; Go PNG verifier", nil
 	case core.CompressCompatible:
 		switch family {
 		case core.FamilyPNG:
-			if _, err := readPNG(ctx, source, false); err != nil {
+			original, err := readPNG(ctx, source, false)
+			if err != nil {
 				return "", "", "", err
 			}
 			levels := []string{"1"}
@@ -177,7 +179,7 @@ func (c Codec) Encode(ctx context.Context, source, dir string, options core.Comp
 				if err := notify(); err != nil {
 					return "", "", "", err
 				}
-				if err := verifyPNG(ctx, source, candidate, false); err != nil {
+				if err := original.verify(ctx, candidate, false); err != nil {
 					if errors.Is(err, ErrPreservation) {
 						continue
 					}

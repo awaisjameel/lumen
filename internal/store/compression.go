@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"iter"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,6 +48,44 @@ func (s *Store) SaveCompressionPlan(ctx context.Context, options core.Compressio
 // CompressionJobs reads an internal journal, including owned temporary paths.
 func (s *Store) CompressionJobs(ctx context.Context, run int64) ([]core.CompressionJob, error) {
 	return queryAll(ctx, s.r, readCompressionJob, "SELECT "+compressionColumns+" FROM compression_jobs j WHERE j.run_id = ? ORDER BY j.id", run)
+}
+
+// CompressionAnalysisJobs reads only candidates that can be prepared or retried.
+func (s *Store) CompressionAnalysisJobs(ctx context.Context, run int64) iter.Seq2[core.CompressionJob, error] {
+	return s.compressionWork(ctx, run, "j.state IN ('planned', 'failed', 'cancelled')")
+}
+
+// CompressionCancellableJobs excludes settled outputs and in-doubt publications.
+func (s *Store) CompressionCancellableJobs(ctx context.Context, run int64) iter.Seq2[core.CompressionJob, error] {
+	return s.compressionWork(ctx, run, "j.state NOT IN ('done', 'skipped', 'committing')")
+}
+
+func (s *Store) compressionWork(ctx context.Context, run int64, predicate string) iter.Seq2[core.CompressionJob, error] {
+	return journalEntries(int64(0), func(j core.CompressionJob) int64 { return j.ID }, func(after int64) ([]core.CompressionJob, error) {
+		return queryAll(ctx, s.r, readCompressionJob, "SELECT "+compressionColumns+
+			" FROM compression_jobs j WHERE j.run_id = ? AND j.id > ? AND "+predicate+" ORDER BY j.id LIMIT ?",
+			run, after, journalPageSize)
+	})
+}
+
+// FinishCompressionAnalysis records whether there is anything to review in
+// the same statement that looks at the candidates' durable states.
+func (s *Store) FinishCompressionAnalysis(ctx context.Context, run int64) error {
+	return affected(s.w.ExecContext(ctx, `UPDATE compression_runs
+		SET state = CASE WHEN EXISTS (SELECT 1 FROM compression_jobs WHERE run_id = ?1 AND state = 'ready')
+			THEN 'ready' ELSE 'done' END WHERE id = ?1`, run))
+}
+
+// ReadyCompressionJobs loads only the chosen rows in journal order. The
+// caller checks that every requested ID was found exactly once before publishing.
+func (s *Store) ReadyCompressionJobs(ctx context.Context, run int64, ids []int64) ([]core.CompressionJob, error) {
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	return queryAll(ctx, s.r, readCompressionJob, "SELECT "+compressionColumns+
+		" FROM compression_jobs j WHERE j.id IN (SELECT value FROM json_each(?)) AND j.run_id = ? AND j.state = 'ready' ORDER BY j.id",
+		string(data), run)
 }
 
 // CompressionRecoveryJobs loads only unfinished checkpoints and pending cleanup.

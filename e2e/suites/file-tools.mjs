@@ -153,7 +153,10 @@ try {
   const details = await Promise.all(ids.map((id) => lib(page, 'Asset', id)))
   const video = details.find((e) => e.ext === '.mp4')
   await page.click(`#cell-${video.id}`, { count: 2 })
-  await page.waitForSelector('.video-player video')
+  await page.waitForFunction(
+    () => document.querySelector('.video-player video')?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
+    { timeout: 30000 },
+  )
   await page.click('.video-player button[aria-label="Fullscreen"]')
   await page.waitForFunction(() => !!document.fullscreenElement)
   await page.click('.video-player button[aria-label="Save current frame"]')

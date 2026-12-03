@@ -85,7 +85,13 @@ LUMEN_RAW_SAMPLES="$PWD/e2e/.cache/raw" go test -race -p 1 -count=1 -timeout 180
 LUMEN_FACE_PHOTOS="<optional alternative portrait corpus>" go test -race -p 1 -count=1 -timeout 1800s ./internal/ai ./internal/index
 python e2e/perf/raw_matrix.py     # lumen-raw on every sample: time, peak memory, output size
 python e2e/perf/compression.py    # pinned encoder time, peak private commit and sizes on generated fixtures
+go test -timeout 900s -run '^$' -bench '^BenchmarkFileBatches$' -benchtime=1x -count=3 -benchmem ./services
 ```
+
+The file batch benchmark reports export planning and publication, organise
+planning, moves and Undo, compression planning and publication, PNG encoding
+and verification, and the cost of resuming a settled 10,000-row journal. Set
+`TMP` and `TEMP` to an empty scratch folder on the drive under test.
 
 Three Go benchmarks measure what chose the scanner's worker count and the search index's loading, and run only when named. Scans read a folder of real photos; use your own, never one holding documents:
 

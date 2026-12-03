@@ -81,11 +81,11 @@ func (p *CompressionPublisher) Commit(ctx context.Context, j core.CompressionJob
 	if err := exportFolder(ctx, filepath.Dir(j.To)); err != nil {
 		return err
 	}
-	known, err := p.Store.KnownDestinations(ctx, []string{j.To})
+	known, err := p.Store.KnownDestination(ctx, j.To)
 	if err != nil {
 		return err
 	}
-	if known[core.Fold(j.To)] {
+	if known {
 		return ErrExists
 	}
 	if err := CopySpace(ctx, filepath.Dir(j.To), j.OutputSize+j.SidecarSize); err != nil {
@@ -130,18 +130,12 @@ func (p *CompressionPublisher) Commit(ctx context.Context, j core.CompressionJob
 		return err
 	}
 	defer func() { _ = candidate.Close() }()
-	d, n, err := core.FullDigest(ctx, candidate)
+	d, n, err := core.CopyDigest(ctx, tmp, io.LimitReader(candidate, j.OutputSize+1))
 	if err != nil {
 		return err
 	}
 	if d != j.OutputDigest || n != j.OutputSize {
 		return ErrSourceChanged
-	}
-	if _, err := candidate.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	if _, err := io.Copy(&checkedWriter{ctx: ctx, out: tmp}, candidate); err != nil {
-		return err
 	}
 	if err := tmp.Sync(); err != nil {
 		return err
@@ -227,23 +221,17 @@ func publishSidecar(ctx context.Context, j core.CompressionJob) error {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	d, _, err := core.FullDigest(ctx, in)
-	if err != nil {
-		return err
-	}
-	if d != j.SidecarDigest {
-		return ErrSourceChanged
-	}
-	if _, err := in.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
 	tmp, err := os.CreateTemp(filepath.Dir(j.To), ".lumen-compress-sidecar-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tmp.Close(); _ = os.Remove(tmp.Name()) }()
-	if _, err := io.Copy(&checkedWriter{ctx: ctx, out: tmp}, in); err != nil {
+	d, size, err := core.CopyDigest(ctx, tmp, io.LimitReader(in, j.SidecarSize+1))
+	if err != nil {
 		return err
+	}
+	if d != j.SidecarDigest || size != j.SidecarSize {
+		return ErrSourceChanged
 	}
 	if err := tmp.Sync(); err != nil {
 		return err
