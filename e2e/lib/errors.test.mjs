@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
-import { errorRecorder } from './errors.mjs'
+import { errorRecorder, runtimeMethod } from './errors.mjs'
 const url = 'http://wails.localhost/wails/runtime'
 function resource(page, location = url, status = 422) {
   page.emit('console', { type: () => 'error', text: () => `Failed to load resource: the server responded with a status of ${status} (Unprocessable Entity)`, location: () => ({ url: location }), args: () => [] })
@@ -9,6 +9,13 @@ function resource(page, location = url, status = 422) {
 function refusal(page, method = 1, message = 'planned refusal') {
   page.emit('response', { status: () => 422, url: () => url, request: () => ({ postData: () => JSON.stringify({ args: { methodID: method } }) }), json: async () => ({ kind: 'RuntimeError', message }) })
 }
+test('generated and named calls identify the same method for diagnostic readers', () => {
+  const methods = new Map([[2, 'Asset']])
+  assert.equal(runtimeMethod({ methodID: 2 }, methods), 'Asset')
+  assert.equal(runtimeMethod({ methodName: 'lumen/services.LibraryService.Asset' }, methods), 'Asset')
+  assert.equal(runtimeMethod({ methodID: 99 }, methods), 99)
+  assert.equal(runtimeMethod(undefined, methods), undefined)
+})
 test('only the exact planned response accounts for its one resource error', async () => {
   const page = new EventEmitter()
   const errors = errorRecorder(new Map([[1, 'Albums'], [2, 'Asset']]))

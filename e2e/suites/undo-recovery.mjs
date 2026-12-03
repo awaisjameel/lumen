@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { close, launch, lib, resize, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { button, dismissNotices, selectAllResults, selectPhoto, undoNotice as notice, until } from '../lib/controls.mjs'
+import { runtimeMethod } from '../lib/errors.mjs'
 import { bindingID, mutationTrace } from '../lib/mutation-trace.mjs'
 import { E2E, suite } from '../lib/suite.mjs'
 
@@ -26,6 +27,7 @@ const reads = new Map([
   [bindingID('peopleservice', 'AssetFaces'), 'AssetFaces'],
   [bindingID('mediaservice', 'Inspect'), 'Inspect'],
 ])
+const readNames = new Set(reads.values())
 // Phases that block the selected photo while its details may still be loading.
 // The panel's file inspection can then reach the engine after the block and is
 // refused as not found, which DetailsPanel shows as the photo being unavailable.
@@ -49,9 +51,9 @@ function watch(page) {
   page.on('response', (response) => {
     if (response.status() < 400 || new URL(response.url()).pathname !== '/wails/runtime') return
     const request = JSON.parse(response.request().postData() ?? 'null')
-    const name = reads.get(request?.args?.methodID)
-    if (!name) return
-    const current = { phase, read: name, id: request.args.args[0], status: response.status() }
+    const name = runtimeMethod(request?.args, reads)
+    if (!readNames.has(name)) return
+    const current = { phase, read: name, id: request.args.args[0], status: response.status(), byName: !!request.args.methodName }
     diagnostics.push(response.text().then(
       (error) => refusedReads.push({ ...current, error }),
       () => refusedReads.push(current),
@@ -265,7 +267,7 @@ try {
     row.ids[0] === first) && !trace.calls.some((row) => row.name === 'Asset' && row.ids[0] === first), trace.summary())
   await Promise.allSettled(diagnostics)
   const placeRefusals = refusedReads.filter(row => row.phase === selfCoveringPlace && row.read === 'Asset')
-  s.check('only the newly covered photo details were refused', placeRefusals.length > 0 &&
+  s.check('only the newly covered photo details were refused', placeRefusals.some(row => row.byName) &&
     placeRefusals.every(row => row.id === first && row.status === 422), placeRefusals)
   await unblock(page, placeBlock)
   await dismissNotices(page)
