@@ -61,6 +61,7 @@ func TestVideoMediaRoutes(t *testing.T) {
 	}
 	id := jobs[0].AssetID
 	d := media.Decoders{FFmpeg: ffmpeg, FFprobe: ffprobe}
+	d = d.WithVideoProbeCache()
 	meta, err := d.Metadata(ctx, path, core.KindVideo)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +168,7 @@ func TestVideoMediaRoutes(t *testing.T) {
 			t.Errorf("blocked cached %s: status %d, want 404", url, rec.Code)
 		}
 	}
-	for _, url := range []string{fmt.Sprintf("%s/video/%d", base, id), fmt.Sprintf("%s/play/%d", base, id)} {
+	for _, url := range []string{fmt.Sprintf("%s/video/%d", base, id), fmt.Sprintf("%s/play/%d?at=1500", base, id)} {
 		if r := get(url, "bytes=0-15", ""); r.status != http.StatusNotFound {
 			t.Errorf("blocked video %s: status %d, want 404", url, r.status)
 		}
@@ -284,6 +285,26 @@ func (l *shownLibrary) get(t *testing.T, url string) *httptest.ResponseRecorder 
 	rec := httptest.NewRecorder()
 	l.m.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody))
 	return rec
+}
+
+type cancelledInspector struct {
+	media.Decoder
+	cancel context.CancelFunc
+}
+
+func (i cancelledInspector) Inspect(ctx context.Context, _ string, _ core.Kind) (core.MediaInspection, error) {
+	i.cancel()
+	return core.MediaInspection{}, fmt.Errorf("ffprobe: %w", ctx.Err())
+}
+
+func TestInspectionReportsCancellationWithoutDecoderContext(t *testing.T) {
+	l := newShownLibrary(t, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l.cache.Decoder = cancelledInspector{cancel: cancel}
+	if _, err := l.m.Inspect(ctx, l.ids[0]); err == nil || err.Error() != context.Canceled.Error() {
+		t.Fatalf("inspection cancellation: %v", err)
+	}
 }
 
 func TestATurnedThumbnailIsMadeOnceForAWebViewThatKeepsIt(t *testing.T) {

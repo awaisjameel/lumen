@@ -46,11 +46,13 @@ func (m *MediaService) Inspect(ctx context.Context, id int64) (core.MediaInspect
 		return core.MediaInspection{}, store.ErrNotFound
 	}
 	info, err := m.cache.Inspect(ctx, path, f.Kind)
+	// Wails reports the late result as well as cancelling the UI promise.
+	// Keep cancellation recognisable even if the decoder added context.
+	if cancelled := ctx.Err(); cancelled != nil {
+		return core.MediaInspection{}, cancelled
+	}
 	if err != nil {
 		return info, err
-	}
-	if err := ctx.Err(); err != nil {
-		return core.MediaInspection{}, err
 	}
 	if _, err := m.store.AssetFile(ctx, id, unlocked); err != nil {
 		return core.MediaInspection{}, err

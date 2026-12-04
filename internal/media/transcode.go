@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+
+	"lumen/internal/core"
 )
 
 // convertTail is the latest a conversion starts, in ms before the end.
@@ -20,12 +22,19 @@ func (d Decoders) ConvertMP4(ctx context.Context, path string, at int64, audio i
 	if d.FFmpeg == "" || d.FFprobe == "" {
 		return nil, ErrUnsupported
 	}
-	v, err := d.probeForAudio(ctx, path, audio)
+	p, err := d.probeFile(ctx, path)
 	if err != nil {
 		return nil, err
 	}
+	if p.videoErr != nil {
+		return nil, p.videoErr
+	}
+	v := p.video
 	audioMap := "0:a:0?"
 	if audio >= 0 {
+		if !p.supportsTrack(audio, core.TrackAudio) {
+			return nil, ErrUnsupported
+		}
 		audioMap = "0:" + strconv.Itoa(audio)
 	}
 	at = max(0, at)

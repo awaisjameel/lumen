@@ -126,18 +126,23 @@ func (p ProcessRenderer) worker(ctx context.Context, in renderInput) ([]byte, er
 // errOutputBudget means a tool wrote more than renderBytes.
 var errOutputBudget = errors.New("render output exceeds budget")
 
-// cappedBuffer holds a tool's output up to renderBytes. The buffer is a field,
+// cappedBuffer holds a tool's output up to limit, or renderBytes by default. The buffer is a field,
 // not embedded: os/exec copies a tool's output with io.Copy, which would use
 // an embedded bytes.Buffer's ReadFrom and never pass through Write, so the cap
 // would bound nothing. full records a refused write: the tool then dies of its
 // closed pipe, and its exit status would otherwise be all the caller learns.
 type cappedBuffer struct {
-	data bytes.Buffer
-	full bool
+	data  bytes.Buffer
+	limit int
+	full  bool
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if len(p) > renderBytes-b.data.Len() {
+	limit := b.limit
+	if limit == 0 {
+		limit = renderBytes
+	}
+	if len(p) > limit-b.data.Len() {
 		b.full = true
 		return 0, errOutputBudget
 	}

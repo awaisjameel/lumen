@@ -270,9 +270,11 @@ try {
   s.check('self-covering place Undo uses the opaque original target', trace.calls.some((row) => row.name === 'RestoreLocation' &&
     row.ids[0] === first) && !trace.calls.some((row) => row.name === 'Asset' && row.ids[0] === first), trace.summary())
   await Promise.allSettled(diagnostics)
-  const placeRefusals = refusedReads.filter(row => row.phase === selfCoveringPlace && coveredReads.has(row.read))
-  s.check('both explicit refusals refer to the newly covered photo', [...coveredReads].every(method =>
-    placeRefusals.some(row => row.byName && row.read === method)) &&
+  // Background inspections belong to the suite's separate error checks.
+  // This assertion matches the two explicit service calls above.
+  const placeRefusals = refusedReads.filter(row => row.phase === selfCoveringPlace && row.byName && coveredReads.has(row.read))
+  s.check('both explicit refusals refer to the newly covered photo', placeRefusals.length === coveredReads.size &&
+    [...coveredReads].every(method => placeRefusals.some(row => row.read === method)) &&
     placeRefusals.every(row => row.id === first && row.status === 422), placeRefusals)
   await unblock(page, placeBlock)
   await dismissNotices(page)

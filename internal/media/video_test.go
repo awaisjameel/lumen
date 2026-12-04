@@ -132,6 +132,36 @@ func TestVideoPipeline(t *testing.T) {
 			}
 		}
 	})
+	t.Run("one revision supplies metadata, tracks and subsequent reads", func(t *testing.T) {
+		d := d.WithVideoProbeCache()
+		dir := t.TempDir()
+		t.Chdir(dir)
+		t.Setenv("FFREPORT", "file=%p.log:level=32")
+		info, err := d.Inspect(t.Context(), src, core.KindVideo)
+		if err != nil || len(info.Tracks) != 1 || info.Tracks[0].Index != 1 {
+			t.Fatalf("inspection: %+v, %v", info, err)
+		}
+		report := filepath.Join(dir, "ffprobe.log")
+		if err := os.Remove(report); err != nil {
+			t.Fatal(err)
+		}
+		info.Tracks[0].Index = 20 // Caller-owned slices cannot change cached admission.
+		if _, err := d.ConvertMP4(t.Context(), src, 2000, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.ConvertMP4(t.Context(), src, 2000, 20); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("invalid audio after cache hit: %v", err)
+		}
+		if got, err := d.Metadata(t.Context(), src, core.KindVideo); err != nil || got.Duration != m.Duration {
+			t.Fatalf("cached metadata: %+v, %v", got, err)
+		}
+		if err := d.Frames(t.Context(), src, 4, 320, func(Frame) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(report); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("sampling must run FFmpeg without another probe: %v", err)
+		}
+	})
 	out := filepath.Join(t.TempDir(), "converted.mp4")
 	if err := os.WriteFile(out, converted.Bytes(), 0o600); err != nil {
 		t.Fatal(err)

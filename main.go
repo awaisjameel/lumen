@@ -215,6 +215,7 @@ func run() (result error) {
 	}
 
 	decoders := media.Decoders{FFmpeg: paths.FFmpeg(), FFprobe: paths.FFprobe(), Raw: paths.Raw(), JXL: paths.JXL()}
+	decoders = decoders.WithVideoProbeCache()
 	cache := media.NewCache(paths.ThumbDir, decoders)
 	cache.Renderer = media.ProcessRenderer{Executable: executable, FFmpeg: paths.FFmpeg(), FFprobe: paths.FFprobe(), Raw: paths.Raw(), JXL: paths.JXL()}
 	// The Blocked screen's lock, shared so that covered photos and videos are

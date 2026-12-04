@@ -2,8 +2,8 @@ package media
 
 import (
 	"context"
-	"encoding/json"
 	"io"
+	"slices"
 	"strconv"
 	"time"
 
@@ -15,21 +15,12 @@ import (
 func (d Decoders) Inspect(ctx context.Context, path string, kind core.Kind) (core.MediaInspection, error) {
 	info := core.MediaInspection{Tracks: []core.MediaTrack{}}
 	if kind == core.KindVideo {
-		p, err := d.probeTracks(ctx, path)
+		p, err := d.inspectVideo(ctx, path)
 		if err != nil {
 			return info, err
 		}
-		for _, s := range p.Streams {
-			if s.CodecType == "video" && info.FrameRate == "" {
-				info.FrameRate = s.FrameRate
-			}
-			kind := core.TrackKind(s.CodecType)
-			if kind != core.TrackAudio && kind != core.TrackSubtitle {
-				continue
-			}
-			supported := kind == core.TrackAudio || textSubtitles[s.CodecName]
-			info.Tracks = append(info.Tracks, core.MediaTrack{Index: s.Index, Kind: kind, Codec: s.CodecName, Language: s.Tags["language"], Title: s.Tags["title"], Supported: supported})
-		}
+		info = p.inspection
+		info.Tracks = slices.Clone(info.Tracks)
 		return info, nil
 	}
 	family := contentFamily(path)
@@ -57,43 +48,38 @@ func (d Decoders) Inspect(ctx context.Context, path string, kind core.Kind) (cor
 
 var textSubtitles = map[string]bool{"subrip": true, "ass": true, "ssa": true, "webvtt": true, "mov_text": true, "text": true}
 
-func (d Decoders) probeTracks(ctx context.Context, path string) (ffprobeOutput, error) {
-	var p ffprobeOutput
-	if d.FFprobe == "" {
-		return p, ErrUnsupported
+func (p ffprobeOutput) inspection() core.MediaInspection {
+	info := core.MediaInspection{Tracks: []core.MediaTrack{}}
+	for _, s := range p.Streams {
+		if s.CodecType == "video" && info.FrameRate == "" {
+			info.FrameRate = s.FrameRate
+		}
+		kind := core.TrackKind(s.CodecType)
+		if kind != core.TrackAudio && kind != core.TrackSubtitle {
+			continue
+		}
+		supported := kind == core.TrackAudio || textSubtitles[s.CodecName]
+		info.Tracks = append(info.Tracks, core.MediaTrack{Index: s.Index, Kind: kind, Codec: s.CodecName, Language: s.Tags["language"], Title: s.Tags["title"], Supported: supported})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	var out cappedBuffer
-	if err := runTool(ctx, d.FFprobe, &out, "-v", "error", "-print_format", "json", "-show_streams", path); err != nil {
-		return p, err
-	}
-	err := json.Unmarshal(out.Bytes(), &p)
-	return p, err
+	return info
 }
 
-// track is the stream of that kind at index, as the file itself declares
-// it: a requested index is never passed to ffmpeg unchecked.
-func (d Decoders) track(ctx context.Context, path string, index int, kind core.TrackKind) (core.MediaTrack, error) {
-	info, err := d.Inspect(ctx, path, core.KindVideo)
-	if err != nil {
-		return core.MediaTrack{}, err
-	}
-	for _, t := range info.Tracks {
-		if t.Index == index && t.Kind == kind {
-			return t, nil
-		}
-	}
-	return core.MediaTrack{}, ErrUnsupported
+func (d Decoders) inspectVideo(ctx context.Context, path string) (videoProbe, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return d.probeFile(ctx, path)
 }
 
 // Subtitles converts an admitted text stream to local WebVTT.
 func (d Decoders) Subtitles(ctx context.Context, path string, index int, at int64, out io.Writer) error {
-	t, err := d.track(ctx, path, index, core.TrackSubtitle)
+	if d.FFmpeg == "" {
+		return ErrUnsupported
+	}
+	p, err := d.inspectVideo(ctx, path)
 	if err != nil {
 		return err
 	}
-	if !t.Supported || d.FFmpeg == "" {
+	if !p.supportsTrack(index, core.TrackSubtitle) {
 		return ErrUnsupported
 	}
 	return runTool(ctx, d.FFmpeg, out, ffmpegArgs("-ss", ssTime(at), "-i", path, "-map", "0:"+strconv.Itoa(index), "-f", "webvtt", "-")...)

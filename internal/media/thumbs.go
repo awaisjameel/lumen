@@ -11,6 +11,7 @@ import (
 	"math"
 	"runtime/trace"
 	"strconv"
+	"time"
 
 	"github.com/evanoberholster/imagemeta/imagehash"
 
@@ -127,6 +128,7 @@ type Decoders struct {
 
 	// foreground runs the tools at normal priority: a viewer is waiting.
 	foreground bool
+	probes     *videoProbeCache
 }
 
 // Metadata reads what a file says about itself: EXIF for photos, the
@@ -146,10 +148,14 @@ func (d Decoders) Metadata(ctx context.Context, path string, kind core.Kind) (Me
 	if err != nil {
 		return Metadata{Orientation: 1}, err
 	}
-	return Metadata{
-		TakenAt: v.TakenAt, Width: v.Width, Height: v.Height, Orientation: 1, Camera: v.Camera, Lat: v.Lat, Lon: v.Lon,
+	m := Metadata{
+		TakenAt: v.Capture.takenAt(time.Now()), Width: v.Width, Height: v.Height, Orientation: 1, Camera: v.Camera,
 		Duration: v.Duration, VideoCodec: v.Codec, AudioCodec: v.Audio,
-	}, nil
+	}
+	if v.HasLocation {
+		m.Lat, m.Lon = &v.Lat, &v.Lon
+	}
+	return m, nil
 }
 
 // Thumbnail decodes a file once into both thumbnail sizes and its
