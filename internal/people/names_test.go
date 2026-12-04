@@ -153,7 +153,8 @@ func TestOddOnesFirstPreservesInputOrderForTies(t *testing.T) {
 		{ID: 1, Vec: []float32{1, 0}},
 		{ID: 6, Vec: []float32{1}}, // A face from a different model does not enter the mean.
 	}
-	if got, want := OddOnesFirst(faces), []int64{6, 4, 5, 2, 1, 3}; !slices.Equal(got, want) {
-		t.Errorf("order = %v, want %v", got, want)
+	got, err := OddOnesFirst(t.Context(), faces)
+	if want := []int64{6, 4, 5, 2, 1, 3}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v: %v", got, want, err)
 	}
 }

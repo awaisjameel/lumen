@@ -14,11 +14,12 @@ import (
 type PeopleService struct {
 	store  *store.Store
 	engine *people.Engine // nil when faces can't be recognised
+	review *store.FaceReviewReader
 }
 
 // NewPeopleService returns the people service (engine is nil without face models).
 func NewPeopleService(st *store.Store, engine *people.Engine) *PeopleService {
-	return &PeopleService{store: st, engine: engine}
+	return &PeopleService{store: st, engine: engine, review: store.NewFaceReviewReader(st, people.OddOnesFirst)}
 }
 
 // People lists everyone in the photos: named people first, then by how
@@ -43,7 +44,7 @@ func (s *PeopleService) PersonFacts(ctx context.Context, id int64) (core.PersonF
 
 // PersonFaceReview returns the ranking and the first 24 faces for review.
 func (s *PeopleService) PersonFaceReview(ctx context.Context, id int64) (core.FaceReview, error) {
-	return s.store.PersonFaceReview(ctx, id, 24, people.OddOnesFirst)
+	return s.review.Read(ctx, id, 24)
 }
 
 // PersonFacePage reads the next faces from a ranking that is still current.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
+	"sync"
 
 	"lumen/internal/core"
 )
@@ -22,11 +24,55 @@ const faceReviewRevision = `SELECT (SELECT value FROM cluster_revision WHERE id 
 
 var personFaceFilter = ` WHERE f.person_id = ?1 AND ` + visibleA + ` AND ` + faceShown + ` AND NOT ` + labelBlocked(core.BlockPerson, "f.person_id")
 
-// PersonFaceReview ranks the visible faces and reads the first page together so
-// its IDs, total and details all describe the same snapshot.
-func (s *Store) PersonFaceReview(ctx context.Context, id int64, limit int, rank func([]FaceRankInput) []int64) (core.FaceReview, error) {
+// FaceReviewReader holds at most the latest successfully read ranking. The
+// budget is one MiB of IDs, including very large reviewed people.
+type FaceReviewReader struct {
+	store *Store
+	rank  func(context.Context, []FaceRankInput) ([]int64, error)
+
+	mu     sync.Mutex // Guards recent; its stored IDs are immutable.
+	recent faceRanking
+}
+
+type faceRanking struct {
+	person, revision int64
+	ids              []int64
+}
+
+const faceReviewCacheLimit = (1 << 20) / 8
+
+// NewFaceReviewReader uses rank to order a visible person's faces.
+func NewFaceReviewReader(st *Store, rank func(context.Context, []FaceRankInput) ([]int64, error)) *FaceReviewReader {
+	return &FaceReviewReader{store: st, rank: rank}
+}
+
+func (r *FaceReviewReader) cached(person, revision int64) []int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.recent.person == person && r.recent.revision == revision {
+		return r.recent.ids
+	}
+	return nil
+}
+
+func (r *FaceReviewReader) remember(person, revision int64, ids []int64) {
+	if len(ids) > faceReviewCacheLimit {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// A slower read from an old snapshot must not evict a newer ranking.
+	if r.recent.revision <= revision {
+		r.recent = faceRanking{person, revision, slices.Clone(ids)}
+	}
+}
+
+// Read uses a ranking only when its revision matches the current snapshot.
+// The person and first page still come from that same visibility-checked read.
+func (r *FaceReviewReader) Read(ctx context.Context, id int64, limit int) (core.FaceReview, error) {
 	var review core.FaceReview
-	err := s.read(ctx, func(tx *sql.Tx) error {
+	cold := false
+	err := r.store.read(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, faceReviewRevision).Scan(&review.Revision); err != nil {
 			return err
 		}
@@ -35,24 +81,43 @@ func (s *Store) PersonFaceReview(ctx context.Context, id int64, limit int, rank 
 			return err
 		}
 		review.Person = person
-		inputs, err := queryAll(ctx, tx, func(r *sql.Rows) (f FaceRankInput, err error) {
-			var vec sql.RawBytes
-			err = r.Scan(&f.ID, &f.ByUser, &vec)
-			f.Vec = bytesFloat32(vec)
-			return f, err
-		}, `SELECT f.id, COALESCE(f.assigned_by = 'user', 0), f.vec
-			FROM faces f JOIN assets a ON a.id = f.asset_id`+personFaceFilter+` ORDER BY a.taken_at DESC, f.id`, id)
-		if err != nil {
-			return err
+		review.IDs = r.cached(id, review.Revision)
+		if review.IDs == nil {
+			cold = true
+			inputs, err := faceRankInputs(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			review.IDs, err = r.rank(ctx, inputs)
+			if err != nil {
+				return err
+			}
 		}
-		review.IDs = rank(inputs)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		review.Faces, err = faceReviewDetails(ctx, tx, id, review.IDs[:min(len(review.IDs), limit)])
+		review.Faces, err = faceReviewDetails(ctx, tx, id, review.IDs[:min(len(review.IDs), max(limit, 0))])
 		return err
 	})
-	return review, err
+	if err != nil {
+		return review, err
+	}
+	if err := ctx.Err(); err != nil {
+		return core.FaceReview{}, err
+	}
+	if cold {
+		r.remember(id, review.Revision, review.IDs)
+	} else {
+		review.IDs = slices.Clone(review.IDs)
+	}
+	return review, nil
+}
+
+func faceRankInputs(ctx context.Context, tx *sql.Tx, id int64) ([]FaceRankInput, error) {
+	return queryAll(ctx, tx, func(r *sql.Rows) (f FaceRankInput, err error) {
+		var vec sql.RawBytes
+		err = r.Scan(&f.ID, &f.ByUser, &vec)
+		f.Vec = bytesFloat32(vec)
+		return f, err
+	}, `SELECT f.id, COALESCE(f.assigned_by = 'user', 0), f.vec
+		FROM faces f JOIN assets a ON a.id = f.asset_id`+personFaceFilter+` ORDER BY a.taken_at DESC, f.id`, id)
 }
 
 // PersonFacePage checks the ranking and visibility in the same read as the

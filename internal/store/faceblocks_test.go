@@ -239,11 +239,12 @@ func TestLabelModeTakesCoveredFacesOutOfFaceListsButKeepsThePhotos(t *testing.T)
 			t.Fatalf("photo %d faces = %+v, %v; want %d", i+1, faces, err, want)
 		}
 	}
-	review, err := l.st.PersonFaceReview(l.ctx, blocked, 24, unrankedFaceIDs)
+	reader := NewFaceReviewReader(l.st, unrankedFaceIDs)
+	review, err := reader.Read(l.ctx, blocked, 24)
 	if !errors.Is(err, ErrNotFound) || len(review.Faces) != 0 || len(review.IDs) != 0 {
 		t.Fatalf("blocked person's faces for review = %+v, %v", review, err)
 	}
-	if review, err := l.st.PersonFaceReview(l.ctx, friend, 24, unrankedFaceIDs); err != nil || len(review.Faces) != 2 {
+	if review, err := reader.Read(l.ctx, friend, 24); err != nil || len(review.Faces) != 2 {
 		t.Fatalf("friend's faces = %+v, %v", review, err)
 	}
 	people, err := l.st.People(l.ctx)

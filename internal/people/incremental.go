@@ -42,9 +42,9 @@ func (s *clusterState) update(ctx context.Context, snapshot store.ClusterSnapsho
 	rebuild := map[int64]bool{}
 	rejectDirty := map[int64]bool{}
 	if snapshot.Full {
-		s.faces = map[int64]store.ClusterFace{}
+		s.faces = make(map[int64]store.ClusterFace, len(snapshot.Faces))
 		s.loose = map[int64]store.ClusterFace{}
-		s.people = map[int64]*personSum{}
+		s.people = make(map[int64]*personSum, len(snapshot.People))
 		s.pairs = map[personPair]bool{}
 	}
 	for _, id := range snapshot.Removed {
