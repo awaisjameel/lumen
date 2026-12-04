@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	"io"
 	"math"
+	"runtime/trace"
 	"strconv"
 
 	"github.com/evanoberholster/imagemeta/imagehash"
@@ -155,6 +156,7 @@ func (d Decoders) Metadata(ctx context.Context, path string, kind core.Kind) (Me
 // perceptual hash, upright. A video's come from its first clear frame, and
 // it also gets a sprite.
 func (d Decoders) Thumbnail(ctx context.Context, path string, kind core.Kind, orientation int) (Thumbs, error) {
+	defer trace.StartRegion(ctx, "media.decode_thumbnail").End()
 	if kind == core.KindVideo {
 		return d.videoThumbnail(ctx, path)
 	}
@@ -203,6 +205,7 @@ func (d Decoders) Decode(ctx context.Context, path string, kind core.Kind, orien
 // DecodePage is Decode for one page of a file, counted from 0. Only a TIFF
 // has pages after its first; the index and the models read the first.
 func (d Decoders) DecodePage(ctx context.Context, path string, kind core.Kind, orientation, side, page int) (Image, error) {
+	defer trace.StartRegion(ctx, "media.decode_pixels").End()
 	src, err := d.open(ctx, path, kind, orientation, side)
 	if err != nil {
 		return Image{}, err

@@ -65,7 +65,7 @@ FACE_DIM = 128
 
 def siglip2(src: Path, dst: Path, fixtures: Path | None) -> None:
     dst.mkdir(parents=True, exist_ok=True)
-    vision(src / "vision_model_fp16.onnx", dst / "vision.onnx")
+    vision_io = vision(src / "vision_model_fp16.onnx", dst / "vision.onnx")
     text_io = text(src / "text_model_fp16.onnx", dst / "text.onnx")
     tokenizer(src / "tokenizer.json", dst / "tokenizer.bin", fixtures)
     scale, bias = logit_params()
@@ -80,6 +80,7 @@ def siglip2(src: Path, dst: Path, fixtures: Path | None) -> None:
                 "logitScale": scale,
                 "logitBias": bias,
                 "textIO": text_io,
+                "visionIO": vision_io,
             },
             indent=2,
         ).encode()
@@ -94,8 +95,9 @@ def keep_output(model: onnx.ModelProto, output: str) -> onnx.ModelProto:
     return Extractor(model).extract_model(inputs, [output])
 
 
-def vision(src: Path, dst: Path) -> None:
+def vision(src: Path, dst: Path) -> dict[str, str]:
     m = keep_output(onnx.load(src), "pooler_output")
+    names = tower_io(m)
     for d, v in zip(m.graph.input[0].type.tensor_type.shape.dim, [BATCH, 3, IMAGE_SIZE, IMAGE_SIZE], strict=True):
         d.ClearField("dim_param")
         d.dim_value = v
@@ -105,13 +107,13 @@ def vision(src: Path, dst: Path) -> None:
     onnx.checker.check_model(m)
     onnx.save(m, dst)
     print(f"vision: {dst.stat().st_size >> 20} MB")
+    return names
 
 
 def text(src: Path, dst: Path) -> dict[str, str]:
     m = keep_output(onnx.load(src), "pooler_output")
     g = m.graph
-    if len(g.input) != 1:
-        sys.exit("text model: expected one input")
+    names = tower_io(m)
     table = next(t for t in g.initializer if t.name == "text_model.embeddings.token_embedding.weight")
     users = [n for n in g.node if table.name in n.input]
     if len(users) != 1 or users[0].op_type != "Gather":
@@ -145,6 +147,14 @@ def text(src: Path, dst: Path) -> dict[str, str]:
         g.node.insert(idx + i, n)
     size = save_text_graph(m, dst)
     print(f"text: {size >> 20} MB (external weights, token table int8, max abs error {err:.2e})")
+    return names
+
+
+def tower_io(model: onnx.ModelProto) -> dict[str, str]:
+    """Record the packaged tower's names after its outputs have been pruned."""
+    g = model.graph
+    if len(g.input) != 1 or len(g.output) != 1:
+        sys.exit("SigLIP tower: expected one input and one output")
     return {"input": g.input[0].name, "output": g.output[0].name}
 
 

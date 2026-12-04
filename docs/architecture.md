@@ -54,6 +54,15 @@ spikes/              Phase 0 experiments and later feasibility probes (own Go mo
 
 **Indexing.** Files are identified by an xxh3-128 hash of their contents (files over 64 MB hash their size and three 4 MB windows). Each asset goes through metadata, thumbnails (256 and 1024 px, plus a 64-bit perceptual hash), the image embedding, faces, text recognition and XMP export, through a durable job queue in SQLite: newest first, on-screen days first, resumed after a crash. Changing what a stage produces bumps its version, which re-runs only that stage. Indexing runs below normal priority on half the processor's threads by default, rests the GPU a third of the time, and waits on battery, behind a game or full-screen video, and while other programs keep the processor busy.
 
+The scanner reuses each hash worker's buffer for whole files and sampled
+windows. The thumbnail stage reserves a bounded slot before decoding pixels
+for faces and offers them after the thumbnail write succeeds. Photo model
+inputs are prepared before taking the shared image encoder. New SigLIP
+bundles describe both towers' input and output names in their manifest,
+so the engine can open the actual session directly. Older bundles discover
+their names from the graph. The OCR stage checks eligible batches in the
+reader pool and uses the writer to recheck and remove stale jobs.
+
 **Misnamed photos.** The extension says whether a file is media, and the first bytes say which decoder reads a photo (`contentFamily` in `internal/media`): a JPEG saved as `.heic` or a JPEG XL named `.jpg` is read as what it is. Camera RAW is believed by name, because it is a TIFF inside. Photos indexed before this are read again only where the name had chosen the wrong decoder.
 
 **Damaged cache files.** A thumbnail or viewing copy that a power cut left empty or zeroed counts as missing and is made again from the original.

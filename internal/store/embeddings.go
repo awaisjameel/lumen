@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"runtime/trace"
 	"strings"
 	"time"
 	"unsafe"
@@ -48,6 +49,7 @@ func (s *Store) SaveEmbeddings(ctx context.Context, model, version string, rs []
 
 // SaveEmbeddingVersions saves embeddings at their media-kind-specific stage versions.
 func (s *Store) SaveEmbeddingVersions(ctx context.Context, model string, version StageVersion, rs []EmbedResult) error {
+	defer trace.StartRegion(ctx, "store.save_embeddings").End()
 	if len(rs) == 0 {
 		return nil
 	}

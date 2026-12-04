@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/zeebo/xxh3"
+
 	"lumen/internal/core"
 	"lumen/internal/store"
 )
@@ -121,6 +123,50 @@ func TestFingerprintIdentifiesContent(t *testing.T) {
 	h2 := sum(write("big2.mp4", big))
 	if bytes.Equal(h1, h2) {
 		t.Fatal("sampled hash missed a change in the middle window")
+	}
+}
+
+func TestAReusedFingerprinterKeepsFullAndSampledContentIDs(t *testing.T) {
+	dir := t.TempDir()
+	full := filepath.Join(dir, "small.jpg")
+	sample := filepath.Join(dir, "large.mp4")
+	pixels := bytes.Repeat([]byte("small"), 70_000)
+	if err := os.WriteFile(full, pixels, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	size := int64(fullHashLimit + 1)
+	f, err := os.Create(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	window := bytes.Repeat([]byte{1, 2, 3, 4}, sampleWindow/4)
+	if _, err := f.WriteAt(window, size/2-sampleWindow/2); err != nil {
+		t.Fatal(err)
+	}
+	sampled := fmt.Appendf(nil, "lumen-sampled:%d:", size)
+	sampled = append(sampled, make([]byte, sampleWindow)...)
+	sampled = append(sampled, window...)
+	sampled = append(sampled, make([]byte, sampleWindow)...)
+	fullID, sampleID := xxh3.Hash128(pixels).Bytes(), xxh3.Hash128(sampled).Bytes()
+
+	var fp fingerprinter
+	for _, tc := range []struct {
+		path string
+		size int64
+		id   [16]byte
+	}{
+		{full, int64(len(pixels)), fullID},
+		{sample, size, sampleID},
+		{full, int64(len(pixels)), fullID},
+	} {
+		got, err := fp.sum(t.Context(), tc.path, tc.size)
+		if err != nil || !bytes.Equal(got, tc.id[:]) {
+			t.Fatalf("%s: content ID %x, want %x, err %v", tc.path, got, tc.id, err)
+		}
 	}
 }
 

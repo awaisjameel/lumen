@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"runtime/trace"
 	"strings"
 	"time"
 	"unicode"
@@ -58,6 +59,7 @@ func ocrPhoto(asset string) string {
 // setting and the queue change in one transaction, so a failure leaves
 // neither; the settings cache follows only once it has committed.
 func (s *Store) SetOCR(ctx context.Context, on bool) error {
+	defer trace.StartRegion(ctx, "store.ocr_setting").End()
 	value := "0"
 	if on {
 		value = "1"
@@ -100,12 +102,22 @@ func (s *Store) KeepEligibleOCR(ctx context.Context, items []JobItem) ([]JobItem
 	if err != nil {
 		return nil, err
 	}
+	ineligible := ` FROM asset_jobs WHERE stage = ?1 AND status = 'pending'
+		AND asset_id IN (SELECT value FROM json_each(?2))
+		AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.id = asset_jobs.asset_id AND ` + ocrEligible("a") + `)`
+	args := []any{core.StageOCR, string(list)}
+	// The ordinary batch is still eligible. Check from the reader pool;
+	// only stale jobs need the writer, where eligibility is checked again.
+	var stale bool
+	if err := s.r.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1"+ineligible+")", args...).Scan(&stale); err != nil {
+		return nil, err
+	}
+	if !stale {
+		return items, nil
+	}
 	dropped := map[int64]bool{}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `DELETE FROM asset_jobs WHERE stage = ?1 AND status = 'pending'
-			AND asset_id IN (SELECT value FROM json_each(?2))
-			AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.id = asset_jobs.asset_id AND `+ocrEligible("a")+`)
-			RETURNING asset_id`, core.StageOCR, string(list))
+		rows, err := tx.QueryContext(ctx, "DELETE"+ineligible+" RETURNING asset_id", args...)
 		if err != nil {
 			return err
 		}
@@ -136,6 +148,7 @@ func (s *Store) KeepEligibleOCR(ctx context.Context, items []JobItem) ([]JobItem
 // eligible while nothing was watching (a changed tag confidence, a tag the
 // user added). It reports how many it queued.
 func (s *Store) QueueOCR(ctx context.Context) (n int64, err error) {
+	defer trace.StartRegion(ctx, "store.ocr_reconcile").End()
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		on, err := ocrOn(ctx, tx)
 		if err != nil || !on {
@@ -162,6 +175,7 @@ func ocrOn(ctx context.Context, tx *sql.Tx) (bool, error) {
 // are queued in the same transaction, so none is missed between the save and
 // a later look.
 func queueOCR(ctx context.Context, tx *sql.Tx, ids []int64) error {
+	defer trace.StartRegion(ctx, "store.ocr_scoped").End()
 	if len(ids) == 0 {
 		return nil
 	}

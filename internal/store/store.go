@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"runtime"
+	"runtime/trace"
 	"sort"
 	"strconv"
 	"strings"
@@ -301,26 +302,38 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 // runTx is tx, with the settling optional: a migration must not settle,
 // because the tables it needs may not exist yet.
 func (s *Store) runTx(ctx context.Context, settle bool, fn func(*sql.Tx) error) error {
+	wait := trace.StartRegion(ctx, "store.writer_wait")
 	tx, err := s.w.BeginTx(ctx, nil)
+	wait.End()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // after Commit: sql.ErrTxDone, ignored; else fn's error is the one that matters
-	if err := fn(tx); err != nil {
+	trace.WithRegion(ctx, "store.transaction_body", func() { err = fn(tx) })
+	if err != nil {
 		return err
 	}
 	if settle {
-		if err := settleDirty(ctx, tx); err != nil {
-			return fmt.Errorf("settle event tags: %w", err)
-		}
-		if err := settleBlockedAssets(ctx, tx); err != nil {
-			return fmt.Errorf("settle blocked assets: %w", err)
-		}
-		if err := settleKeptCounts(ctx, tx); err != nil {
-			return fmt.Errorf("settle kept counts: %w", err)
+		if err := settleTransaction(ctx, tx); err != nil {
+			return err
 		}
 	}
+	defer trace.StartRegion(ctx, "store.commit").End()
 	return tx.Commit()
+}
+
+func settleTransaction(ctx context.Context, tx *sql.Tx) error {
+	defer trace.StartRegion(ctx, "store.settle").End()
+	if err := settleDirty(ctx, tx); err != nil {
+		return fmt.Errorf("settle event tags: %w", err)
+	}
+	if err := settleBlockedAssets(ctx, tx); err != nil {
+		return fmt.Errorf("settle blocked assets: %w", err)
+	}
+	if err := settleKeptCounts(ctx, tx); err != nil {
+		return fmt.Errorf("settle kept counts: %w", err)
+	}
+	return nil
 }
 
 // querier is a connection pool or a transaction.

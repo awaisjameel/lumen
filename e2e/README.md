@@ -122,6 +122,23 @@ Save the previous production executable before rebuilding, then run `LUMEN_PREVI
 
 ## Performance
 
+For an indexing trace, set `LUMEN_INDEX_TRACE=1` when launching a production
+build with a fresh scratch `LUMEN_DATA_DIR`. From this directory,
+`LUMEN_INDEX_TRACE=1 node perf/index.mjs <exe> <scratch-directory>` runs
+the photo fixture through the normal pipeline and closes the app. Open the
+resulting scratch file with `go tool trace <scratch-directory>/index-*.trace`.
+For mixed media, repeat from the app with videos enabled and use the same
+source folders and build settings for each run. Import into an empty scratch
+library, then rescan it with the same files on disk.
+
+The trace measures directory walking, fingerprinting, ingest and per-stage
+processing. CPU, encoder and GPU waits have separate regions from inference.
+SQLite writer acquisition, body, settlement and commit are separate, as are
+OCR enablement, startup reconciliation and asset-scoped scheduling. Regions
+can overlap across goroutines. Compare their durations alongside wall-clock
+throughput. Take frame and memory measurements in separate runs when measuring
+trace overhead.
+
 The `favourite-undo` suite records forward capture and inverse call counts,
 maximum outstanding writes, IDs per request, JSON request bytes, elapsed
 restoration time and animation-frame gaps. It asserts bounded work, and reports

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/trace"
 	"sync"
 	"time"
 )
@@ -43,7 +44,10 @@ func (m *model[T]) lock(ctx context.Context) error {
 }
 
 func (m *model[T]) acquire(ctx context.Context) (value T, release func(), err error) {
-	if err := m.lock(ctx); err != nil {
+	wait := trace.StartRegion(ctx, "index.model_wait")
+	err = m.lock(ctx)
+	wait.End()
+	if err != nil {
 		return value, func() {}, err
 	}
 	value, err = m.get()

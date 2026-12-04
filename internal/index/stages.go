@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"runtime/trace"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -101,6 +102,7 @@ func (b *stageBackoff) fail(now time.Time) time.Duration {
 // at work (Indexer.working) from a batch it fetches until it runs out or fails.
 func runStage[R any](ctx context.Context, ix *Indexer, s stage[R]) {
 	var backoff stageBackoff
+	processRegion := string(s.name) + ".process"
 	defer ix.setWorking(s.work, false)
 	for {
 		if !ix.waitTurn(ctx, s.name, s.model) {
@@ -132,7 +134,9 @@ func runStage[R any](ctx context.Context, ix *Indexer, s stage[R]) {
 			}
 			continue
 		}
+		processing := trace.StartRegion(ctx, processRegion)
 		results, err := s.process(ctx, items)
+		processing.End()
 		if ctx.Err() != nil {
 			return // don't save half-cancelled work; it simply re-runs next time
 		}
@@ -337,8 +341,18 @@ func (ix *Indexer) doThumbnail(ctx context.Context, j store.JobItem, keep bool) 
 	}
 	var t media.Thumbs
 	var err error
-	if keep && ix.pixels.room() {
-		t, _ = ix.thumbnailForFaces(ctx, j)
+	var decoded, shared media.Image
+	if keep {
+		if finish := ix.pixels.reserve(j.AssetID, j.Orientation); finish != nil {
+			defer func() { finish(shared) }()
+			im, decodeErr := ix.cache.Decoder.Decode(ctx, j.Path, j.Kind, j.Orientation, faceSide)
+			if decodeErr == nil {
+				t, err = media.ThumbsFromImage(im)
+				if err == nil {
+					decoded = im
+				}
+			}
+		}
 	}
 	if t.Large == nil {
 		// Not kept, or that failed: the usual way, whose result or error
@@ -357,22 +371,9 @@ func (ix *Indexer) doThumbnail(ctx context.Context, j store.JobItem, keep bool) 
 		r.Err = "write thumbnail: " + err.Error()
 		return r
 	}
+	shared = decoded
 	r.PHash = &t.PHash
 	return r
-}
-
-// thumbnailForFaces decodes a photo at faceSide, keeps it for the faces
-// stage and makes the thumbnails from it.
-func (ix *Indexer) thumbnailForFaces(ctx context.Context, j store.JobItem) (media.Thumbs, error) {
-	im, err := ix.cache.Decoder.Decode(ctx, j.Path, j.Kind, j.Orientation, faceSide)
-	if err != nil {
-		return media.Thumbs{}, err
-	}
-	t, err := media.ThumbsFromImage(im)
-	if err == nil {
-		ix.pixels.put(j.AssetID, j.Orientation, im)
-	}
-	return t, err
 }
 
 // embedWorkers is how many photos have their image model input (read from
@@ -388,6 +389,7 @@ const embedWorkers = 4
 // reads once more. read is media.ModelInput; tests replace it.
 func modelInput(ctx context.Context, cache *media.Cache, id int64, orig media.Original, side int,
 	read func(path string, side int) ([]byte, error)) ([]byte, error) {
+	defer trace.StartRegion(ctx, "index.thumbnail_model_input").End()
 	path := cache.Path(id, core.ThumbLarge)
 	var err error
 	for attempt := range 2 {
@@ -414,12 +416,6 @@ func (ix *Indexer) doEmbeddings(ctx context.Context, items []store.JobItem) ([]s
 	if err := ix.search.Wait(ctx); err != nil {
 		return nil, fmt.Errorf("search engine: %w", err)
 	}
-	enc, done, err := ix.encoder.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	generation := ix.search.LabelsGeneration()
 	side := ix.search.Model().ImageSize
 	results := make([]store.EmbedResult, len(items))
 	inputs := make([][]byte, len(items))
@@ -427,7 +423,6 @@ func (ix *Indexer) doEmbeddings(ctx context.Context, items []store.JobItem) ([]s
 		j := items[i]
 		r := &results[i]
 		r.AssetID = j.AssetID
-		r.LabelsGeneration = generation
 		defer recoverInto(&r.Err, j.Path)
 		if j.Kind != core.KindPhoto {
 			return
@@ -453,6 +448,17 @@ func (ix *Indexer) doEmbeddings(ctx context.Context, items []store.JobItem) ([]s
 		return nil, ctx.Err()
 	}
 
+	// Preparing the thumbnail inputs needs no model. Let the video stage
+	// keep using the shared encoder until this batch is ready to run.
+	enc, done, err := ix.encoder.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	generation := ix.search.LabelsGeneration()
+	for i := range results {
+		results[i].LabelsGeneration = generation
+	}
 	b := &modelBatch{enc: enc, cpu: ix.cpu}
 	for i, in := range inputs {
 		if in == nil {
@@ -546,6 +552,7 @@ func (b *modelBatch) encode(ctx context.Context) ([][]float32, error) {
 		}
 		defer release()
 	}
+	defer trace.StartRegion(ctx, "index.encode_image_batch").End()
 	return b.enc.Encode(b.inputs)
 }
 

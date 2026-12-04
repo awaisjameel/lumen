@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"runtime/trace"
 	"slices"
 	"sync"
 )
@@ -70,6 +71,7 @@ func (b *cpuBudget) acquire(ctx context.Context, n int) (context.Context, func()
 	w := &budgetWait{n: n, ready: make(chan struct{})}
 	b.waiting = append(b.waiting, w)
 	b.mu.Unlock()
+	defer trace.StartRegion(ctx, "index.cpu_wait").End()
 	select {
 	case <-w.ready:
 		return b.held(ctx, w.n) // set before ready closed
