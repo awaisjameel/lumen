@@ -667,14 +667,15 @@ func assetDetail(ctx context.Context, q querier, id int64, unlocked bool) (core.
 
 // MediaFile is what the media handler needs to serve an asset.
 type MediaFile struct {
-	Paths        []string // every copy on disk, the primary one (see primaryFile) first
-	Ext          string
-	Kind         core.Kind
-	Orientation  int
-	ThumbVersion int
-	VideoCodec   string
-	AudioCodec   string
-	Duration     int64
+	Paths         []string // every copy on disk, the primary one (see primaryFile) first
+	Ext           string
+	Kind          core.Kind
+	Orientation   int
+	Width, Height int
+	ThumbVersion  int
+	VideoCodec    string
+	AudioCodec    string
+	Duration      int64
 }
 
 // AssetFile returns what serving an asset needs, with every file it is in:
@@ -683,9 +684,10 @@ func (s *Store) AssetFile(ctx context.Context, id int64, unlocked bool) (MediaFi
 	var m MediaFile
 	err := s.read(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT ext, kind, orientation, thumb_version,
-			COALESCE(video_codec, ''), COALESCE(audio_codec, ''), COALESCE(duration_ms, 0)
+			COALESCE(video_codec, ''), COALESCE(audio_codec, ''), COALESCE(duration_ms, 0),
+			COALESCE(width, 0), COALESCE(height, 0)
 			FROM assets WHERE id = ? AND `+servableOf(unlocked), id).
-			Scan(&m.Ext, &m.Kind, &m.Orientation, &m.ThumbVersion, &m.VideoCodec, &m.AudioCodec, &m.Duration)
+			Scan(&m.Ext, &m.Kind, &m.Orientation, &m.ThumbVersion, &m.VideoCodec, &m.AudioCodec, &m.Duration, &m.Width, &m.Height)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}

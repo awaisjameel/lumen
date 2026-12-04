@@ -30,10 +30,11 @@ type Original struct {
 // the bytes the thumbnails and sprites take, and which assets were shown
 // since the database last heard of it.
 type Cache struct {
-	Dir       string
-	Decoder   Decoder
-	Renderer  Renderer
-	rendering chan struct{} // one process and cache mutation at a time
+	Dir        string
+	Decoder    Decoder
+	Renderer   Renderer
+	rendering  chan struct{} // one process and cache mutation at a time
+	renderSize int64         // guarded by rendering, negative until measured
 
 	rebuilding stripes        // one rebuild per asset at a time; waiting for it can be cancelled
 	writing    [64]sync.Mutex // one writer per asset at a time: Windows refuses two renames onto one file
@@ -44,7 +45,7 @@ type Cache struct {
 
 // NewCache returns the cache in dir, rebuilding with d.
 func NewCache(dir string, d Decoder) *Cache {
-	c := &Cache{Dir: dir, Decoder: d, rendering: make(chan struct{}, 1)}
+	c := &Cache{Dir: dir, Decoder: d, rendering: make(chan struct{}, 1), renderSize: -1}
 	for i := range c.rebuilding {
 		c.rebuilding[i] = make(chan struct{}, 1)
 	}

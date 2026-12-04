@@ -221,15 +221,10 @@ func (c *Cache) Inspect(ctx context.Context, path string, kind core.Kind) (core.
 		if inspector, ok := c.Renderer.(interface {
 			Inspect(context.Context, string) (core.MediaInspection, error)
 		}); ok {
-			select {
-			case c.rendering <- struct{}{}:
-				defer func() { <-c.rendering }()
-			case <-ctx.Done():
-				return core.MediaInspection{}, ctx.Err()
-			}
-			if err := ctx.Err(); err != nil {
+			if err := c.takeRenderTurn(ctx); err != nil {
 				return core.MediaInspection{}, err
 			}
+			defer func() { <-c.rendering }()
 			return inspector.Inspect(ctx, path)
 		}
 	}
@@ -248,83 +243,130 @@ func (c *Cache) Subtitles(ctx context.Context, path string, index int, at int64,
 	return d.Subtitles(ctx, path, index, at, out)
 }
 
-// RenderFile caches only the current source revision. It serialises workers
-// and eviction, and rechecks the source before publishing a finished decode.
-func (c *Cache) RenderFile(ctx context.Context, id int64, path string, orientation, side int) (string, core.RenderInfo, error) {
-	return c.RenderPage(ctx, id, path, orientation, side, 0)
+func (c *Cache) takeRenderTurn(ctx context.Context) error {
+	select {
+	case c.rendering <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-c.rendering
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
-// RenderPage is RenderFile for one page of a file, counted from 0.
-func (c *Cache) RenderPage(ctx context.Context, id int64, path string, orientation, side, page int) (string, core.RenderInfo, error) {
+// PrepareRender describes the current viewing copy, making it if necessary.
+func (c *Cache) PrepareRender(ctx context.Context, id int64, path string, orientation, side, page int) (core.RenderInfo, error) {
+	_, info, err := c.renderCopy(ctx, id, path, orientation, side, page, false)
+	return info, err
+}
+
+// OpenRender opens a validated copy for the current source revision. The
+// caller closes it. A hit needs no worker or mutation turn, and an open copy
+// remains readable if eviction or a settings clear removes its name.
+func (c *Cache) OpenRender(ctx context.Context, id int64, path string, orientation, side, page int) (*os.File, core.RenderInfo, error) {
+	return c.renderCopy(ctx, id, path, orientation, side, page, true)
+}
+
+func (c *Cache) renderCopy(ctx context.Context, id int64, path string, orientation, side, page int, keepOpen bool) (*os.File, core.RenderInfo, error) {
 	info := core.RenderInfo{Page: page}
-	if c.Renderer == nil {
-		return "", info, ErrUnsupported
+	if c.Renderer == nil || page < 0 {
+		return nil, info, ErrUnsupported
 	}
+	side = min(max(side, RenderSideMin), RenderSide)
 	render := func(ctx context.Context) ([]byte, error) { return c.Renderer.Render(ctx, path, orientation, side) }
 	if page != 0 {
 		pages, ok := c.Renderer.(PageRenderer)
-		if !ok || page < 0 {
-			return "", info, ErrUnsupported
+		if !ok {
+			return nil, info, ErrUnsupported
 		}
 		render = func(ctx context.Context) ([]byte, error) { return pages.RenderPage(ctx, path, orientation, side, page) }
 	}
-	side = min(max(side, RenderSideMin), RenderSide)
-	select {
-	case c.rendering <- struct{}{}:
-		defer func() { <-c.rendering }()
-	case <-ctx.Done():
-		return "", info, ctx.Err()
+
+	dst, _, err := c.renderPath(ctx, path, id, orientation, side, &info)
+	if err != nil {
+		return nil, info, err
+	}
+	if f, header, err := openRender(ctx, dst, side, keepOpen); err == nil {
+		header.describe(&info)
+		return f, info, nil
+	}
+
+	if err := c.takeRenderTurn(ctx); err != nil {
+		return nil, info, err
+	}
+	defer func() { <-c.rendering }()
+	// The source or the cache may have changed while another worker had the turn.
+	dst, before, err := c.renderPath(ctx, path, id, orientation, side, &info)
+	if err != nil {
+		return nil, info, err
+	}
+	f, header, err := openRender(ctx, dst, side, keepOpen)
+	if err == nil {
+		header.describe(&info)
+		return f, info, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		c.renderSize = -1 // a damaged entry may have changed size on disk
+	}
+	jpeg, err := render(ctx)
+	if err != nil {
+		return nil, info, err
+	}
+	header, err = inspectRender(ctx, bytes.NewReader(jpeg), int64(len(jpeg)), side)
+	if err != nil {
+		return nil, info, err
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		return nil, info, err
+	}
+	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return nil, info, errors.New("source changed during render")
+	}
+	replaced, err := c.trimRenders(ctx, dst, int64(len(jpeg)))
+	if err != nil {
+		return nil, info, err
 	}
 	if err := ctx.Err(); err != nil {
-		return "", info, err
+		return nil, info, err
 	}
-	before, err := os.Stat(path)
+	if err := c.writeAtomic(dst, jpeg); err != nil {
+		return nil, info, err
+	}
+	c.renderSize += int64(len(jpeg)) - replaced
+	header.describe(&info)
+	if !keepOpen {
+		return nil, info, ctx.Err()
+	}
+	f, err = core.OpenShared(dst)
 	if err != nil {
-		return "", info, err
+		return nil, info, err
+	}
+	if err := ctx.Err(); err != nil {
+		_ = f.Close()
+		return nil, info, err
+	}
+	return f, info, nil
+}
+
+func (c *Cache) renderPath(ctx context.Context, path string, id int64, orientation, side int, info *core.RenderInfo) (dst string, source os.FileInfo, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	source, err = os.Stat(path)
+	if err != nil {
+		return "", nil, err
 	}
 	// Display rotation and flip are applied by the viewer and by export, so
 	// they are not part of the key: changing them must not decode again.
-	key := sha256.Sum256(fmt.Appendf(nil, "%s:%d:%d:%d:%d:%s", path, before.Size(), before.ModTime().UnixNano(), orientation, side, renderVersion))
-	if page != 0 { // the first page keeps the key it always had
-		key = sha256.Sum256(fmt.Appendf(nil, "%x:page-%d", key, page))
+	key := sha256.Sum256(fmt.Appendf(nil, "%s:%d:%d:%d:%d:%s", path, source.Size(), source.ModTime().UnixNano(), orientation, side, renderVersion))
+	if info.Page != 0 { // the first page keeps the key it always had
+		key = sha256.Sum256(fmt.Appendf(nil, "%x:page-%d", key, info.Page))
 	}
 	info.Revision = hex.EncodeToString(key[:])
-	dir := filepath.Join(c.Dir, "render")
-	dst := filepath.Join(dir, fmt.Sprintf("%d-%s.jpg", id, info.Revision))
-	header, err := readRender(ctx, dst, side)
-	if cerr := ctx.Err(); cerr != nil {
-		return "", info, cerr
-	}
-	if err != nil {
-		// Not made yet, or a copy damaged on disk (power lost as it was
-		// written): either way it is made from the original.
-		jpeg, err := render(ctx)
-		if err != nil {
-			return "", info, err
-		}
-		header, err = inspectRender(ctx, bytes.NewReader(jpeg), int64(len(jpeg)), side)
-		if err != nil {
-			return "", info, err
-		}
-		after, err := os.Stat(path)
-		if err != nil {
-			return "", info, err
-		}
-		if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-			return "", info, errors.New("source changed during render")
-		}
-		if err := ctx.Err(); err != nil {
-			return "", info, err
-		}
-		if err := c.trimRenders(ctx, dir, int64(len(jpeg))); err != nil {
-			return "", info, err
-		}
-		if err := c.writeAtomic(dst, jpeg); err != nil {
-			return "", info, err
-		}
-	}
-	info.Width, info.Height, info.Preview = header.width, header.height, header.preview
-	return dst, info, nil
+	return filepath.Join(c.renderDir(), fmt.Sprintf("%d-%s.jpg", id, info.Revision)), source, nil
 }
 
 type renderHeader struct {
@@ -332,15 +374,36 @@ type renderHeader struct {
 	preview       bool
 }
 
-func readRender(ctx context.Context, path string, side int) (renderHeader, error) {
-	f, err := os.Open(path)
+func (h renderHeader) describe(info *core.RenderInfo) {
+	info.Width, info.Height, info.Preview = h.width, h.height, h.preview
+}
+
+func openRender(ctx context.Context, path string, side int, keepOpen bool) (*os.File, renderHeader, error) {
+	f, err := core.OpenShared(path)
 	if err != nil {
-		return renderHeader{}, err
+		return nil, renderHeader{}, err
 	}
-	defer f.Close()
+	h, err := readRenderHeader(ctx, f, side)
+	if err == nil && keepOpen {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil || !keepOpen {
+		_ = f.Close()
+		f = nil
+	}
+	return f, h, err
+}
+
+func readRenderHeader(ctx context.Context, f *os.File, side int) (renderHeader, error) {
 	fi, err := f.Stat()
 	if err != nil {
 		return renderHeader{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return renderHeader{}, ErrUnsupported
 	}
 	return inspectRender(ctx, f, fi.Size(), side)
 }
@@ -370,26 +433,53 @@ func inspectRender(ctx context.Context, src io.Reader, size int64, side int) (re
 	return renderHeader{width: cfg.Width, height: cfg.Height, preview: preview}, nil
 }
 
-func (c *Cache) trimRenders(ctx context.Context, dir string, incoming int64) error {
-	d, err := os.Open(dir)
+func (c *Cache) renderDir() string { return filepath.Join(c.Dir, "render") }
+
+func (c *Cache) renderEntries(ctx context.Context) (files []os.FileInfo, total int64, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	d, err := os.Open(c.renderDir())
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	defer d.Close()
-	// File info from the directory is enough to budget and order these copies.
-	files, err := d.Readdir(-1)
+	// Windows supplies size and modification time in the directory listing.
+	files, err = d.Readdir(-1)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-	var total int64
+	files = slices.DeleteFunc(files, func(fi os.FileInfo) bool { return !fi.Mode().IsRegular() })
 	for _, fi := range files {
 		total += fi.Size()
 	}
-	if total+incoming <= renderCacheBytes {
-		return nil
+	return files, total, ctx.Err()
+}
+
+// trimRenders assumes the caller holds the mutation turn. Most writes fit
+// using the running total. Remeasure on pressure, first use or damage, and
+// order the files only when a measured write needs space.
+func (c *Cache) trimRenders(ctx context.Context, dst string, incoming int64) (replaced int64, err error) {
+	if c.renderSize >= 0 && c.renderSize+incoming <= renderCacheBytes {
+		return 0, nil
+	}
+	files, total, err := c.renderEntries(ctx)
+	if err != nil {
+		return 0, err
+	}
+	c.renderSize = total
+	name := filepath.Base(dst)
+	for _, fi := range files {
+		if fi.Name() == name {
+			replaced = fi.Size()
+			break
+		}
+	}
+	if c.renderSize-replaced+incoming <= renderCacheBytes {
+		return replaced, nil
 	}
 	slices.SortFunc(files, func(a, b os.FileInfo) int {
 		if order := a.ModTime().Compare(b.ModTime()); order != 0 {
@@ -397,76 +487,59 @@ func (c *Cache) trimRenders(ctx context.Context, dir string, incoming int64) err
 		}
 		return cmp.Compare(a.Name(), b.Name())
 	})
-	// A small bounded cache evicts the oldest published copy. Originals and the
-	// thumbnail cache are outside this directory and cannot be removed here.
 	for _, fi := range files {
-		if total+incoming <= renderCacheBytes {
+		if c.renderSize-replaced+incoming <= renderCacheBytes {
 			break
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
-		if err := os.Remove(filepath.Join(dir, fi.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			// Something else holds it (a virus scanner, say): the next oldest
-			// goes instead, as the photo being opened must not wait for it.
+		if fi.Name() == name {
+			continue
+		}
+		if err := os.Remove(filepath.Join(c.renderDir(), fi.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			// Something else holds it (a virus scanner, say): try the next copy.
 			slog.Debug("trim rendered copies", "err", err)
 			continue
 		}
-		total -= fi.Size()
+		c.renderSize -= fi.Size()
 	}
-	return nil
+	return replaced, nil
 }
 
-// RenderBytes is how much disk the viewing copies take now. They are
-// disposable: each is made again from its original when next asked for.
+// RenderBytes is how much disk the viewing copies take now. Settings reads
+// the disk so that a file removed outside Lumen is no longer counted there.
 func (c *Cache) RenderBytes() (int64, error) {
-	entries, err := os.ReadDir(filepath.Join(c.Dir, "render"))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	var total int64
-	for _, entry := range entries {
-		if fi, err := entry.Info(); err == nil { // one removed meanwhile counts for nothing
-			total += fi.Size()
-		}
-	}
-	return total, nil
+	_, total, err := c.renderEntries(context.Background())
+	return total, err
 }
 
 // ClearRenders deletes every viewing copy and returns the bytes freed. It
 // takes the renderer's turn, so no copy is being written meanwhile. Originals,
 // thumbnails and the library are outside this folder and are not touched.
 func (c *Cache) ClearRenders(ctx context.Context) (int64, error) {
-	select {
-	case c.rendering <- struct{}{}:
-		defer func() { <-c.rendering }()
-	case <-ctx.Done():
-		return 0, ctx.Err()
+	if err := c.takeRenderTurn(ctx); err != nil {
+		return 0, err
 	}
-	dir := filepath.Join(c.Dir, "render")
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
+	defer func() { <-c.rendering }()
+	files, _, err := c.renderEntries(ctx)
 	if err != nil {
 		return 0, err
 	}
+	c.renderSize = -1 // a failed or cancelled clear must be remeasured
 	var freed int64
-	for _, entry := range entries {
+	dir := c.renderDir()
+	for _, fi := range files {
 		if err := ctx.Err(); err != nil {
 			return freed, err
 		}
-		fi, err := entry.Info()
-		if err != nil || entry.IsDir() {
+		if err := os.Remove(filepath.Join(dir, fi.Name())); errors.Is(err, os.ErrNotExist) {
 			continue
-		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+		} else if err != nil {
 			return freed, err
 		}
 		freed += fi.Size()
 	}
+	c.renderSize = 0
 	return freed, nil
 }

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 
@@ -65,47 +66,58 @@ func (m *MediaService) RenderPage(ctx context.Context, id int64, side, page int)
 			return core.RenderInfo{}, store.ErrNotFound
 		}
 	}
-	_, info, err := m.prepareRender(ctx, id, side, page, unlocked)
+	_, info, err := m.prepareRender(ctx, id, side, page, unlocked, false)
 	return info, err
 }
 
-func (m *MediaService) prepareRender(ctx context.Context, id int64, side, page int, unlocked bool) (string, core.RenderInfo, error) {
+func (m *MediaService) prepareRender(ctx context.Context, id int64, side, page int, unlocked, serve bool) (*os.File, core.RenderInfo, error) {
 	var info core.RenderInfo
 	ctx, release, ok := m.renders.hold(ctx)
 	if !ok {
-		return "", info, context.Canceled
+		return nil, info, context.Canceled
 	}
 	defer release()
 	f, err := m.store.AssetFile(ctx, id, unlocked)
 	if err != nil {
-		return "", info, err
+		return nil, info, err
 	}
 	if f.Kind != core.KindPhoto {
-		return "", info, store.ErrNotFound
+		return nil, info, store.ErrNotFound
 	}
 	path, ok := readablePath(f)
 	if !ok {
-		return "", info, store.ErrNotFound
+		return nil, info, store.ErrNotFound
 	}
 	if page < 0 || page >= maxPages {
-		return "", info, store.ErrNotFound
+		return nil, info, store.ErrNotFound
 	}
-	dst, info, err := m.cache.RenderPage(ctx, id, path, f.Orientation, side, page)
+	var file *os.File
+	if serve {
+		file, info, err = m.cache.OpenRender(ctx, id, path, f.Orientation, side, page)
+	} else {
+		info, err = m.cache.PrepareRender(ctx, id, path, f.Orientation, side, page)
+	}
 	if err != nil {
-		return "", info, err
+		return nil, info, err
 	}
-	if page != 0 {
-		// The library records the first page's size; a later page may differ,
-		// so all that is known is whether it reached the render's bound.
+	// A block may have changed while the worker was decoding the original.
+	visible, err := m.store.AssetVisible(ctx, id, unlocked)
+	if err != nil || !visible {
+		if file != nil {
+			_ = file.Close()
+		}
+		if err == nil {
+			err = store.ErrNotFound
+		}
+		return nil, info, err
+	}
+	if page == 0 {
+		info.Limited = info.Width < f.Width || info.Height < f.Height
+	} else {
+		// A later page can have different dimensions from the indexed first page.
 		info.Limited = max(info.Width, info.Height) >= min(max(side, media.RenderSideMin), media.RenderSide)
-		return dst, info, nil
 	}
-	d, err := m.store.AssetDetail(ctx, id, unlocked)
-	if err != nil {
-		return "", info, err
-	}
-	info.Limited = info.Width < d.Width || info.Height < d.Height
-	return dst, info, nil
+	return file, info, nil
 }
 
 // maxPages bounds the page a request may name, whatever a file declares.
@@ -120,16 +132,17 @@ func (m *MediaService) serveRender(w http.ResponseWriter, r *http.Request, id in
 			return
 		}
 	}
-	dst, info, err := m.prepareRender(r.Context(), id, side, page, unlocked)
+	file, info, err := m.prepareRender(r.Context(), id, side, page, unlocked, true)
 	if !served(w, err, id) {
 		return
 	}
+	defer file.Close()
 	if r.URL.Query().Get("v") != info.Revision {
 		http.Error(w, "source changed", http.StatusConflict)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	serveFile(w, r, dst, "image/jpeg")
+	serveOpened(w, r, file, "image/jpeg")
 }
 
 func renderSide(value string) (int, bool) {

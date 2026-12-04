@@ -48,7 +48,10 @@ func TestRenderCapabilityMatchesTheRuntimeAndSourceBudget(t *testing.T) {
 }
 
 // pageRenderer renders page n as a picture n pixels wider than the first.
-type pageRenderer struct{ t *testing.T }
+type pageRenderer struct {
+	t     *testing.T
+	after func()
+}
 
 func (r pageRenderer) Render(ctx context.Context, path string, orientation, side int) ([]byte, error) {
 	return r.RenderPage(ctx, path, orientation, side, 0)
@@ -57,12 +60,15 @@ func (r pageRenderer) Render(ctx context.Context, path string, orientation, side
 func (r pageRenderer) RenderPage(_ context.Context, _ string, _, _, page int) ([]byte, error) {
 	var b bytes.Buffer
 	check(r.t, jpeg.Encode(&b, image.NewNRGBA(image.Rect(0, 0, 4+page, 3)), nil))
+	if r.after != nil {
+		r.after()
+	}
 	return b.Bytes(), nil
 }
 
 func TestALaterPageIsRenderedAndServedOnlyUnderItsOwnRevision(t *testing.T) {
 	l := newShownLibrary(t, 1)
-	l.cache.Renderer = pageRenderer{t}
+	l.cache.Renderer = pageRenderer{t: t}
 	ctx := t.Context()
 	first, err := l.m.Render(ctx, 1, 1024)
 	check(t, err)
@@ -85,5 +91,18 @@ func TestALaterPageIsRenderedAndServedOnlyUnderItsOwnRevision(t *testing.T) {
 	}
 	if _, err := l.m.RenderPage(ctx, 1, 1024, -1); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("page -1: %v, want not found", err)
+	}
+}
+
+func TestRenderRechecksVisibilityAfterALaterPageIsDecoded(t *testing.T) {
+	l := newShownLibrary(t, 1)
+	ctx := t.Context()
+	id := l.ids[0]
+	l.cache.Renderer = pageRenderer{t: t, after: func() {
+		_, err := l.st.SetBlock(ctx, core.BlockAsset, id, "", core.BlockPhotos)
+		check(t, err)
+	}}
+	if _, err := l.m.RenderPage(ctx, id, 1024, 2); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a block applied during decoding returned %v", err)
 	}
 }
