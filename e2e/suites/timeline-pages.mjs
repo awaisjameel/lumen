@@ -19,6 +19,7 @@ const before = newest - pageSize + 1
 const after = before - 1
 const pin = '760142'
 const cell = (id) => `#cell-${id}`
+const active = (id) => `.scroller[aria-activedescendant="cell-${id}"]`
 const selected = (n) => `[role="toolbar"][aria-label="${n.toLocaleString('en-US')} selected"]`
 const windowReads = new Map(['Days', 'TimelinePage'].map((name) => [bindingID('libraryservice', name), name]))
 const requests = new Map()
@@ -69,12 +70,19 @@ try {
     first.some((row) => row.method === 'TimelinePage' && row.args[0] === day && row.args[2] === 0) &&
     first.every((row) => row.bytes < 16_000), first)
 
-  phase = 'grid navigation'
+  phase = 'grid anchor'
   await scrollTo(pageSize - 1)
-  await page.locator(cell(before)).click()
+  // The scroller has already brought the row into view. Wait for that
+  // specific tile, then use the harness's native click on its handle.
+  const boundary = await page.waitForSelector(cell(before), { visible: true })
+  await boundary.click()
+  await page.waitForSelector(active(before))
+
+  phase = 'grid next page'
   await page.focus('.scroller')
   await page.keyboard.press('ArrowRight')
-  await page.waitForSelector(`.scroller[aria-activedescendant="cell-${after}"]`)
+  await page.waitForSelector(active(after))
+  phase = 'grid keyboard range'
   await page.keyboard.down('Shift')
   try {
     await page.keyboard.press('ArrowLeft')
@@ -98,7 +106,7 @@ try {
     Number.parseInt(await position(), 10) === Number.parseInt(previous, 10) + 1)
   await page.keyboard.press('Escape')
   await page.waitForSelector('.viewer', { hidden: true })
-  await page.waitForSelector(`.scroller[aria-activedescendant="cell-${after}"]`)
+  await page.waitForSelector(active(after))
   s.check('the viewer returns to the same selection and grid position', await page.$(selected(2)))
 
   phase = 'file context menu'
@@ -155,7 +163,9 @@ try {
   await s.settleErrors()
   s.check('the native timeline reported no unexpected errors', !s.appErrors().length, s.appErrors())
 } catch (error) {
-  s.check('large-day timeline acceptance reaches the end', false, { phase, error: String(error) })
+  s.check('large-day timeline acceptance reaches the end', false, {
+    phase, error: String(error), cause: error instanceof Error && error.cause ? String(error.cause) : undefined,
+  })
   await page.screenshot({ path: join(s.out, 'failure.png') }).catch(() => undefined)
 } finally {
   await close(app)

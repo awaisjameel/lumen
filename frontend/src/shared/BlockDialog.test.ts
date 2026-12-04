@@ -38,6 +38,15 @@ function mountDialog() {
   return mountInApp(BlockDialog)
 }
 
+it('opens a request already pending when the dialog mounts', async () => {
+  const saved = block(BlockKind.BlockTag, 1, 'First')
+  wrapper = mountDialog()
+  await flushPromises()
+  expect(body.find('[data-block-form]').exists()).toBe(true)
+  await body.get('[data-block="cancel"]').trigger('click')
+  expect(await saved).toBe(false)
+})
+
 it('cancels a batch between items while settling the current item once', async () => {
   const pending = deferred<BlockChange>()
   vi.mocked(engine.setBlock).mockReturnValueOnce(pending.promise)

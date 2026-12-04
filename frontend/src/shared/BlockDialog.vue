@@ -28,34 +28,38 @@ const busy = ref(false)
 const batchCancelled = ref(false)
 const isBatchCancelled = () => batchCancelled.value
 
-watch(blockRequest, async (request, previous) => {
-  ready.value = false
-  pin.value = ''
-  confirmPIN.value = ''
-  pinStep.value = false
-  configurationFailed.value = false
-  if (!request) {
-    return
-  }
-  if (!previous) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  mode.value = request.photosAllowed ? BlockMode.BlockPhotos : BlockMode.BlockLabel
-  lookalikes.value = false
-  configured.value = true
-  pin.value = ''
-  confirmPIN.value = ''
-  error.value = ''
-  try {
-    const got = await engine.blockPINConfigured()
+watch(
+  blockRequest,
+  async (request, previous) => {
+    ready.value = false
+    pin.value = ''
+    confirmPIN.value = ''
+    pinStep.value = false
+    configurationFailed.value = false
+    if (!request) {
+      return
+    }
+    if (!previous) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    mode.value = request.photosAllowed ? BlockMode.BlockPhotos : BlockMode.BlockLabel
+    lookalikes.value = false
+    configured.value = true
+    pin.value = ''
+    confirmPIN.value = ''
+    error.value = ''
+    try {
+      const got = await engine.blockPINConfigured()
+      if (blockRequest.value !== request) return
+      configured.value = got
+    } catch (e) {
+      if (blockRequest.value !== request) return
+      configurationFailed.value = true
+      error.value = errorText(e)
+    }
     if (blockRequest.value !== request) return
-    configured.value = got
-  } catch (e) {
-    if (blockRequest.value !== request) return
-    configurationFailed.value = true
-    error.value = errorText(e)
-  }
-  if (blockRequest.value !== request) return
-  ready.value = true
-})
+    ready.value = true
+  },
+  { immediate: true },
+)
 
 const open = computed({
   get: () => ready.value && blockRequest.value !== null,

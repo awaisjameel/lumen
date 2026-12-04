@@ -221,7 +221,7 @@ func (s *SearchService) PrepareSearch(ctx context.Context) error {
 	if err := s.engine.Wait(ctx); err != nil {
 		return nil //nolint:nilerr // the search itself reports why the AI can't run
 	}
-	return s.engine.PrepareSearch()
+	return s.engine.PrepareSearch(ctx)
 }
 
 // SuggestTags returns Things whose names contain text, for the search box

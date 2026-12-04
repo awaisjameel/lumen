@@ -77,6 +77,7 @@ func main() {
 // database is closed by a defer on every path that opened it, after the
 // indexer has stopped.
 func run() (result error) {
+	started := time.Now()
 	paths, err := core.DefaultPaths()
 	if err != nil {
 		return err
@@ -146,10 +147,12 @@ func run() (result error) {
 		defer stop()
 	}
 
+	dbStarted := time.Now()
 	st, err := store.Open(paths.DBPath)
 	if err != nil {
 		return fmt.Errorf("open library: %w", err)
 	}
+	dbOpened := time.Since(dbStarted)
 	schema, err := st.SchemaVersion(context.Background())
 	if err != nil {
 		_ = st.Close()
@@ -220,7 +223,9 @@ func run() (result error) {
 	if err != nil {
 		slog.Error("videos can't play: no video server", "err", err)
 	}
+	aiStarted := time.Now()
 	models := startAI(paths, st)
+	aiOpened := time.Since(aiStarted)
 	events := &services.Emitter{App: app}
 	ix := index.New(st, paths, cache, models, events)
 
@@ -280,6 +285,7 @@ func run() (result error) {
 		app.RegisterService(svc)
 	}
 
+	slog.Info("startup services ready", "database", dbOpened.Round(time.Millisecond), "ai", aiOpened.Round(time.Millisecond), "took", time.Since(started).Round(time.Millisecond))
 	w := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Lumen",
 		Width:            1280,
@@ -292,7 +298,10 @@ func run() (result error) {
 	})
 	// The window's WebView2 processes started below normal with Lumen; once
 	// the page runs, they are back at normal (see raiseWebView).
-	w.OnWindowEvent(windowevents.Common.WindowRuntimeReady, func(*application.WindowEvent) { go raiseWebView() })
+	w.OnWindowEvent(windowevents.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+		slog.Info("window runtime ready", "took", time.Since(started).Round(time.Millisecond))
+		go raiseWebView()
+	})
 	window.Store(w)
 	if admission.Health != nil {
 		timer := time.AfterFunc(60*time.Second, func() {
@@ -449,11 +458,13 @@ func (b *background) ServiceStartup(ctx context.Context, _ application.ServiceOp
 }
 
 func (b *background) start(ctx context.Context) {
+	started := time.Now()
 	// Before indexing writes thumbnails: it removes the folder they are
 	// written through.
 	if err := b.cache.SweepTemp(); err != nil {
 		slog.Warn("tidy thumbnail cache", "err", err)
 	}
+	slog.Info("temporary thumbnail cache checked", "took", time.Since(started).Round(time.Millisecond))
 	if b.search != nil {
 		b.search.Start(ctx)
 	}
@@ -462,8 +473,12 @@ func (b *background) start(ctx context.Context) {
 		b.workers.Go(b.stream.Run)
 	}
 	b.workers.Go(func() {
+		started := time.Now()
 		if err := b.cache.SweepFrames(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("tidy thumbnail cache", "err", err)
+		}
+		if ctx.Err() == nil {
+			slog.Info("video frame cache checked", "took", time.Since(started).Round(time.Millisecond))
 		}
 	})
 }

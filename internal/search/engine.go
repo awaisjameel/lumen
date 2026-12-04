@@ -31,6 +31,7 @@ const (
 	textIdle       = 5 * time.Minute
 	textBatch      = 32 // prompts embedded per run of the text model
 	queryCache     = 64 // recent query embeddings kept
+	vectorIdle     = 5 * time.Minute
 	// unavailableTTL is how long the set of assets that must not take up
 	// result slots (hidden, trashed, gone) is reused. A stale set only
 	// costs slots: results are filtered by visibility again when shown.
@@ -41,29 +42,28 @@ const (
 const MaxQueryRunes = 500
 
 var (
-	// ErrNotLoaded means the engine could not load its index or Things;
+	// ErrNotLoaded means the engine could not load its vectors or Things;
 	// the error it wraps says why.
 	ErrNotLoaded = errors.New("search could not start")
 	// ErrClosed means the engine was closed (Lumen is shutting down).
 	ErrClosed = errors.New("search has stopped")
 )
 
-// Engine answers searches and scores Things. It owns the in-memory index,
-// loads the text model when a search needs it and frees it when idle.
+// Engine answers searches and scores Things. It keeps prompt vectors ready
+// for indexing and loads the searchable asset vectors and text model on demand.
 type Engine struct {
 	store *store.Store
 	model ai.Model
-	index *Index
-	video *videoIndex
 
 	started atomic.Bool
-	loaded  chan struct{} // closed once Start's first load of the index and labels ended
+	loaded  chan struct{} // closed once Start's first load of Things ended
 	stopped chan struct{} // closed once Start's goroutine (loading and retrying) ended
 	loadMu  sync.Mutex
 	loadErr error // why the last load failed; nil once one succeeded
 	// loadMu guards loader startup, cancellation and shutdown as well as loadErr.
-	loadCancel context.CancelFunc
-	stopping   bool
+	loadCancel   context.CancelFunc
+	vectorCancel context.CancelFunc
+	stopping     bool
 
 	textMu   sync.Mutex
 	text     *ai.TextEncoder
@@ -86,7 +86,11 @@ type Engine struct {
 	// tagMu orders CreateLabel's re-scoring of the index with Commit, so
 	// every image is scored against a new Thing exactly once: by the
 	// re-scoring if it was in the index by then, else when it is committed.
-	tagMu sync.Mutex
+	// It also orders loading a snapshot of the vectors with these commits.
+	tagMu       sync.Mutex
+	vectors     *assetVectors
+	vectorUsed  time.Time
+	vectorTimer *time.Timer
 }
 
 type label struct {
@@ -119,7 +123,7 @@ func newLabel(t store.AutoTag, vecs [][]float32) label {
 
 // NewEngine prepares an engine for model. Call Start before use.
 func NewEngine(st *store.Store, m ai.Model) *Engine {
-	return &Engine{store: st, model: m, index: NewIndex(m.Dim), video: newVideoIndex(m.Dim),
+	return &Engine{store: st, model: m,
 		loaded: make(chan struct{}), stopped: make(chan struct{}),
 		queries: map[string][]float32{}, shipped: shippedVectors(m)}
 }
@@ -135,7 +139,7 @@ const (
 	loadRetryMax = 10 * time.Minute
 )
 
-// Start loads the index and the Things in the background, once. Close or
+// Start loads the Things in the background, once. Close or
 // cancellation of ctx stops loading and its retries.
 func (e *Engine) Start(ctx context.Context) {
 	e.loadMu.Lock()
@@ -164,7 +168,7 @@ func (e *Engine) Start(ctx context.Context) {
 				e.labelsMu.RLock()
 				things := len(e.labels)
 				e.labelsMu.RUnlock()
-				slog.Info("search ready", "images", e.index.Len(), "things", things, "took", time.Since(t).Round(time.Millisecond))
+				slog.Info("things ready", "things", things, "took", time.Since(t).Round(time.Millisecond))
 				return
 			}
 			if ctx.Err() != nil {
@@ -217,18 +221,23 @@ func (e *Engine) Wait(ctx context.Context) error {
 	}
 }
 
-// Close waits for Start's loading to end, then frees the text model for
-// good: searches after Close fail with ErrClosed.
+// Close stops startup loading and frees the vectors and text model.
 func (e *Engine) Close() {
 	e.loadMu.Lock()
 	e.stopping = true
 	if e.loadCancel != nil {
 		e.loadCancel()
 	}
+	if e.vectorCancel != nil {
+		e.vectorCancel()
+	}
 	e.loadMu.Unlock()
 	if e.started.Load() {
 		<-e.stopped
 	}
+	e.tagMu.Lock()
+	e.dropVectors()
+	e.tagMu.Unlock()
 	e.textMu.Lock()
 	defer e.textMu.Unlock()
 	e.closed = true
@@ -239,14 +248,6 @@ func (e *Engine) load(ctx context.Context) error {
 	changed, err := e.syncVocabulary(ctx)
 	if err != nil {
 		return fmt.Errorf("sync things: %w", err)
-	}
-	if err := e.store.LoadEmbeddings(ctx, e.model.Version, e.index.reserve, e.index.Put); err != nil {
-		return fmt.Errorf("load embeddings: %w", err)
-	}
-	if err := e.video.load(func(add func(asset, at int64, q []int8, scale float32)) error {
-		return e.store.VideoEmbeddings(ctx, e.model.Version, add)
-	}); err != nil {
-		return fmt.Errorf("load video embeddings: %w", err)
 	}
 	if err := e.loadLabels(ctx, changed); err != nil {
 		return err
@@ -321,15 +322,23 @@ func (e *Engine) loadLabels(ctx context.Context, vocabChanged bool) error {
 	e.labels = labels
 	e.labelsGen.Add(1)
 	e.labelsMu.Unlock()
-	if e.index.Len() > 0 {
-		if retagAll {
-			if err := e.retag(ctx); err != nil { // re-tag every photo from its stored vector
-				return err
-			}
-		} else {
-			for _, l := range relearned {
-				if err := e.rescore(ctx, l); err != nil {
-					return fmt.Errorf("score a relearned thing: %w", err)
+	if retagAll || len(relearned) > 0 {
+		// Embedding stages wait for Things before saving. This snapshot is
+		// only for reconciliation and can be freed once its scores are saved.
+		vectors, err := e.loadVectors(ctx)
+		if err != nil {
+			return err
+		}
+		if vectors.photos.Len() > 0 {
+			if retagAll {
+				if err := e.retag(ctx, vectors); err != nil {
+					return err
+				}
+			} else {
+				for _, l := range relearned {
+					if err := e.rescore(ctx, vectors, l); err != nil {
+						return fmt.Errorf("score a relearned thing: %w", err)
+					}
 				}
 			}
 		}
@@ -344,18 +353,18 @@ func (e *Engine) loadLabels(ctx context.Context, vocabChanged bool) error {
 
 // retag recomputes every photo's AI tags from the index. Needed when the
 // built-in Things change, since kinds are judged against each other.
-func (e *Engine) retag(ctx context.Context) error {
+func (e *Engine) retag(ctx context.Context, vectors *assetVectors) error {
 	t := time.Now()
 	var sets []store.AssetTagSet
 	v := make([]float32, e.model.Dim)
 	videos := map[int64][]store.TagScore{}
-	e.video.each(func(id int64, q []int8, scale float32) {
+	vectors.video.each(func(id int64, q []int8, scale float32) {
 		for i, x := range q {
 			v[i] = float32(x) * scale
 		}
 		videos[id] = BestTags(videos[id], e.Tags(v))
 	})
-	e.index.Each(func(id int64, q []int8, scale float32) {
+	vectors.photos.Each(func(id int64, q []int8, scale float32) {
 		if tags, ok := videos[id]; ok {
 			sets = append(sets, store.AssetTagSet{AssetID: id, Tags: tags})
 			return
@@ -376,7 +385,7 @@ func (e *Engine) retag(ctx context.Context) error {
 // Unlike Tags, it does not hold each image to its maxTagsPerItem best: a
 // Thing the user asked for is kept wherever it scores, until the image is
 // next tagged as a whole.
-func (e *Engine) rescore(ctx context.Context, l label) error {
+func (e *Engine) rescore(ctx context.Context, vectors *assetVectors, l label) error {
 	best := map[int64]float32{}
 	for _, v := range l.vecs {
 		videos := map[int64]bool{}
@@ -385,11 +394,11 @@ func (e *Engine) rescore(ctx context.Context, l label) error {
 				best[id] = p
 			}
 		}
-		e.video.scoreAll(v, func(id int64, cos float32) {
+		vectors.video.scoreAll(v, func(id int64, cos float32) {
 			videos[id] = true
 			record(id, cos)
 		})
-		e.index.ScoreAll(v, func(id int64, cos float32) {
+		vectors.photos.ScoreAll(v, func(id int64, cos float32) {
 			if !videos[id] {
 				record(id, cos)
 			}
@@ -447,11 +456,13 @@ func (e *Engine) Commit(gen uint64, rs []store.EmbedResult, save func([]store.Em
 	if err := save(rs); err != nil {
 		return err
 	}
-	for _, r := range rs {
-		if r.Vec != nil {
-			e.index.Put(r.AssetID, r.Vec, r.Scale)
-			if r.Frames != nil {
-				e.video.replace(r.AssetID, r.Frames)
+	if vectors := e.vectors; vectors != nil {
+		for _, r := range rs {
+			if r.Vec != nil {
+				vectors.photos.Put(r.AssetID, r.Vec, r.Scale)
+				if r.Frames != nil {
+					vectors.video.replace(r.AssetID, r.Frames)
+				}
 			}
 		}
 	}
@@ -480,9 +491,6 @@ func (e *Engine) retagResult(r *store.EmbedResult) {
 		r.Tags = BestTags(r.Tags, e.Tags(unquantize(f.Vec, f.Scale)))
 	}
 }
-
-// Indexed is how many images are searchable.
-func (e *Engine) Indexed() int { return e.index.Len() }
 
 // Tags scores one image (a unit vector) against every Thing and returns the
 // surest, from core.TagConfidenceMin (or the Thing's own floor) up. A
@@ -555,21 +563,7 @@ func (e *Engine) CreateLabel(ctx context.Context, name string) (int64, error) {
 	}
 	vecs, err := e.EncodeText(ctx, prompts...)
 	if err == nil {
-		// Photos the indexer embeds from now on are scored against the new
-		// Thing as they arrive; rescore covers those already indexed.
-		l := label{id: id, vecs: vecs}
-		e.tagMu.Lock()
-		e.labelsMu.Lock()
-		e.labels = append(e.labels, l)
-		e.labelsGen.Add(1)
-		e.labelsMu.Unlock()
-		err = e.rescore(ctx, l)
-		if err == nil {
-			// Until scoring commits, leave the Thing stale so a restart
-			// scores existing photos again after an interrupted creation.
-			err = e.store.SetTagVectors(ctx, id, e.model.Version, slices.Concat(vecs...))
-		}
-		e.tagMu.Unlock()
+		err = e.scoreNewLabel(ctx, label{id: id, vecs: vecs})
 	}
 	if err != nil {
 		// Don't leave a half-made Thing behind, even when ctx ended (the
@@ -589,6 +583,27 @@ func (e *Engine) CreateLabel(ctx context.Context, name string) (int64, error) {
 		return 0, err
 	}
 	return id, nil
+}
+
+func (e *Engine) scoreNewLabel(ctx context.Context, l label) error {
+	e.tagMu.Lock()
+	defer e.tagMu.Unlock()
+	vectors, err := e.useVectorsLocked(ctx)
+	if err != nil {
+		return err
+	}
+	// Commit uses the new Thing for each later batch. Rescoring covers the
+	// assets that had already been committed when it was added.
+	e.labelsMu.Lock()
+	e.labels = append(e.labels, l)
+	e.labelsGen.Add(1)
+	e.labelsMu.Unlock()
+	if err := e.rescore(ctx, vectors, l); err != nil {
+		return err
+	}
+	// Until scoring commits, leave the Thing stale so a restart scores
+	// existing photos again after an interrupted creation.
+	return e.store.SetTagVectors(ctx, l.id, e.model.Version, slices.Concat(l.vecs...))
 }
 
 // ForgetLabel stops scoring a deleted tag. It waits for a load in progress,
@@ -629,6 +644,10 @@ func (e *Engine) Search(ctx context.Context, query string, allow func(id int64) 
 	if err != nil {
 		return nil, false, err
 	}
+	vectors, err := e.useVectors(ctx)
+	if err != nil {
+		return nil, false, err
+	}
 	eligible := func(id int64) bool {
 		return !unavailable[id] && (allow == nil || allow(id))
 	}
@@ -636,12 +655,12 @@ func (e *Engine) Search(ctx context.Context, query string, allow func(id int64) 
 	best := map[int64]Hit{}
 	// A video is found by its moments, which say where it matches; its mean
 	// vector (kept for photos-only paths) could match where no moment does.
-	videos := e.video.assets()
+	videos := vectors.video.assets()
 	photos := func(id int64) bool { return !videos[id] && eligible(id) }
-	for _, h := range e.index.Search(vecs[0], floor, searchLimit+1, photos) {
+	for _, h := range vectors.photos.Search(vecs[0], floor, searchLimit+1, photos) {
 		best[h.ID] = h
 	}
-	for _, h := range e.video.search(vecs[0], floor, searchLimit+1, eligible) {
+	for _, h := range vectors.video.search(vecs[0], floor, searchLimit+1, eligible) {
 		if old, ok := best[h.ID]; !ok || h.Score > old.Score {
 			best[h.ID] = h
 		}
@@ -755,12 +774,16 @@ func (e *Engine) EncodeText(ctx context.Context, texts ...string) ([][]float32, 
 	return out, nil
 }
 
-// PrepareSearch loads the text model ahead of a search (the user is about to
-// type one): loading takes seconds, which the first search would otherwise
-// wait for. The model is freed again after textIdle unused.
-func (e *Engine) PrepareSearch() error {
+// PrepareSearch warms the vectors and text model while the user types.
+func (e *Engine) PrepareSearch(ctx context.Context) error {
+	if _, err := e.useVectors(ctx); err != nil {
+		return err
+	}
 	e.textMu.Lock()
 	defer e.textMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if e.closed {
 		return ErrClosed
 	}

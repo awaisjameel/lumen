@@ -62,6 +62,16 @@ spikes/              Phase 0 experiments and later feasibility probes (own Go mo
 
 **Tags.** A Thing applies to a photo when SigLIP's probability for its best prompt passes the confidence setting (default 0.02; scores from 0.002 up are stored, so the slider needs no re-scan). Generic concepts rarely pass on probability alone, because SigLIP learned from specific web captions, so ten broad kinds of photo are also assigned by best fit. On one real library this found 94% of the people photos, against 16% on probability alone. Prompts were chosen by measuring them on that library.
 
+On startup the search engine prepares Thing prompts for indexing. Existing
+photo and video vectors stay in SQLite until search is focused or requested,
+or a new Thing needs to score existing assets. An upgrade or interrupted
+Thing can use a temporary snapshot to finish re-tagging before the embedding
+stage starts. Embedding commits save to SQLite and update the search snapshot
+while one is in use. Loading and commits share one lock, so an arriving batch
+is covered on either side of the snapshot. Five minutes without search or
+re-scoring releases the in-memory vectors, which can be loaded again from the
+same durable data.
+
 Single and bulk manual tagging share a post-commit outcome policy: an OCR
 scheduling failure cannot change a committed annotation into a failed edit.
 The indexer serialises OCR scheduling with opt-in changes and owns one

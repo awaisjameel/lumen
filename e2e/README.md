@@ -103,7 +103,7 @@ LUMEN_COLD_SCAN_BENCH_ROOT="$PWD/e2e/.work/cold-scan" go test -run '^$' -bench '
 LUMEN_SEARCH_BENCH_DIR="$PWD/e2e/.work/search-bench" go test -run '^$' -bench '^Benchmark(SearchStartupLoad|EmbeddingStartupComparison)$' -benchtime=1x -timeout 1800s ./internal/search
 ```
 
-The search benchmarks build 100,000- and 300,000-vector libraries; `LUMEN_SEARCH_BENCH_DIR` keeps them between runs (about 600 MB), and without it each run builds them again.
+The search benchmarks build 100,000- and 300,000-vector libraries; `LUMEN_SEARCH_BENCH_DIR` keeps them between runs (about 600 MB), and without it each run builds them again. `BenchmarkSearchStartupLoad` reports startup without an index read separately from startup followed by the first vector load. `BenchmarkEmbeddingStartupComparison` measures only the vector load, comparing the sized and unsized loaders.
 
 ## Dependency upgrades
 
