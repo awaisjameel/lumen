@@ -153,11 +153,7 @@ func (s *LibraryService) exportPixels(ctx context.Context, job core.ExportJob, o
 		}
 		im = frame.RGBA()
 	} else {
-		path, _, err := s.media.RenderFile(ctx, job.AssetID, job.From, f.Orientation, job.Options.Side)
-		if err != nil {
-			return err
-		}
-		copyFile, err := core.OpenShared(path)
+		copyFile, _, err := s.media.OpenRender(ctx, job.AssetID, job.From, f.Orientation, job.Options.Side, 0)
 		if err != nil {
 			return err
 		}

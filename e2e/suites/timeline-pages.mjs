@@ -64,6 +64,9 @@ try {
   await page.waitForSelector('.scroller .cell img')
   phase = 'first page'
   await go(page, '/', 0)
+  // The old Favourites grid can still have decoded thumbnails as the
+  // Library route settles. Wait for a tile that belongs to the large day.
+  await page.waitForSelector(cell(newest), { visible: true })
   await usableGrid(page)
   const first = [...requests.values()].filter((row) => row.phase === phase && row.bytes)
   s.must('the first large day reaches usable thumbnails through a bounded page',

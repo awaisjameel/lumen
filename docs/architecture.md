@@ -67,6 +67,16 @@ reader pool and uses the writer to recheck and remove stale jobs.
 
 **Damaged cache files.** A thumbnail or viewing copy that a power cut left empty or zeroed counts as missing and is made again from the original.
 
+**Viewing copies.** A cache hit validates the JPEG header and opens the same
+file for serving or export. Hits do not take the render worker's turn. A
+miss rechecks the current source and cached copy after admission. The
+worker and cache mutations stay serialised. Publishing tracks the bytes
+written, and eviction measures the directory and removes the oldest copies
+when space is needed. An open copy remains readable during eviction or
+clearing. Media admission checks current visibility independently of cache
+state. The viewer reads one bounded neighbourhood for navigation, the
+filmstrip and comparison, and retires it immediately on a privacy change.
+
 **Dates.** EXIF dates have no time zone, so every date is stored as "wall-clock seconds": the camera's clock time encoded as UTC (`core.WallClock`). The UI formats everything in UTC, so a photo taken at 23:30 stays on its own day.
 
 **Tags.** A Thing applies to a photo when SigLIP's probability for its best prompt passes the confidence setting (default 0.02; scores from 0.002 up are stored, so the slider needs no re-scan). Generic concepts rarely pass on probability alone, because SigLIP learned from specific web captions, so ten broad kinds of photo are also assigned by best fit. On one real library this found 94% of the people photos, against 16% on probability alone. Prompts were chosen by measuring them on that library.

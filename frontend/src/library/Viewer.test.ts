@@ -1060,3 +1060,55 @@ it('keeps the filmstrip while the neighbours of the next photo are read', async 
   await flushPromises()
   expect(view().get('button[aria-label="Next"]').attributes('disabled')).toBeDefined()
 })
+
+it('shares one neighbourhood between navigation, the filmstrip and comparison', async () => {
+  const items = [5, 6, 7, 8].map((id) => ({ id, w: 4, h: 3, t: 1, v: id === 6 }))
+  const read = vi.fn().mockResolvedValue(items)
+  vi.mocked(engine.asset).mockImplementation((id) => Promise.resolve({ ...detail, id, video: null }))
+  wrapper = mountViewer({ ...fakeSource({ favourite: vi.fn() }), window: read })
+  await flushPromises()
+  expect(read).toHaveBeenCalledOnce()
+
+  const prefs = usePreferences()
+  prefs.prefs = { ...prefs.prefs, viewer: { ...prefs.viewer, filmstrip: true } }
+  await flushPromises()
+  expect(view().find('nav.filmstrip').exists()).toBe(true)
+  await view().get('button[aria-label="Compare images"]').trigger('click')
+  await flushPromises()
+  expect(read).toHaveBeenCalledOnce()
+  expect(vi.mocked(engine.asset).mock.calls).toEqual([[5], [7]])
+  expect(view().find('.media img.preview[src*="/media/thumb/7/"]').exists()).toBe(true)
+})
+
+it('drops a pending comparison when the viewer steps to another neighbourhood', async () => {
+  const items = [5, 6, 7, 8].map((id) => ({ id, w: 4, h: 3, t: 1 }))
+  const shown = reactive({ id: 5 })
+  const late = deferred<AssetDetail>()
+  const read = vi.fn().mockResolvedValueOnce(items.slice(0, 2)).mockResolvedValueOnce(items.slice(2))
+  vi.mocked(engine.asset).mockImplementation((id) =>
+    id === 6 ? late.promise : Promise.resolve({ ...detail, id, video: null }),
+  )
+  wrapper = mountViewer({
+    ...fakeSource({ favourite: vi.fn() }),
+    window: read,
+    get id() {
+      return shown.id
+    },
+    get item() {
+      return items.find((entry) => entry.id === shown.id) ?? null
+    },
+  })
+  await flushPromises()
+  await view().get('button[aria-label="Compare images"]').trigger('click')
+  await flushPromises()
+  expect(engine.asset).toHaveBeenCalledWith(6)
+
+  shown.id = 8
+  await flushPromises()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(view().find('.media img.preview[src*="/media/thumb/7/"]').exists()).toBe(true)
+  late.resolve({ ...detail, id: 6, video: null })
+  await flushPromises()
+  expect(view().find('.media img.preview[src*="/media/thumb/6/"]').exists()).toBe(false)
+  expect(view().find('.media img.preview[src*="/media/thumb/7/"]').exists()).toBe(true)
+})

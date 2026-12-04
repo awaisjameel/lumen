@@ -40,12 +40,9 @@ const props = defineProps<{ source?: ViewerSource }>()
 const lib = useLibrary()
 const prefs = usePreferences()
 const viewing = computed(() => prefs.viewer)
-const neighbours = shallowRef<GridItem[]>([])
-// The photo they are the neighbours of: only then do their ends say there is nothing further.
-const neighboursOf = ref<number | null>(null)
+const neighbourhood = shallowRef<{ source: ViewerSource; id: number | null; items: GridItem[] }>()
 const comparing = ref(false)
 const comparison = ref<AssetDetail | null>(null)
-const comparisonItem = ref<GridItem | null>(null)
 const linked = ref(true)
 const geometry = ref<ViewGeometry>()
 const sliding = ref(false)
@@ -60,6 +57,17 @@ let neighbourhoodRequest = 0
 let comparisonRequest = 0
 const src = computed(() => props.source ?? libraryViewerSource(lib))
 const item = computed(() => src.value.item)
+// Keep the strip's size on a step within the old window. Only the new
+// window can establish the ends of the source or choose a comparison.
+const neighbours = computed(() => {
+  const known = neighbourhood.value
+  return known?.source === src.value && known.items.some((entry) => entry.id === src.value.id) ? known.items : []
+})
+const currentNeighbours = computed(() => {
+  const known = neighbourhood.value
+  return known?.source === src.value && known.id === src.value.id ? known : undefined
+})
+const comparisonItem = computed(() => currentNeighbours.value?.items.find((entry) => entry.id === comparison.value?.id))
 const actions = computed(() => src.value.actions)
 // Only an ordinary library photo can be a favourite; the same ones keep
 // display adjustments and playback history. The Trash and Blocked do not.
@@ -101,10 +109,12 @@ const heading = computed(() =>
 const neighbourIndex = computed(() => neighbours.value.findIndex((entry) => entry.id === src.value.id))
 const atFirst = computed(() => neighbourIndex.value === 0)
 const atLast = computed(() => neighbourIndex.value >= 0 && neighbourIndex.value === neighbours.value.length - 1)
-const bounded = computed(() => !!src.value.window && neighboursOf.value === src.value.id)
+const bounded = computed(() => !!src.value.window && !!currentNeighbours.value)
 const canPrevious = computed(() => !bounded.value || !atFirst.value)
 const canNext = computed(() => !bounded.value || !atLast.value)
-const canCompare = computed(() => neighbours.value.some((entry) => entry.id !== src.value.id && !entry.v))
+const canCompare = computed(
+  () => !!currentNeighbours.value?.items.some((entry) => entry.id !== src.value.id && !entry.v),
+)
 const adjusted = computed(() => !!detail.value?.adjustment?.rotation || !!detail.value?.adjustment?.flip)
 const positionText = computed(() => {
   const selection = src.value.sel
@@ -238,57 +248,49 @@ function activity(event?: Event) {
     }, 3000)
 }
 
-watch([() => src.value.id, () => viewing.value.filmstrip, comparing], loadNeighbours, { immediate: true })
+watch([src, () => src.value.id], loadNeighbours, { immediate: true })
 
-// What the filmstrip shows stays until the next neighbourhood is read: taking
-// it away at each step, or each change of the library, would resize the
-// picture. One that does not hold the photo shown is of no use meanwhile.
 async function loadNeighbours() {
   const request = ++neighbourhoodRequest
-  const id = src.value.id
-  if (!neighbours.value.some((entry) => entry.id === id)) neighbours.value = []
+  const source = src.value
+  const id = source.id
   try {
-    const items = await src.value.window?.()
-    if (request !== neighbourhoodRequest) return
-    neighbours.value = items ?? []
-    neighboursOf.value = id
+    const items = await source.window?.()
+    if (request === neighbourhoodRequest && src.value === source && source.id === id)
+      neighbourhood.value = { source, id, items: items ?? [] }
   } catch (e) {
     if (request !== neighbourhoodRequest) return
-    neighbours.value = []
-    if (!isCancelled(e)) reportError(e)
+    neighbourhood.value = undefined
+    if (!isCancelled(e)) {
+      comparing.value = false
+      reportError(e)
+    }
   }
 }
 // A block can hide any of them: they go at once.
 onBeforeUnmount(
   onBlocksChanged(() => {
-    neighbours.value = []
+    neighbourhood.value = undefined
     return loadNeighbours()
   }),
 )
 
-watch([comparing, () => src.value.id], async ([value]) => {
+watch([comparing, currentNeighbours], async ([enabled, known], _old, onCleanup) => {
   const request = ++comparisonRequest
-  comparison.value = null
-  comparisonItem.value = null
-  if (!value) return
-  const id = src.value.id
+  onCleanup(() => comparisonRequest++)
+  const other = enabled && known?.items.find((entry) => entry.id !== known.id && !entry.v)
+  if (!other || comparison.value?.id !== other.id) comparison.value = null
+  if (!other) {
+    if (known) comparing.value = false
+    return
+  }
   try {
-    const items = await src.value.window?.()
-    if (request !== comparisonRequest) return
-    const other = items?.find((entry) => entry.id !== id && !entry.v)
-    if (!other) {
-      comparing.value = false
-      return
-    }
     const data = await engine.asset(other.id)
-    if (request === comparisonRequest && comparing.value && src.value.id === id) {
-      comparison.value = data
-      comparisonItem.value = other
-    }
+    if (request === comparisonRequest && comparing.value && currentNeighbours.value === known) comparison.value = data
   } catch (e) {
-    if (request === comparisonRequest) {
+    if (request === comparisonRequest && !isCancelled(e)) {
       comparing.value = false
-      if (!isCancelled(e)) reportError(e)
+      reportError(e)
     }
   }
 })
@@ -312,19 +314,6 @@ useLiveReload(
           loadError.value = errorText(e)
           loading.value = false
         }
-      }
-    }
-    const current = comparison.value
-    if (!current) return
-    const comparisonRevision = comparisonRequest
-    try {
-      const data = await engine.asset(current.id)
-      if (comparisonRevision === comparisonRequest && comparison.value?.id === current.id) comparison.value = data
-    } catch (e) {
-      if (comparisonRevision === comparisonRequest && !isCancelled(e)) {
-        comparing.value = false
-        comparison.value = null
-        comparisonItem.value = null
       }
     }
   },
@@ -609,7 +598,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   detailRequest++
-  comparisonRequest++
   neighbourhoodRequest++
   clearTimeout(slideTimer)
   clearInterval(slideTick)
