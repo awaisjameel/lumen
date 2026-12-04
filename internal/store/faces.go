@@ -208,6 +208,15 @@ type ClusterFace struct {
 	Vec         []float32
 }
 
+const clusterFaceColumns = `f.id, f.asset_id, f.at_ms, COALESCE(f.person_id, 0), COALESCE(f.assigned_by = 'user', 0), f.sharpness, f.yaw, f.vec`
+
+func scanClusterFace(r *sql.Rows) (f ClusterFace, err error) {
+	var vec sql.RawBytes
+	err = r.Scan(&f.ID, &f.AssetID, &f.Frame, &f.Person, &f.ByUser, &f.Sharpness, &f.Yaw, &vec)
+	f.Vec = bytesFloat32(vec)
+	return f, err
+}
+
 // ClusterPerson is a person as clustering sees them.
 type ClusterPerson struct {
 	ID int64
@@ -235,12 +244,7 @@ func (s *Store) ClusterData(ctx context.Context, model string) ([]ClusterFace, [
 }
 
 func clusterData(ctx context.Context, q querier, model string) ([]ClusterFace, []ClusterPerson, []Rejection, error) {
-	faces, err := queryAll(ctx, q, func(r *sql.Rows) (f ClusterFace, err error) {
-		var vec []byte
-		err = r.Scan(&f.ID, &f.AssetID, &f.Frame, &f.Person, &f.ByUser, &f.Sharpness, &f.Yaw, &vec)
-		f.Vec = bytesFloat32(vec)
-		return f, err
-	}, `SELECT f.id, f.asset_id, f.at_ms, COALESCE(f.person_id, 0), COALESCE(f.assigned_by = 'user', 0), f.sharpness, f.yaw, f.vec
+	faces, err := queryAll(ctx, q, scanClusterFace, `SELECT `+clusterFaceColumns+`
 		FROM faces f JOIN assets a ON a.id = f.asset_id
 		WHERE f.model = ? AND `+baseVisibleA+` ORDER BY f.id`, model)
 	if err != nil {
@@ -302,12 +306,7 @@ func (s *Store) ClusterSince(ctx context.Context, model string, cursor ClusterCu
 		}
 		// Keep the journal range outermost: face-ID ordering otherwise invites
 		// a scan of every face instead of seeks for the changed ones.
-		out.Faces, err = queryAll(ctx, tx, func(r *sql.Rows) (f ClusterFace, err error) {
-			var vec []byte
-			err = r.Scan(&f.ID, &f.AssetID, &f.Frame, &f.Person, &f.ByUser, &f.Sharpness, &f.Yaw, &vec)
-			f.Vec = bytesFloat32(vec)
-			return f, err
-		}, `SELECT f.id, f.asset_id, f.at_ms, COALESCE(f.person_id, 0), COALESCE(f.assigned_by = 'user', 0), f.sharpness, f.yaw, f.vec
+		out.Faces, err = queryAll(ctx, tx, scanClusterFace, `SELECT `+clusterFaceColumns+`
 			FROM cluster_faces d INDEXED BY cluster_faces_by_revision CROSS JOIN faces f CROSS JOIN assets a
 			WHERE f.id = d.face_id AND a.id = f.asset_id AND d.revision > ? AND f.model = ? AND `+baseVisibleA+` ORDER BY f.id`, cursor.Revision, model)
 		if err != nil {

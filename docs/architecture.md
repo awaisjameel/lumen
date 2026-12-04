@@ -192,6 +192,19 @@ expose retry and never restore old metadata. Place links use the existing place 
 
 **People.** The following figures are historical tuning evidence, not a promise of recognition accuracy on another library. Clustering joins groups of faces while their average cosine similarity is at least 0.42 (Phase 0 found every group at that threshold held one person). A new person needs clear faces in three photos: sharpness (variance of the Laplacian of the aligned face) at least 15, head turn at most 0.45 eye distances. On 204 office photos with 1,000 faces, 92% were placed into 28 people, each checked by eye to hold one person; the rest wait, unplaced, for more photos of them. The faces stage and clustering never undo the user: see `internal/people/cluster.go`.
 
+The face review keeps up to one MiB of ranked IDs for the most recently
+reviewed person. The existing ranking revision covers assignments, vectors,
+visibility and dates. Only a matching revision can reuse the order. Each
+read checks the current person and first page together in one SQLite
+snapshot, and later pages validate the same revision. Select All continues
+to use the complete ordered ID list, while detail rows are loaded by page.
+
+Cold and incremental clustering use the same retained face and person
+aggregates. When every loose face needs a new neighbour list, disjoint
+blocks let workers score each pair once and update both faces' bounded
+lists. Stable score and ID ties, existing links, and correction constraints
+feed the same merge rules.
+
 **Places.** City names come from [GeoNames](https://www.geonames.org/), licensed under CC BY 4.0. Lumen bundles a reduced 30 September 2026 `cities5000` snapshot (69,760 populated places), with region and country names, so lookups make no network request. A city within 75 km is an approximate label, not an exact administrative boundary. See [data provenance](geonames.md).
 
 **Video probes.** Metadata, posters and sprites, AI sampling, the

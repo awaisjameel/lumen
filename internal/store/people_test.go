@@ -213,7 +213,7 @@ func TestPeopleEdits(t *testing.T) {
 		t.Errorf("empty unnamed person kept: %v", err)
 	}
 	// A named person with no faces left stays.
-	review, err := st.PersonFaceReview(ctx, pa, 0, unrankedFaceIDs)
+	review, err := NewFaceReviewReader(st, unrankedFaceIDs).Read(ctx, pa, 0)
 	check(t, err)
 	if err := st.RejectFaces(ctx, pa, review.IDs); err != nil {
 		t.Fatal(err)

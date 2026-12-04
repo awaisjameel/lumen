@@ -141,10 +141,6 @@ func (e *Engine) decide(ctx context.Context) (store.ClusterChanges, int, error) 
 		e.state = nil
 		return store.ClusterChanges{}, 0, err
 	}
-	if snapshot.Full {
-		c, err := Cluster(ctx, Input{Faces: snapshot.Faces, People: snapshot.People, Rejections: snapshot.Rejections, Links: links}, e.params)
-		return c, len(e.state.faces), err
-	}
 	c, err := e.state.cluster(ctx, loose, snapshot.People, links)
 	return c, len(e.state.faces), err
 }

@@ -80,6 +80,35 @@ func TestMergeStopsWhileBuildingCandidateQueue(t *testing.T) {
 	}
 }
 
+func TestColdLinkerMatchesTheDirectedRankingAcrossEvenAndOddBlocks(t *testing.T) {
+	tie := make([]float32, dim)
+	tie[0] = 1
+	for _, n := range []int{31, 128, 131, 257} {
+		w := newWorld(85, 4)
+		faces := make([]store.ClusterFace, 0, n)
+		for i := range n {
+			face := w.face(i%4, 0)
+			if i%8 == 0 {
+				face.Vec = tie
+			}
+			faces = append(faces, face)
+		}
+		cold, directed := NewLinker(DefaultParams), NewLinker(DefaultParams)
+		// One prior face keeps the directed comparison path as the oracle.
+		if _, err := directed.Update(t.Context(), faces[:1]); err != nil {
+			t.Fatal(err)
+		}
+		want, err := directed.Update(t.Context(), faces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := cold.Update(t.Context(), faces)
+		if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(cold.near, directed.near) {
+			t.Fatalf("cold ranking differs at %d faces: %v", n, err)
+		}
+	}
+}
+
 func TestLinkerStopsWhileComparingOneNewFace(t *testing.T) {
 	l := NewLinker(DefaultParams)
 	faces := make([]store.ClusterFace, 0, 2049)

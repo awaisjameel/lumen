@@ -179,15 +179,16 @@ func TestFaceLookalikeThresholdOnTheFaceCorpus(t *testing.T) {
 		}
 	}
 	faces := 0
+	var vecs [][]float32
+	reader := store.NewFaceReviewReader(st, func(ctx context.Context, inputs []store.FaceRankInput) ([]int64, error) {
+		for _, input := range inputs {
+			vecs = append(vecs, input.Vec)
+		}
+		return nil, ctx.Err()
+	})
 	for _, id := range ids {
-		var vecs [][]float32
-		_, err := st.PersonFaceReview(ctx, id, 0, func(inputs []store.FaceRankInput) []int64 {
-			for _, input := range inputs {
-				vecs = append(vecs, input.Vec)
-			}
-			return nil
-		})
-		if err != nil {
+		vecs = nil
+		if _, err := reader.Read(ctx, id, 0); err != nil {
 			t.Fatal(err)
 		}
 		faces += len(vecs)

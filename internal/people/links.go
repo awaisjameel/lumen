@@ -43,23 +43,18 @@ func NewLinker(p Params) *Linker {
 // nothing is remembered and ctx's error is returned.
 func (l *Linker) Update(ctx context.Context, faces []store.ClusterFace) (map[int64][]int64, error) {
 	var loose []store.ClusterFace
-	isLoose := make(map[int64]bool, len(faces))
-	current := make(map[int64]bool, len(faces)) // present, with the vector the lists were made from
+	isLoose := map[int64]bool{}
 	prints := make(map[int64]uint64, len(faces))
 	for _, f := range faces {
-		fp := fingerprint(f.Vec)
-		prints[f.ID] = fp
-		if old, seen := l.vecOf[f.ID]; !seen || old == fp {
-			current[f.ID] = true
-		}
+		prints[f.ID] = fingerprint(f.Vec)
 		if f.Person == 0 {
 			loose = append(loose, f)
 			isLoose[f.ID] = true
 		}
 	}
 	invalid := map[int64]bool{}
-	for id := range l.vecOf {
-		if !current[id] {
+	for id, old := range l.vecOf {
+		if now, found := prints[id]; !found || old != now {
 			invalid[id] = true
 		}
 	}
@@ -116,35 +111,40 @@ func (l *Linker) updateLoose(ctx context.Context, loose []store.ClusterFace, isL
 	// Each new face against every loose face. Pairs with an old face are
 	// also offered to the old face's list afterwards.
 	lists := make([][]near, len(fresh))
-	back := make([][]near, len(fresh)) // (old face, similarity to this new face)
-	parallel.For(ctx, len(fresh), runtime.NumCPU(), func(k int) {
-		v := loose[fresh[k]]
-		for i, o := range loose {
-			if i%1024 == 0 && ctx.Err() != nil {
-				return
+	var back [][]near
+	if len(fresh) == len(loose) {
+		l.compareFresh(ctx, loose, lists)
+	} else {
+		back = make([][]near, len(fresh)) // (old face, similarity to this new face)
+		parallel.For(ctx, len(fresh), runtime.NumCPU(), func(k int) {
+			v := loose[fresh[k]]
+			for i, o := range loose {
+				if i%1024 == 0 && ctx.Err() != nil {
+					return
+				}
+				if o.ID == v.ID {
+					continue
+				}
+				s := ai.Dot(v.Vec, o.Vec)
+				if s < l.floor {
+					continue
+				}
+				lists[k] = keepTop(lists[k], near{o.ID, s}, l.k, byNear)
+				if _, old := l.near[o.ID]; old {
+					back[k] = append(back[k], near{o.ID, s})
+				}
 			}
-			if o.ID == v.ID {
-				continue
-			}
-			s := ai.Dot(v.Vec, o.Vec)
-			if s < l.floor {
-				continue
-			}
-			lists[k] = keepTop(lists[k], near{o.ID, s}, l.k, byNear)
-			if _, old := l.near[o.ID]; old {
-				back[k] = append(back[k], near{o.ID, s})
-			}
-		}
-	})
+		})
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err // a half-made list would pass for a finished one next time
 	}
 	for k, i := range fresh {
 		l.near[loose[i].ID] = lists[k]
 	}
-	for k, i := range fresh {
-		id := loose[i].ID
-		for _, b := range back[k] {
+	for k, others := range back {
+		id := loose[fresh[k]].ID
+		for _, b := range others {
 			// A face placed and then taken out again can still be listed.
 			if !slices.ContainsFunc(l.near[b.id], func(n near) bool { return n.id == id }) {
 				l.near[b.id] = keepTop(l.near[b.id], near{id, b.s}, l.k, byNear)
@@ -160,6 +160,52 @@ func (l *Linker) updateLoose(ctx context.Context, loose []store.ClusterFace, isL
 		out[id] = ids
 	}
 	return out, nil
+}
+
+// compareFresh scores every unordered pair once. In each round the
+// scheduled block pairs are disjoint, so workers can update both faces'
+// bounded top lists without locks or holding a matrix of scores.
+func (l *Linker) compareFresh(ctx context.Context, loose []store.ClusterFace, lists [][]near) {
+	const blockSize = 64
+	blocks := (len(loose) + blockSize - 1) / blockSize
+	workers := runtime.NumCPU()
+	compare := func(a, b int) {
+		if a >= blocks || b >= blocks {
+			return // An odd number of blocks gives one block a bye.
+		}
+		for i := a * blockSize; i < min(len(loose), (a+1)*blockSize); i++ {
+			if ctx.Err() != nil {
+				return
+			}
+			start := b * blockSize
+			if a == b {
+				start = i + 1 // Inside one block, only its upper triangle.
+			}
+			v := loose[i]
+			for j := start; j < min(len(loose), (b+1)*blockSize); j++ {
+				o := loose[j]
+				score := ai.Dot(v.Vec, o.Vec)
+				if score < l.floor {
+					continue
+				}
+				lists[i] = keepTop(lists[i], near{o.ID, score}, l.k, byNear)
+				lists[j] = keepTop(lists[j], near{v.ID, score}, l.k, byNear)
+			}
+		}
+	}
+	parallel.For(ctx, blocks, workers, func(i int) { compare(i, i) })
+	// Keep the final slot fixed and rotate the others. Each block meets
+	// every other block exactly once over the resulting rounds.
+	slots := blocks + blocks%2
+	for round := 0; round < slots-1 && ctx.Err() == nil; round++ {
+		parallel.For(ctx, slots/2, workers, func(pair int) {
+			if pair == 0 {
+				compare(round, slots-1)
+				return
+			}
+			compare((round+pair)%(slots-1), (round+slots-1-pair)%(slots-1))
+		})
+	}
 }
 
 // fingerprint identifies a vector (FNV-1a over its bits), to notice one
