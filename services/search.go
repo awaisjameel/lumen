@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"maps"
-	"slices"
 
 	"lumen/internal/core"
 	"lumen/internal/index"
@@ -28,7 +26,7 @@ const textHitLimit = 1000
 // semanticSearch is what Search needs of the search engine, which tests
 // replace with a fake.
 type semanticSearch interface {
-	Search(ctx context.Context, query string, allow func(id int64) bool) (hits []search.Hit, complete bool, err error)
+	Search(ctx context.Context, query string, among []int64) (hits []search.Hit, complete bool, err error)
 }
 
 // tagIndexer is the pipeline follow-up and invalidation Things needs.
@@ -86,7 +84,6 @@ func (s *SearchService) Search(ctx context.Context, query string) (core.SearchRe
 	var moments map[int64]int64
 	var waitFor []core.Stage // stages whose photos can't be found yet
 	complete, noAI := true, false
-	var theirs map[int64]bool // the named people's photos; nil if none are named
 	if len(who) > 0 {
 		if ids, err = s.store.PeopleAssets(ctx, who); err != nil {
 			return core.SearchResult{}, err
@@ -94,16 +91,12 @@ func (s *SearchService) Search(ctx context.Context, query string) (core.SearchRe
 		if s.faces {
 			waitFor = append(waitFor, core.StageFaces)
 		}
-		theirs = make(map[int64]bool, len(ids))
-		for _, id := range ids {
-			theirs[id] = true
-		}
 	}
 	// With text left to search for, unless no photo has all the people named:
 	// first the photos whose own text has every word, then those it matches
 	// by meaning.
 	if text != "" && (len(who) == 0 || len(ids) > 0) {
-		withText, err := s.textHits(ctx, text, theirs)
+		withText, err := s.textHits(ctx, text, ids)
 		if err != nil {
 			return core.SearchResult{}, err
 		}
@@ -121,11 +114,7 @@ func (s *SearchService) Search(ctx context.Context, query string) (core.SearchRe
 			noAI = true
 		} else {
 			waitFor = append(waitFor, core.StageEmbedding)
-			var allow func(int64) bool
-			if theirs != nil {
-				allow = func(id int64) bool { return theirs[id] }
-			}
-			hits, all, err := s.semantic.Search(ctx, text, allow)
+			hits, all, err := s.semantic.Search(ctx, text, ids)
 			switch {
 			case errors.Is(err, search.ErrNotLoaded):
 				noAI = true
@@ -136,14 +125,13 @@ func (s *SearchService) Search(ctx context.Context, query string) (core.SearchRe
 				complete = complete && all
 			}
 		}
-		switch {
-		case described:
-			ids, moments = mergeHits(withText, meaning)
-		case len(who) > 0:
-			ids = appendUnseen(withText, ids) // the description can't narrow their photos, but its text does
-		default:
-			ids = withText
+		var fallback []int64
+		if !described {
+			// The description cannot narrow the named people's photos when
+			// the AI is unavailable. Their text matches still go first.
+			fallback = ids
 		}
+		ids, moments = mergeHits(withText, meaning, fallback)
 	}
 	items, err := s.store.GridItems(ctx, ids)
 	if err != nil {
@@ -338,44 +326,46 @@ func tagConfidence(ctx context.Context, st *store.Store) (float64, error) {
 
 // textHits returns the photos whose text holds every word of query, newest
 // first, among theirs if it is not nil (chosen before the limit).
-func (s *SearchService) textHits(ctx context.Context, query string, theirs map[int64]bool) ([]int64, error) {
+func (s *SearchService) textHits(ctx context.Context, query string, theirs []int64) ([]int64, error) {
 	if theirs == nil {
 		return s.store.TextMatches(ctx, query, textHitLimit)
 	}
-	return s.store.TextMatchesAmong(ctx, query, textHitLimit, slices.Collect(maps.Keys(theirs)))
+	return s.store.TextMatchesAmong(ctx, query, textHitLimit, theirs)
 }
 
-// mergeHits lists the photos found by their text, then those found by their
-// meaning that the text did not find, and the moments of the video matches.
-func mergeHits(withText []int64, meaning []search.Hit) (ids []int64, moments map[int64]int64) {
-	ids = slices.Clone(withText)
-	seen := make(map[int64]bool, len(withText)+len(meaning))
-	for _, id := range withText {
-		seen[id] = true
+// mergeHits lists OCR matches first, then matches by meaning or the
+// named people's photos when the AI is unavailable. Only semantic matches
+// which remain after deduplication have video moments.
+func mergeHits(withText []int64, meaning []search.Hit, fallback []int64) (ids []int64, moments map[int64]int64) {
+	if len(meaning)+len(fallback) == 0 {
+		return withText, nil
 	}
-	moments = make(map[int64]int64, len(meaning))
-	for _, h := range meaning {
-		if !seen[h.ID] {
-			seen[h.ID] = true
-			ids = append(ids, h.ID)
-			moments[h.ID] = h.At
+	if len(withText) == 0 && len(meaning) == 0 {
+		return fallback, nil
+	}
+	ids = make([]int64, len(withText), len(withText)+len(meaning)+len(fallback))
+	copy(ids, withText)
+	seen := make(map[int64]struct{}, len(withText))
+	for _, id := range withText {
+		seen[id] = struct{}{}
+	}
+	appendMatch := func(id int64) bool {
+		if _, ok := seen[id]; ok {
+			return false
 		}
+		ids = append(ids, id)
+		return true
+	}
+	for _, hit := range meaning {
+		if appendMatch(hit.ID) && hit.At != 0 {
+			if moments == nil {
+				moments = make(map[int64]int64)
+			}
+			moments[hit.ID] = hit.At
+		}
+	}
+	for _, id := range fallback {
+		appendMatch(id)
 	}
 	return ids, moments
-}
-
-// appendUnseen is first followed by the photos of more that it does not
-// hold.
-func appendUnseen(first, more []int64) []int64 {
-	ids := slices.Clone(first)
-	seen := make(map[int64]bool, len(first))
-	for _, id := range first {
-		seen[id] = true
-	}
-	for _, id := range more {
-		if !seen[id] {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }

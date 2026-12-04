@@ -272,12 +272,12 @@ type fakeSemantic struct {
 	all   bool
 	err   error
 	asked []string
-	allow func(int64) bool
+	among []int64
 }
 
-func (f *fakeSemantic) Search(_ context.Context, query string, allow func(int64) bool) ([]search.Hit, bool, error) {
+func (f *fakeSemantic) Search(_ context.Context, query string, among []int64) ([]search.Hit, bool, error) {
 	f.asked = append(f.asked, query)
-	f.allow = allow
+	f.among = among
 	return f.hits, f.all, f.err
 }
 
@@ -526,7 +526,7 @@ func TestSearchNarrowsTextMatchesToTheNamedPeople(t *testing.T) {
 		t.Fatalf("results = %v for %v, want Ali's photo with the text, then her other that the engine found, Ali and \"boarding\" searched", resultIDs(r), r.People)
 	}
 	// The engine searches only Ali's photos.
-	if l.engine.allow == nil || !l.engine.allow(l.a) || !l.engine.allow(l.c) || l.engine.allow(l.b) || l.engine.allow(l.d) {
+	if len(l.engine.among) != 2 || !slices.Contains(l.engine.among, l.a) || !slices.Contains(l.engine.among, l.c) {
 		t.Error("the engine was not narrowed to Ali's photos")
 	}
 	// A name alone gives the person's photos, as before, without a text search.

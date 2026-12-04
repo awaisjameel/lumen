@@ -20,9 +20,7 @@ func (e *Engine) loadVectors(ctx context.Context) (*assetVectors, error) {
 	if err := e.store.LoadEmbeddings(ctx, e.model.Version, v.photos.reserve, v.photos.Put); err != nil {
 		return nil, fmt.Errorf("load embeddings: %w", err)
 	}
-	if err := v.video.load(func(add func(asset, at int64, q []int8, scale float32)) error {
-		return e.store.VideoEmbeddings(ctx, e.model.Version, add)
-	}); err != nil {
+	if err := e.store.VideoEmbeddings(ctx, e.model.Version, v.video.add); err != nil {
 		return nil, fmt.Errorf("load video embeddings: %w", err)
 	}
 	slog.Info("search vectors loaded", "assets", v.photos.Len(), "took", time.Since(started).Round(time.Millisecond))

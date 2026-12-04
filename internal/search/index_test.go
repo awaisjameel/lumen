@@ -41,6 +41,7 @@ func TestSearchMatchesExactScan(t *testing.T) {
 	const dim, n = 64, 5000
 	rng := rand.New(rand.NewPCG(3, 4))
 	x := NewIndex(dim)
+	vectors := assetVectors{photos: x, video: newVideoIndex(dim)}
 	vecs := make([][]float32, n)
 	for i := range vecs {
 		vecs[i] = unitVec(rng, dim)
@@ -67,7 +68,10 @@ func TestSearchMatchesExactScan(t *testing.T) {
 		return 1
 	})
 
-	hits := x.Search(query, -1, 20, nil)
+	hits, err := vectors.rank(t.Context(), query, -1, 20, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(hits) != 20 {
 		t.Fatalf("got %d hits, want 20", len(hits))
 	}
@@ -85,13 +89,17 @@ func TestSearchMatchesExactScan(t *testing.T) {
 	if !slices.IsSortedFunc(hits, byScore) {
 		t.Error("hits are not best first")
 	}
-	if h := x.Search(query, exact[0].s+0.1, 20, nil); len(h) != 0 {
-		t.Errorf("minimum score ignored: %d hits", len(h))
+	if h, err := vectors.rank(t.Context(), query, exact[0].s+0.1, 20, nil, nil); len(h) != 0 || err != nil {
+		t.Errorf("minimum score ignored: %d hits, %v", len(h), err)
 	}
-	even := func(id int64) bool { return id%2 == 0 }
-	if h := x.Search(query, -1, 20, even); len(h) != 20 || slices.ContainsFunc(h, func(h Hit) bool { return !even(h.ID) }) {
-		t.Errorf("filtered search returned other assets: %+v", h)
+	evens := make([]int64, 0, n/2)
+	for id := int64(2); id <= n; id += 2 {
+		evens = append(evens, id)
 	}
+	if h, err := vectors.rank(t.Context(), query, -1, 20, evens, nil); err != nil || len(h) != 20 || slices.ContainsFunc(h, func(h Hit) bool { return h.ID%2 != 0 }) {
+		t.Errorf("filtered search returned wrong assets: %+v, %v", h, err)
+	}
+
 }
 
 func TestPutReplaces(t *testing.T) {
@@ -102,7 +110,8 @@ func TestPutReplaces(t *testing.T) {
 	if x.Len() != 1 {
 		t.Fatalf("len %d, want 1", x.Len())
 	}
-	if h := x.Search([]float32{0, 1}, 0.5, 5, nil); len(h) != 1 || h[0].ID != 7 {
-		t.Fatalf("hits %+v", h)
+	vectors := assetVectors{photos: x, video: newVideoIndex(2)}
+	if h, err := vectors.rank(t.Context(), []float32{0, 1}, 0.5, 5, nil, nil); err != nil || len(h) != 1 || h[0].ID != 7 {
+		t.Fatalf("hits %+v, %v", h, err)
 	}
 }

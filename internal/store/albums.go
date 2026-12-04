@@ -251,10 +251,7 @@ func (s *Store) PreviewAlbum(ctx context.Context, rule core.AlbumRule, minScore 
 			return err
 		}
 		var err error
-		out.Items, err = queryAll(ctx, tx, func(r *sql.Rows) (it core.GridItem, err error) {
-			err = r.Scan(append([]any{&it.ID}, gridFields(&it)...)...)
-			return it, err
-		}, "SELECT id, "+gridColumns+" FROM assets WHERE "+where+
+		out.Items, err = queryAll(ctx, tx, scanGridItem, "SELECT id, "+gridColumns+" FROM assets WHERE "+where+
 			" ORDER BY taken_at DESC, id DESC LIMIT ?", append(args, core.AlbumPreviewSize)...)
 		return err
 	})

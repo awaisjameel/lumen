@@ -105,6 +105,17 @@ LUMEN_SEARCH_BENCH_DIR="$PWD/e2e/.work/search-bench" go test -run '^$' -bench '^
 
 The search benchmarks build 100,000- and 300,000-vector libraries; `LUMEN_SEARCH_BENCH_DIR` keeps them between runs (about 600 MB), and without it each run builds them again. `BenchmarkSearchStartupLoad` reports startup without an index read separately from startup followed by the first vector load. `BenchmarkEmbeddingStartupComparison` measures only the vector load, comparing the sized and unsized loaders.
 
+The search scale benchmarks separate ranking from SQLite reads. They compare
+broad and selective search with mixed photo/video vectors, and measure
+pending counts, OCR and result hydration on 100,000 and 300,000 assets.
+
+```sh
+source scripts/env.sh
+go test -run '^$' -bench '^BenchmarkSearchRanking$' -benchtime=400ms -count=3 -timeout 900s ./internal/search
+go test -run '^$' -bench '^BenchmarkSearchStore$' -benchtime=400ms -count=3 -timeout 900s ./internal/store
+```
+
+
 ## Dependency upgrades
 
 Save the previous production executable before rebuilding, then run `LUMEN_PREVIOUS_EXE="<saved executable>" node run.mjs upgrade`. Put its matching native DLLs on `PATH`, or set `LUMEN_PREVIOUS_RUNTIME_DIR` to its saved runtime directory. The suite creates its own scratch library and records before/after state. Manual face corrections also need the Go people/store regressions and the separate real-face corpus checks; this synthetic corpus does not contain faces.

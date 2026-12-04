@@ -1,108 +1,94 @@
 package search
 
 import (
-	"slices"
 	"sync"
 
-	"lumen/internal/media"
 	"lumen/internal/store"
 )
 
-type videoFrame struct{ asset, at int64 }
+type videoMoment struct {
+	at    int64
+	scale float32
+}
 
-// videoIndex gives every sampled frame a unique internal key. Its public
-// search result is the best frame of each asset.
+type videoGroup struct {
+	asset   int64
+	moments []videoMoment
+	vectors []int8 // len(moments) * dim, in sample order
+}
+
+func (g *videoGroup) add(at int64, q []int8, scale float32) {
+	g.moments = append(g.moments, videoMoment{at: at, scale: scale})
+	g.vectors = append(g.vectors, q...)
+}
+
+// videoIndex keeps each video's vectors together. Ranking visits that group
+// once and contributes only its strongest moment to the result.
 type videoIndex struct {
+	dim     int
 	mu      sync.RWMutex
-	index   *Index
-	next    int64
-	frame   map[int64]videoFrame
-	byAsset map[int64][]int64
+	groups  []videoGroup
+	byAsset map[int64]int
 }
 
 func newVideoIndex(dim int) *videoIndex {
-	return &videoIndex{index: NewIndex(dim), frame: map[int64]videoFrame{}, byAsset: map[int64][]int64{}}
+	return &videoIndex{dim: dim, byAsset: map[int64]int{}}
 }
 
-// load replaces every frame with the ones each adds (the engine loading,
-// or loading again after a failed attempt).
-func (v *videoIndex) load(each func(add func(asset, at int64, q []int8, scale float32)) error) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.index, v.next = NewIndex(v.index.dim), 0
-	clear(v.frame)
-	clear(v.byAsset)
-	return each(v.add)
-}
-
-// add puts one frame in. Call with mu held.
+// add is called while loading an unpublished snapshot.
 func (v *videoIndex) add(asset, at int64, q []int8, scale float32) {
-	v.next++
-	key := v.next
-	v.frame[key] = videoFrame{asset, at}
-	v.byAsset[asset] = append(v.byAsset[asset], key)
-	v.index.Put(key, q, scale)
+	if len(q) != v.dim {
+		return
+	}
+	i, ok := v.byAsset[asset]
+	if !ok {
+		i = len(v.groups)
+		v.byAsset[asset] = i
+		v.groups = append(v.groups, videoGroup{asset: asset})
+	}
+	v.groups[i].add(at, q, scale)
 }
 
 func (v *videoIndex) replace(asset int64, frames []store.FrameEmbedding) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	for _, key := range v.byAsset[asset] {
-		v.index.Delete(key)
-		delete(v.frame, key)
+	if i, ok := v.byAsset[asset]; ok {
+		last := len(v.groups) - 1
+		if i != last {
+			v.groups[i] = v.groups[last]
+			v.byAsset[v.groups[i].asset] = i
+		}
+		v.groups[last] = videoGroup{}
+		v.groups = v.groups[:last]
+		delete(v.byAsset, asset)
 	}
-	delete(v.byAsset, asset)
 	for _, f := range frames {
 		v.add(asset, f.At, f.Vec, f.Scale)
 	}
-}
-
-// assets returns the videos with searchable moments.
-func (v *videoIndex) assets() map[int64]bool {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	out := make(map[int64]bool, len(v.byAsset))
-	for id, keys := range v.byAsset {
-		out[id] = len(keys) > 0
-	}
-	return out
 }
 
 // each visits sampled frames under the read lock. q is valid only in fn.
 func (v *videoIndex) each(fn func(asset int64, q []int8, scale float32)) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	v.index.Each(func(key int64, q []int8, scale float32) {
-		fn(v.frame[key].asset, q, scale)
-	})
-}
-
-func (v *videoIndex) scoreAll(q []float32, fn func(asset int64, cos float32)) {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	v.index.ScoreAll(q, func(key int64, cos float32) { fn(v.frame[key].asset, cos) })
-}
-
-func (v *videoIndex) search(q []float32, floor float32, k int, allow func(int64) bool) []Hit {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-	// At most MaxSamples sampled frames belong to one video; this many
-	// candidates therefore includes at least k distinct videos if k exist
-	// above floor.
-	frames := v.index.Search(q, floor, k*media.MaxSamples, func(key int64) bool {
-		return allow == nil || allow(v.frame[key].asset)
-	})
-	best := make(map[int64]Hit, min(k, len(frames)))
-	for _, hit := range frames {
-		f := v.frame[hit.ID]
-		if old, ok := best[f.asset]; !ok || hit.Score > old.Score {
-			best[f.asset] = Hit{ID: f.asset, Score: hit.Score, At: f.at}
+	for _, g := range v.groups {
+		for i, moment := range g.moments {
+			fn(g.asset, g.vectors[i*v.dim:(i+1)*v.dim], moment.scale)
 		}
 	}
-	out := make([]Hit, 0, len(best))
-	for _, hit := range best {
-		out = append(out, hit)
+}
+
+// bestMoment retains the first sampled moment when several are equally good.
+func (v *videoIndex) bestMoment(i int, q []int8, qs, floor float32) (Hit, bool) {
+	g := &v.groups[i]
+	best := Hit{ID: g.asset}
+	found := false
+	for i, moment := range g.moments {
+		score := cosine(g.vectors[i*v.dim:(i+1)*v.dim], moment.scale, q, qs)
+		if score >= floor && (!found || score > best.Score) {
+			best.Score, best.At = score, moment.at
+			found = true
+		}
 	}
-	slices.SortFunc(out, byScore)
-	return out[:min(k, len(out))]
+	return best, found
 }
