@@ -394,9 +394,10 @@ func (e *Engine) rescore(ctx context.Context, vectors *assetVectors, l label) er
 				best[id] = p
 			}
 		}
-		vectors.video.scoreAll(v, func(id int64, cos float32) {
+		qq, qs := Quantize(v)
+		vectors.video.each(func(id int64, q []int8, scale float32) {
 			videos[id] = true
-			record(id, cos)
+			record(id, cosine(q, scale, qq, qs))
 		})
 		vectors.photos.ScoreAll(v, func(id int64, cos float32) {
 			if !videos[id] {
@@ -626,9 +627,9 @@ func (e *Engine) forget(id int64) {
 }
 
 // Search returns the assets matching a natural-language query, best first.
-// With allow, only assets it accepts are searched (a person's photos).
+// With among, only those distinct asset IDs are searched (a person's photos).
 // complete is false when more matched than are returned.
-func (e *Engine) Search(ctx context.Context, query string, allow func(id int64) bool) (hits []Hit, complete bool, err error) {
+func (e *Engine) Search(ctx context.Context, query string, among []int64) (hits []Hit, complete bool, err error) {
 	query = cleanQuery(query)
 	if query == "" {
 		return nil, true, nil
@@ -648,28 +649,10 @@ func (e *Engine) Search(ctx context.Context, query string, allow func(id int64) 
 	if err != nil {
 		return nil, false, err
 	}
-	eligible := func(id int64) bool {
-		return !unavailable[id] && (allow == nil || allow(id))
+	hits, err = vectors.rank(ctx, vecs[0], e.model.Cosine(searchFloor), searchLimit+1, among, unavailable)
+	if err != nil {
+		return nil, false, err
 	}
-	floor := e.model.Cosine(searchFloor)
-	best := map[int64]Hit{}
-	// A video is found by its moments, which say where it matches; its mean
-	// vector (kept for photos-only paths) could match where no moment does.
-	videos := vectors.video.assets()
-	photos := func(id int64) bool { return !videos[id] && eligible(id) }
-	for _, h := range vectors.photos.Search(vecs[0], floor, searchLimit+1, photos) {
-		best[h.ID] = h
-	}
-	for _, h := range vectors.video.search(vecs[0], floor, searchLimit+1, eligible) {
-		if old, ok := best[h.ID]; !ok || h.Score > old.Score {
-			best[h.ID] = h
-		}
-	}
-	for _, h := range best {
-		hits = append(hits, h)
-	}
-	slices.SortFunc(hits, byScore)
-	hits = hits[:min(len(hits), searchLimit+1)]
 	if len(hits) == 0 {
 		return nil, true, nil
 	}
@@ -729,6 +712,9 @@ func (e *Engine) unavailableAssets(ctx context.Context) (map[int64]bool, error) 
 func (e *Engine) EncodeText(ctx context.Context, texts ...string) ([][]float32, error) {
 	e.textMu.Lock()
 	defer e.textMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if e.closed {
 		return nil, ErrClosed
 	}

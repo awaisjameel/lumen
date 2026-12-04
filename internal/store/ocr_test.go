@@ -785,6 +785,13 @@ func TestTextMatchesAmongChoosesPhotosBeforeTheLimit(t *testing.T) {
 	if want := []int64{ids[1], ids[0]}; !slices.Equal(got, want) {
 		t.Fatalf("matches among the two oldest = %v, want %v (newer photos of others must not take the slots)", got, want)
 	}
+	check(t, errOf(st.SetBlock(t.Context(), core.BlockAsset, ids[1], "", core.BlockPhotos)))
+	got, err = st.TextMatchesAmong(t.Context(), "boarding", 2, []int64{ids[1], ids[0], ids[0]})
+	check(t, err)
+	if !slices.Equal(got, ids[:1]) {
+		t.Fatalf("matches after covering the newer allowed photo = %v, want %v", got, ids[:1])
+	}
+
 	if got, err := st.TextMatchesAmong(t.Context(), "boarding", 2, nil); err != nil || len(got) != 0 {
 		t.Fatalf("matches among nobody = %v, %v", got, err)
 	}

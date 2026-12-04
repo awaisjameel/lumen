@@ -573,6 +573,11 @@ func gridFields(it *core.GridItem) []any {
 	return []any{&it.W, &it.H, &it.Video, &it.Duration, &it.Favourite, &it.Thumb}
 }
 
+func scanGridItem(r *sql.Rows) (it core.GridItem, err error) {
+	err = r.Scan(append([]any{&it.ID}, gridFields(&it)...)...)
+	return it, err
+}
+
 // GridItems returns the visible assets among ids, in the order given and
 // repeats kept (search results arrive best match first).
 func (s *Store) GridItems(ctx context.Context, ids []int64) ([]core.GridItem, error) {
@@ -583,30 +588,10 @@ func (s *Store) GridItems(ctx context.Context, ids []int64) ([]core.GridItem, er
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.r.QueryContext(ctx, `SELECT id, `+gridColumns+`
-		FROM assets WHERE id IN (SELECT value FROM json_each(?)) AND `+visible, string(list))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	found := make(map[int64]core.GridItem, len(ids))
-	for rows.Next() {
-		var it core.GridItem
-		if err := rows.Scan(append([]any{&it.ID}, gridFields(&it)...)...); err != nil {
-			return nil, err
-		}
-		found[it.ID] = it
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	out := make([]core.GridItem, 0, len(found))
-	for _, id := range ids {
-		if it, ok := found[id]; ok {
-			out = append(out, it)
-		}
-	}
-	return out, nil
+	// The input array gives each result its position, including repeats.
+	return queryAll(ctx, s.r, scanGridItem, `SELECT a.id, `+gridColumns+`
+		FROM json_each(?) wanted CROSS JOIN assets a ON a.id = wanted.value
+		WHERE `+visibleA+` ORDER BY wanted.key`, string(list))
 }
 
 // AssetDetail returns everything the details panel shows for one asset.

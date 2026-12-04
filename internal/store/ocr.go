@@ -293,7 +293,8 @@ func (s *Store) textMatches(ctx context.Context, query string, limit int, among 
 		if err != nil {
 			return nil, err
 		}
-		q += " AND a.id IN (SELECT value FROM json_each(?))"
+		// Filter document IDs before looking up assets and checking visibility.
+		q += " AND m.docid IN (SELECT value FROM json_each(?))"
 		args = append(args, string(list))
 	}
 	return queryAll(ctx, s.r, scanID, q+" ORDER BY a.taken_at DESC, a.id DESC LIMIT ?", append(args, limit)...)

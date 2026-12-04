@@ -72,6 +72,15 @@ is covered on either side of the snapshot. Five minutes without search or
 re-scoring releases the in-memory vectors, which can be loaded again from the
 same durable data.
 
+Search ranks each video once using its best sampled moment. Photos and
+videos share the same score and asset ID order, with the first sampled
+moment winning ties within a video. Broad searches scan packed vectors.
+Selective people searches look up only the eligible IDs returned by the
+store. Workers check cancellation while scanning and keep only their best
+candidates. OCR checks the selected document IDs before hydrating assets and
+keeps its text-first ordering. Pending counters use the kept count when one
+stage has work and count distinct visible assets when stages overlap.
+
 Single and bulk manual tagging share a post-commit outcome policy: an OCR
 scheduling failure cannot change a committed annotation into a failed edit.
 The indexer serialises OCR scheduling with opt-in changes and owns one
