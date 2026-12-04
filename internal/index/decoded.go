@@ -19,49 +19,50 @@ const (
 // decoded holds those photos, by asset.
 type decoded struct {
 	mu     sync.Mutex
-	photos map[int64]decodedPhoto
+	photos map[int64]*decodedPhoto
 }
 
 type decodedPhoto struct {
 	im          media.Image
-	orientation int // the orientation it was turned upright by
-	at          time.Time
+	orientation int       // the orientation it was turned upright by
+	at          time.Time // zero until the thumbnail has been written
 }
 
 // expire drops photos kept too long. Call with mu held.
 func (d *decoded) expire() {
 	for id, p := range d.photos {
-		if time.Since(p.at) > decodedTTL {
+		if !p.at.IsZero() && time.Since(p.at) > decodedTTL {
 			delete(d.photos, id)
 		}
 	}
 }
 
-// room reports whether another photo may be kept.
-func (d *decoded) room() bool {
+// reserve claims a slot before the thumbnail stage decodes a larger image.
+// Finish with that image once the thumbnail has been written, or with an
+// empty image on failure. Clearing or consuming the slot retires the claim.
+func (d *decoded) reserve(id int64, orientation int) func(media.Image) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.expire()
-	return len(d.photos) < decodedMax
-}
-
-// put keeps a photo, dropping the oldest if the stage's workers together
-// overshot decodedMax.
-func (d *decoded) put(id int64, orientation int, im media.Image) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.photos == nil {
-		d.photos = map[int64]decodedPhoto{}
+	if d.photos[id] != nil || len(d.photos) == decodedMax {
+		return nil
 	}
-	d.photos[id] = decodedPhoto{im: im, orientation: orientation, at: time.Now()}
-	for len(d.photos) > decodedMax {
-		var oldest int64
-		for id, p := range d.photos {
-			if oldest == 0 || p.at.Before(d.photos[oldest].at) {
-				oldest = id
-			}
+	if d.photos == nil {
+		d.photos = make(map[int64]*decodedPhoto, decodedMax)
+	}
+	p := &decodedPhoto{orientation: orientation}
+	d.photos[id] = p
+	return func(im media.Image) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.photos[id] != p {
+			return
 		}
-		delete(d.photos, oldest)
+		if im.Pix == nil {
+			delete(d.photos, id)
+			return
+		}
+		p.im, p.at = im, time.Now()
 	}
 }
 
@@ -70,9 +71,9 @@ func (d *decoded) put(id int64, orientation int, im media.Image) {
 func (d *decoded) take(id int64, orientation int) (media.Image, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	p, ok := d.photos[id]
+	p := d.photos[id]
 	delete(d.photos, id)
-	if !ok || p.orientation != orientation || time.Since(p.at) > decodedTTL {
+	if p == nil || p.at.IsZero() || p.orientation != orientation || time.Since(p.at) > decodedTTL {
 		return media.Image{}, false
 	}
 	return p.im, true
@@ -84,8 +85,10 @@ func (d *decoded) ids() []int64 {
 	defer d.mu.Unlock()
 	d.expire()
 	ids := make([]int64, 0, len(d.photos))
-	for id := range d.photos {
-		ids = append(ids, id)
+	for id, p := range d.photos {
+		if !p.at.IsZero() {
+			ids = append(ids, id)
+		}
 	}
 	return ids
 }

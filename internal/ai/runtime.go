@@ -10,10 +10,12 @@
 package ai
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"runtime/trace"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -88,6 +90,7 @@ func openSession(path string, device Device, threads int, outputs ...string) (*s
 // A prepared model can supply its input and output names to avoid a separate
 // session just to discover them. An empty input keeps the discovery path.
 func openSessionWithInput(path string, device Device, threads int, input string, outputs ...string) (*session, error) {
+	defer trace.StartRegion(context.Background(), "ai.session_open").End()
 	opts, err := ort.NewSessionOptions()
 	if err != nil {
 		return nil, err
@@ -165,6 +168,7 @@ func modelIO(path string) (in string, out []string, err error) {
 		n := v.(ioNames) // only ioNames are stored
 		return n.in, n.out, nil
 	}
+	defer trace.StartRegion(context.Background(), "ai.model_discovery").End()
 	// Unoptimised: the quickest session to build, and the full optimisation
 	// level can't build these models at all (see openSession).
 	opts, err := ort.NewSessionOptions()
@@ -218,11 +222,13 @@ type gpuGate struct {
 
 // run waits for the GPU's turn and rest, then calls fn on it.
 func (g *gpuGate) run(fn func()) {
+	wait := trace.StartRegion(context.Background(), "ai.gpu_wait")
 	g.waiting.Add(1)
 	g.mu.Lock()
 	g.waiting.Add(-1)
 	defer g.mu.Unlock()
 	time.Sleep(time.Until(g.rested))
+	wait.End()
 	g.timed(fn)
 }
 
@@ -266,6 +272,7 @@ func (s *session) tryRun(in ort.Value) (out [][]float32, ran bool, err error) {
 }
 
 func (s *session) exec(in ort.Value) ([][]float32, error) {
+	defer trace.StartRegion(context.Background(), "ai.inference").End()
 	if s == nil || s.s == nil {
 		return nil, errClosed
 	}

@@ -17,18 +17,19 @@ import (
 // Model describes the prepared SigLIP 2 files (siglip2.json, written by
 // scripts/prepare_models.py).
 type Model struct {
-	Dir        string      `json:"-"`
-	Version    string      `json:"version"`   // stored with every embedding; a change re-runs the stage
-	Batch      int         `json:"batch"`     // images per vision run (fixed input shape)
-	ImageSize  int         `json:"imageSize"` // square input side
-	MaxTokens  int         `json:"maxTokens"` // text input length
-	Dim        int         `json:"dim"`       // embedding size
-	LogitScale float64     `json:"logitScale"`
-	LogitBias  float64     `json:"logitBias"`
-	TextIO     textModelIO `json:"textIO"`
+	Dir        string       `json:"-"`
+	Version    string       `json:"version"`   // stored with every embedding; a change re-runs the stage
+	Batch      int          `json:"batch"`     // images per vision run (fixed input shape)
+	ImageSize  int          `json:"imageSize"` // square input side
+	MaxTokens  int          `json:"maxTokens"` // text input length
+	Dim        int          `json:"dim"`       // embedding size
+	LogitScale float64      `json:"logitScale"`
+	LogitBias  float64      `json:"logitBias"`
+	TextIO     modelIONames `json:"textIO"`
+	VisionIO   modelIONames `json:"visionIO"`
 }
 
-type textModelIO struct {
+type modelIONames struct {
 	Input  string `json:"input"`
 	Output string `json:"output"`
 }
@@ -82,14 +83,14 @@ func (e *ImageEncoder) open(device Device) error {
 	path := filepath.Join(e.m.Dir, "vision.onnx")
 	threads := imageThreads()
 	if device == GPU {
-		s, err := openSession(path, GPU, threads)
+		s, err := openTower(path, e.m.VisionIO, GPU, threads)
 		if err == nil {
 			e.s = s
 			return nil
 		}
 		slog.Warn("image model can't use the GPU; using the CPU", "err", err)
 	}
-	s, err := openSession(path, CPU, threads)
+	s, err := openTower(path, e.m.VisionIO, CPU, threads)
 	if err != nil {
 		return err
 	}
@@ -190,21 +191,25 @@ func OpenTextEncoder(m Model) (*TextEncoder, error) {
 	return openTextEncoder(m, filepath.Join(m.Dir, "text.onnx"), m.TextIO)
 }
 
-func openTextEncoder(m Model, model string, names textModelIO) (*TextEncoder, error) {
+func openTextEncoder(m Model, model string, names modelIONames) (*TextEncoder, error) {
 	tok, err := LoadTokenizer(filepath.Join(m.Dir, "tokenizer.bin"))
 	if err != nil {
 		return nil, err
 	}
-	var input string
-	var outputs []string
-	if names.Input != "" && names.Output != "" {
-		input, outputs = names.Input, []string{names.Output}
-	}
-	s, err := openSessionWithInput(model, CPU, 0, input, outputs...)
+	s, err := openTower(model, names, CPU, 0)
 	if err != nil {
 		return nil, err
 	}
 	return &TextEncoder{m: m, tok: tok, s: s}, nil
+}
+
+// openTower uses the packaged names to avoid loading a second ONNX session
+// for discovery. Older prepared models still supply their names at runtime.
+func openTower(path string, names modelIONames, device Device, threads int) (*session, error) {
+	if names.Input != "" && names.Output != "" {
+		return openSessionWithInput(path, device, threads, names.Input, names.Output)
+	}
+	return openSession(path, device, threads)
 }
 
 // Encode embeds texts and returns one unit vector per text. Safe for

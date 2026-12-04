@@ -76,7 +76,7 @@ func TestShrunkTextModelAgrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer shipped.Close()
-	orig, err := openTextEncoder(m, src, textModelIO{})
+	orig, err := openTextEncoder(m, src, modelIONames{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,20 +101,9 @@ func TestShrunkTextModelAgrees(t *testing.T) {
 
 func TestPreparedTextNamesSkipDiscoveryAndPreserveEmbeddings(t *testing.T) {
 	m := model(t)
-	path := filepath.Join(m.Dir, "text.onnx")
-	input, outputs, err := modelIO(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := textModelIO{Input: input, Output: outputs[0]}
-	if m.TextIO != (textModelIO{}) && m.TextIO != want {
-		t.Fatalf("prepared text names = %+v, want %+v", m.TextIO, want)
-	}
-	modelNames.Delete(path)
-	m.TextIO = want
-	texts := []string{"a dog in the snow", "a receipt", "a group photo", "東京タワー"}
-	encode := func() [][]float32 {
-		t.Helper()
+	texts := []string{"a dog in the snow", "a receipt", "a group photo", "?????"}
+	checkPreparedTowerNames(t, filepath.Join(m.Dir, "text.onnx"), m.TextIO, func(names modelIONames) [][]float32 {
+		m.TextIO = names
 		encoder, err := OpenTextEncoder(m)
 		if err != nil {
 			t.Fatal(err)
@@ -125,20 +114,51 @@ func TestPreparedTextNamesSkipDiscoveryAndPreserveEmbeddings(t *testing.T) {
 			t.Fatal(err)
 		}
 		return vectors
+	})
+}
+
+func TestPreparedVisionNamesSkipDiscoveryAndPreserveEmbeddings(t *testing.T) {
+	m := model(t)
+	image := make([]byte, m.ImageSize*m.ImageSize*3)
+	for i := range image {
+		image[i] = byte(i % 251)
 	}
-	prepared := encode()
-	if _, discovered := modelNames.Load(path); discovered {
-		t.Fatal("the prepared text model opened a discovery session")
-	}
-	m.TextIO = textModelIO{}
-	legacy := encode()
-	if _, discovered := modelNames.Load(path); !discovered {
-		t.Fatal("the legacy text model did not discover its names")
-	}
-	for i, vector := range prepared {
-		if !slices.Equal(vector, legacy[i]) {
-			t.Errorf("prepared and discovered embeddings differ for %q", texts[i])
+	checkPreparedTowerNames(t, filepath.Join(m.Dir, "vision.onnx"), m.VisionIO, func(names modelIONames) [][]float32 {
+		m.VisionIO = names
+		encoder, err := OpenImageEncoder(m, CPU)
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer encoder.Close()
+		vectors, err := encoder.Encode([][]byte{image})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return vectors
+	})
+}
+
+func checkPreparedTowerNames(t *testing.T, path string, names modelIONames, encode func(modelIONames) [][]float32) {
+	t.Helper()
+	input, outputs, err := modelIO(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := modelIONames{Input: input, Output: outputs[0]}
+	if names != (modelIONames{}) && names != want {
+		t.Fatalf("prepared names = %+v, want %+v", names, want)
+	}
+	modelNames.Delete(path)
+	prepared := encode(want)
+	if _, discovered := modelNames.Load(path); discovered {
+		t.Fatal("the prepared model opened a discovery session")
+	}
+	legacy := encode(modelIONames{})
+	if _, discovered := modelNames.Load(path); !discovered {
+		t.Fatal("the legacy model did not discover its names")
+	}
+	if !slices.EqualFunc(prepared, legacy, slices.Equal[[]float32]) {
+		t.Errorf("prepared and discovered embeddings differ for %s", filepath.Base(path))
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"lumen/internal/core"
 )
@@ -735,6 +736,29 @@ func TestOCRReconciliationAfterAFailureUsesCurrentAnnotationsAndOptIn(t *testing
 	check(t, st.r.QueryRowContext(ctx, "SELECT count(*) FROM asset_tags WHERE source = 'rejected'").Scan(&rejections))
 	if users != 1 || rejections != 1 {
 		t.Fatalf("annotations were replayed: %d user tags, %d rejections", users, rejections)
+	}
+}
+
+func TestEligibleOCRBatchDoesNotWaitForTheWriter(t *testing.T) {
+	l := newOCRLibrary(t)
+	ctx := t.Context()
+	id := l.photo(t, "screenshot")
+	l.tag(t, id, l.shots, 0.9)
+	check(t, l.st.SetOCR(ctx, true))
+	jobs, err := l.st.PendingJobs(ctx, core.StageOCR, nil, 8)
+	check(t, err)
+	if len(jobs) != 1 || jobs[0].AssetID != id {
+		t.Fatalf("fixture has OCR jobs %+v, want %d", jobs, id)
+	}
+	conn, err := l.st.w.Conn(ctx)
+	check(t, err)
+	defer func() { check(t, conn.Close()) }()
+	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	kept, err := l.st.KeepEligibleOCR(readCtx, jobs)
+	check(t, err)
+	if len(kept) != 1 || kept[0].AssetID != id {
+		t.Fatalf("eligible OCR jobs = %+v, want %d", kept, id)
 	}
 }
 

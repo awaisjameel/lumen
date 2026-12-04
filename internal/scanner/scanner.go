@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/trace"
 	"slices"
 	"strings"
 	"sync"
@@ -77,7 +78,9 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 	if !ok {
 		return Result{}, err
 	}
+	load := trace.StartRegion(ctx, "scan.known_files")
 	known, err := s.Store.KnownFiles(ctx, src.ID, under)
+	load.End()
 	if err != nil {
 		return Result{}, fmt.Errorf("load known files: %w", err)
 	}
@@ -93,8 +96,9 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 	var hw sync.WaitGroup
 	for range s.hashWorkers(ctx, walkRoot) {
 		hw.Go(func() {
+			var fingerprints fingerprinter
 			for f := range toHash {
-				sum, err := Fingerprint(ctx, f.path, f.size)
+				sum, err := fingerprints.sum(ctx, f.path, f.size)
 				if err != nil {
 					if ctx.Err() != nil {
 						return
@@ -133,7 +137,9 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 			if len(batch) == 0 {
 				return nil
 			}
+			ingesting := trace.StartRegion(ctx, "scan.ingest")
 			n, err := s.Store.Ingest(ctx, batch)
+			ingesting.End()
 			if err != nil {
 				return err
 			}
@@ -168,6 +174,7 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 	}()
 
 	var respelled []store.FileStat // unchanged, but it or a folder above it was renamed only in case
+	walk := trace.StartRegion(ctx, "scan.walk")
 	walkErr := core.WalkDir(walkRoot, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -193,8 +200,8 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 			}
 			return nil
 		}
-		kind := core.KindOf(path)
-		if kind == "" || (kind == core.KindVideo && !opt.Videos) || d.Type()&fs.ModeSymlink != 0 {
+		format, ok := core.FormatOf(d.Name())
+		if !ok || (format.Kind == core.KindVideo && !opt.Videos) || d.Type()&fs.ModeSymlink != 0 {
 			return nil // a link's own size and time say nothing about its target
 		}
 		info, err := d.Info()
@@ -207,11 +214,11 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 		if skipName(d.Name()) || isHiddenOrSystem(info) {
 			return nil // e.g. macOS's "._IMG_0001.JPG" beside the real photo
 		}
-		if notTransportStream(path) {
+		if format.Family == core.FamilyTransport && notTransportStream(path) {
 			return nil // e.g. a TypeScript module (.mts), which a library leaves forgotten
 		}
 		key := core.Fold(path)
-		if slices.Contains(opt.Excluded, core.FamilyOf(path)) {
+		if slices.Contains(opt.Excluded, format.Family) {
 			// Still on disk, so not gone: the library keeps what it knew of it.
 			delete(known, key)
 			return nil
@@ -230,12 +237,13 @@ func (s *Scanner) Scan(ctx context.Context, src core.Source, under string, opt O
 			return nil
 		}
 		select {
-		case toHash <- found{path: path, size: info.Size(), mtime: info.ModTime(), kind: kind}:
+		case toHash <- found{path: path, size: info.Size(), mtime: info.ModTime(), kind: format.Kind}:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 		return nil
 	})
+	walk.End()
 	close(toHash)
 	if err := <-ingestErr; err != nil {
 		return res, fmt.Errorf("save scan results: %w", err)
@@ -375,9 +383,6 @@ func walkable(root string, isSource bool) (walk string, ok bool, err error) {
 // 192 after a 4-byte time code. Other files, and one that can't be read (its
 // stages say why), are kept.
 func notTransportStream(path string) bool {
-	if core.FamilyOf(path) != core.FamilyTransport {
-		return false
-	}
 	f, err := core.OpenShared(path)
 	if err != nil {
 		return false
@@ -401,6 +406,19 @@ const (
 // Fingerprint returns the 16-byte content hash that identifies an asset,
 // stopping between reads when ctx ends.
 func Fingerprint(ctx context.Context, path string, size int64) ([]byte, error) {
+	var fp fingerprinter
+	return fp.sum(ctx, path, size)
+}
+
+// Each scan worker reuses its buffer and hash state across files. Sampled
+// windows use the same buffer, so a large video does not allocate a 4 MiB read.
+type fingerprinter struct {
+	hash xxh3.Hasher
+	buf  []byte
+}
+
+func (fp *fingerprinter) sum(ctx context.Context, path string, size int64) ([]byte, error) {
+	defer trace.StartRegion(ctx, "scan.fingerprint").End()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -409,26 +427,24 @@ func Fingerprint(ctx context.Context, path string, size int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	h := xxh3.New128()
+	fp.hash.Reset()
+	if fp.buf == nil {
+		fp.buf = make([]byte, 128<<10)
+	}
 	if size <= fullHashLimit {
-		if _, err := io.Copy(h, hashReader{ctx: ctx, r: f}); err != nil {
+		if _, err := io.CopyBuffer(&fp.hash, hashReader{ctx: ctx, r: f}, fp.buf); err != nil {
 			return nil, fmt.Errorf("fingerprint %s: %w", path, err)
 		}
 	} else {
-		fmt.Fprintf(h, "lumen-sampled:%d:", size)
-		buf := make([]byte, sampleWindow)
+		fmt.Fprintf(&fp.hash, "lumen-sampled:%d:", size)
 		for _, off := range []int64{0, size/2 - sampleWindow/2, size - sampleWindow} {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			n, err := f.ReadAt(buf, off)
-			if err != nil && !errors.Is(err, io.EOF) {
+			part := io.NewSectionReader(f, off, sampleWindow)
+			if _, err := io.CopyBuffer(&fp.hash, hashReader{ctx: ctx, r: part}, fp.buf); err != nil {
 				return nil, fmt.Errorf("fingerprint %s at %d: %w", path, off, err)
 			}
-			_, _ = h.Write(buf[:n]) // hashing into memory never fails
 		}
 	}
-	sum := h.Sum128().Bytes()
+	sum := fp.hash.Sum128().Bytes()
 	return sum[:], nil
 }
 
