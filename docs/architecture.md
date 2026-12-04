@@ -194,6 +194,18 @@ expose retry and never restore old metadata. Place links use the existing place 
 
 **Places.** City names come from [GeoNames](https://www.geonames.org/), licensed under CC BY 4.0. Lumen bundles a reduced 30 September 2026 `cities5000` snapshot (69,760 populated places), with region and country names, so lookups make no network request. A city within 75 km is an approximate label, not an exact administrative boundary. See [data provenance](geonames.md).
 
+**Video probes.** Metadata, posters and sprites, AI sampling, the
+inspector, frame export and converted playback share the parsed FFprobe
+result for a recent source revision. Windows checks the file identity,
+size, write and change times using a deletion-shared handle. A just-written
+source is probed without retaining its result until its change time settles.
+A cancelled caller leaves the probe turn available to another reader, and changes
+during a probe discard its result. The cache retains up to 128 small
+results in memory. Each reader still goes through its normal source
+and privacy checks, and requested audio and subtitle tracks must match the
+current stream table. Thumbnail and AI sampling retain their own frame
+counts, sizes and seek rules.
+
 **Visibility.** One rule feeds grids, search, counts, covers, media URLs and the video server, so a blocked item disappears everywhere at once. Blocked media is served only while the PIN-protected Blocked settings are open.
 
 The timeline lays out every day from its count. The grid reads ordinary days

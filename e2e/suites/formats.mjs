@@ -311,6 +311,7 @@ await guard('viewer', async () => {
           JSON.stringify(state),
         )
     } else {
+      const pagedTiff = /\.tiff?$/i.test(a.name)
       try {
         await page.waitForFunction(
           () => {
@@ -324,6 +325,9 @@ await guard('viewer', async () => {
           },
           { timeout: 60000 },
         )
+        // The first image can arrive before the independent page metadata.
+        if (pagedTiff)
+          await page.waitForSelector('[aria-modal="true"] .image-controls [data-pages]', { timeout: 20000 })
       } catch {
         /* reported below */
       }
@@ -368,7 +372,7 @@ await guard('viewer', async () => {
         )
       if (/\.arw$/i.test(a.name)) await shot('viewer-raw-arw')
       if (/\.raf$/i.test(a.name)) await shot('viewer-raw-raf')
-      if (/\.tiff?$/i.test(a.name)) {
+      if (pagedTiff) {
         check('viewer offers the pages of a TIFF', /Page 1 of 3/.test(state.pages), JSON.stringify(state))
         await page.click('[aria-modal="true"] .image-controls button[aria-label="Next page"]')
         await page

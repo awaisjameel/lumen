@@ -32,9 +32,10 @@ type videoInfo struct {
 	Codec         string
 	Audio         string // "" = no sound
 	HDR           bool   // PQ or HLG: frames are tone-mapped to show right
-	TakenAt       time.Time
+	Capture       videoCapture
 	Camera        string
-	Lat, Lon      *float64
+	Lat, Lon      float64
+	HasLocation   bool
 }
 
 // ffprobeOutput is the part of ffprobe's JSON Lumen reads.
@@ -61,44 +62,44 @@ type ffprobeOutput struct {
 	} `json:"format"`
 }
 
-// probe reads a video's streams and tags with ffprobe.
+// probe returns the picture and container metadata used by decoders.
 func (d Decoders) probe(ctx context.Context, path string) (videoInfo, error) {
-	return d.probeForAudio(ctx, path, -1)
-}
-
-// probeForAudio validates an explicit playback stream against the same probe
-// that supplies the video's dimensions and duration.
-func (d Decoders) probeForAudio(ctx context.Context, path string, audio int) (videoInfo, error) {
-	if d.FFprobe == "" {
-		return videoInfo{}, ErrUnsupported
-	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	var out bytes.Buffer
-	err := runTool(ctx, d.FFprobe, &out, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path)
+	p, err := d.probeFile(ctx, path)
 	if err != nil {
 		return videoInfo{}, err
 	}
+	return p.video, p.videoErr
+}
+
+// probeFile supplies the same stream table to indexing, inspection and playback.
+func (d Decoders) probeFile(ctx context.Context, path string) (videoProbe, error) {
+	if d.FFprobe == "" {
+		return videoProbe{}, ErrUnsupported
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	if d.probes == nil || d.probes.executable != d.FFprobe {
+		return d.readProbe(ctx, path)
+	}
+	return d.probes.read(ctx, path, d.readProbe)
+}
+
+func (d Decoders) readProbe(ctx context.Context, path string) (videoProbe, error) {
+	out := cappedBuffer{limit: 8 << 20}
+	if err := runTool(ctx, d.FFprobe, &out, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path); err != nil {
+		return videoProbe{}, err
+	}
 	var p ffprobeOutput
 	if err := json.Unmarshal(out.Bytes(), &p); err != nil {
-		return videoInfo{}, fmt.Errorf("ffprobe: %w", err)
+		return videoProbe{}, fmt.Errorf("ffprobe: %w", err)
 	}
-	v, err := parseProbe(p, time.Now())
-	if err != nil || audio < 0 {
-		return v, err
-	}
-	for _, s := range p.Streams {
-		if s.Index == audio && core.TrackKind(s.CodecType) == core.TrackAudio {
-			return v, nil
-		}
-	}
-	return videoInfo{}, ErrUnsupported
+	v, err := parseProbe(p)
+	return videoProbe{video: v, videoErr: err, inspection: p.inspection(), bytes: len(out.Bytes())}, nil
 }
 
 // parseProbe turns ffprobe's output into videoInfo. A file without a
-// picture (sound only, or not a video at all) is ErrUnsupported. now bounds
-// plausible capture dates.
-func parseProbe(p ffprobeOutput, now time.Time) (videoInfo, error) {
+// picture (sound only, or not a video at all) is ErrUnsupported.
+func parseProbe(p ffprobeOutput) (videoInfo, error) {
 	var v videoInfo
 	video, audio := -1, -1
 	for i, s := range p.Streams {
@@ -144,26 +145,28 @@ func parseProbe(p ffprobeOutput, now time.Time) (videoInfo, error) {
 	}
 
 	tags, streamTags := lowerKeys(p.Format.Tags), lowerKeys(s.Tags)
-	v.TakenAt = captureTime(tags, streamTags, now)
+	v.Capture = videoCapture{apple: tags["com.apple.quicktime.creationdate"], container: tags["creation_time"], stream: streamTags["creation_time"]}
 	v.Camera = cameraName(first(tags, "com.apple.quicktime.make", "com.android.manufacturer", "make"),
 		first(tags, "com.apple.quicktime.model", "com.android.model", "model"))
-	if lat, lon, ok := iso6709(first(tags, "com.apple.quicktime.location.iso6709", "location", "location-eng")); ok {
-		v.Lat, v.Lon = &lat, &lon
-	}
+	v.Lat, v.Lon, v.HasLocation = iso6709(first(tags, "com.apple.quicktime.location.iso6709", "location", "location-eng"))
 	return v, nil
 }
 
-// captureTime is when the video was recorded, as its local clock read. Apple
+type videoCapture struct {
+	apple, container, stream string
+}
+
+// takenAt is when the video was recorded, as its local clock read. Apple
 // writes the local time with its offset; everyone else writes UTC, which is
 // read as this computer's local time (the best guess without a time zone).
 // Implausible dates (unset clocks, see core.PlausibleAt) are ignored.
-func captureTime(format, stream map[string]string, now time.Time) time.Time {
+func (v videoCapture) takenAt(now time.Time) time.Time {
 	plausible := func(t time.Time) bool { return core.PlausibleAt(t, now) }
-	if t, err := time.Parse("2006-01-02T15:04:05-0700", format["com.apple.quicktime.creationdate"]); err == nil && plausible(t) {
+	if t, err := time.Parse("2006-01-02T15:04:05-0700", v.apple); err == nil && plausible(t) {
 		return t
 	}
-	for _, tags := range []map[string]string{format, stream} {
-		if t, err := time.Parse(time.RFC3339Nano, tags["creation_time"]); err == nil && plausible(t) {
+	for _, date := range []string{v.container, v.stream} {
+		if t, err := time.Parse(time.RFC3339Nano, date); err == nil && plausible(t) {
 			return t.Local()
 		}
 	}
