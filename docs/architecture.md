@@ -65,6 +65,10 @@ reader pool and uses the writer to recheck and remove stale jobs.
 
 **Misnamed photos.** The extension says whether a file is media, and the first bytes say which decoder reads a photo (`contentFamily` in `internal/media`): a JPEG saved as `.heic` or a JPEG XL named `.jpg` is read as what it is. Camera RAW is believed by name, because it is a TIFF inside. Photos indexed before this are read again only where the name had chosen the wrong decoder.
 
+Photo metadata and inspection reuse the handle that identified the format
+when reading headers and EXIF. Specialised decoders and libvips still open
+the file when their own metadata is needed.
+
 **Damaged cache files.** A thumbnail or viewing copy that a power cut left empty or zeroed counts as missing and is made again from the original.
 
 **Viewing copies.** A cache hit validates the JPEG header and opens the same

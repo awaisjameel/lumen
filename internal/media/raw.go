@@ -153,7 +153,7 @@ func (d Decoders) rawMetadata(ctx context.Context, path string) (Metadata, error
 	m.Width, m.Height = info.Width, info.Height
 	m.Camera = cameraName(strings.TrimSpace(info.Make), strings.TrimSpace(info.Model))
 	if t, err := time.Parse("2006-01-02T15:04:05", info.Taken); err == nil && core.Plausible(t) {
-		m.TakenAt = t // wall-clock time, as ReadMetadata returns it
+		m.TakenAt = t // wall-clock time, as Metadata returns it
 	}
 	if info.GPS && validGPS(info.Lat, info.Lon) {
 		m.Lat, m.Lon = &info.Lat, &info.Lon

@@ -52,12 +52,27 @@ func TestContentFamilyBelievesTheBytesOverTheName(t *testing.T) {
 		{"a.cr3", ftyp("crx ", version, "isom"), core.FamilyRAW},
 	} {
 		path := write(t, c.name, c.head)
-		if got := contentFamily(path); got != c.want {
+		if got := contentFamily(t.Context(), path); got != c.want {
 			t.Errorf("%s starting %q is %q, want %q", c.name, c.head[:min(len(c.head), 16)], got, c.want)
 		}
 	}
-	if got := contentFamily(filepath.Join(t.TempDir(), "gone.heic")); got != core.FamilyHEIF {
+	if got := contentFamily(t.Context(), filepath.Join(t.TempDir(), "gone.heic")); got != core.FamilyHEIF {
 		t.Errorf("a file that is gone is %q, want its name's", got)
+	}
+}
+
+func TestPhotoFormatDetectionLeavesTheSameHandleReadyForMetadata(t *testing.T) {
+	path := write(t, "turned.heic", turnedJPEG(t, 6))
+	f, family, err := openPhoto(t.Context(), path)
+	if err != nil || f == nil {
+		t.Fatalf("open photo: %v", err)
+	}
+	defer f.Close()
+	if family != core.FamilyJPEG {
+		t.Fatalf("family = %q, want JPEG", family)
+	}
+	if orientation := readPhotoEXIF(f, exifFormats[family]).orientation(); orientation != 6 {
+		t.Fatalf("orientation from the same handle = %d, want 6", orientation)
 	}
 }
 
@@ -167,11 +182,11 @@ func TestOnlyMisreadPhotosAreDecodedAgainForTheirContent(t *testing.T) {
 	}{
 		{"turned.jpg", true}, {"turned.png", true}, {"turned.bmp", false}, {"turned.heic", false}, {"turned.jxl", false},
 	} {
-		if got := DecodesAsAt(write(t, c.name, turned), BeforeContentVersion); got != c.want {
+		if got := DecodesAsAt(t.Context(), write(t, c.name, turned), BeforeContentVersion); got != c.want {
 			t.Errorf("%s decodes as before: %v, want %v", c.name, got, c.want)
 		}
 	}
-	if path := write(t, "a.jxl", []byte("\xff\x0a")); !DecodesAsAt(path, BeforeContentVersion) || DecodesAsAt(path, BeforeJXLColourVersion) {
+	if path := write(t, "a.jxl", []byte("\xff\x0a")); !DecodesAsAt(t.Context(), path, BeforeContentVersion) || DecodesAsAt(t.Context(), path, BeforeJXLColourVersion) {
 		t.Error("a JPEG XL is judged by the wrong upgrade")
 	}
 }

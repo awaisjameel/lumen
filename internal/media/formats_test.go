@@ -122,7 +122,7 @@ func TestAnimatedPNGGivesItsFirstFrame(t *testing.T) {
 	if !core.WebNative(path) || core.ContentType(".apng") != "image/apng" {
 		t.Fatal("the WebView is not sent an animated PNG as it is")
 	}
-	m, err := ReadMetadata(path, core.KindPhoto)
+	m, err := (Decoders{}).Metadata(t.Context(), path, core.KindPhoto)
 	if err != nil || m.Width != 120 || m.Height != 80 {
 		t.Fatalf("metadata: %+v, %v", m, err)
 	}

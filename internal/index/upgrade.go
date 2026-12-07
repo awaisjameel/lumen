@@ -22,7 +22,7 @@ import (
 // the thumbnail stage would make now. Photos and videos have their own
 // versions (see Indexer.versions): a video's stand if its part is the same,
 // a photo's if its part is, or if it decodes as it did then.
-func thumbnailsStand(j store.JobItem) bool {
+func thumbnailsStand(ctx context.Context, j store.JobItem) bool {
 	photo, video, ok := strings.Cut(j.Prior, "+ffmpeg-")
 	if !ok {
 		return false
@@ -30,7 +30,7 @@ func thumbnailsStand(j store.JobItem) bool {
 	if j.Kind == core.KindVideo {
 		return "ffmpeg-"+video == media.VideoThumbnailVersion
 	}
-	return photo == media.ThumbnailVersion || media.DecodesAsAt(j.Path, photo)
+	return photo == media.ThumbnailVersion || media.DecodesAsAt(ctx, j.Path, photo)
 }
 
 // metadataStand reports whether j's metadata, read at j.Prior, is what the
@@ -86,7 +86,7 @@ func (ix *Indexer) facesStanding(ctx context.Context, items []store.JobItem) (ma
 		}
 		prior := strings.TrimSuffix(j.Prior, "+video-frames-1")
 		if prior == analysis2 {
-			if facePixelsStand(j.Path, j.Width, j.Height, ix.people.Model().DetectSize, media.DecodesAsAt) {
+			if facePixelsStand(ctx, j.Path, j.Width, j.Height, ix.people.Model().DetectSize, media.DecodesAsAt) {
 				stand[j.AssetID] = true
 			}
 		} else if j.Prior == before {
@@ -102,7 +102,7 @@ func (ix *Indexer) facesStanding(ctx context.Context, items []store.JobItem) (ma
 	}
 	for _, j := range items {
 		if j.Kind == core.KindPhoto && j.Prior == before && !found[j.AssetID] &&
-			media.DecodesAsAt(j.Path, media.UnmanagedThumbnailVersion) {
+			media.DecodesAsAt(ctx, j.Path, media.UnmanagedThumbnailVersion) {
 			stand[j.AssetID] = true
 		}
 	}
@@ -113,7 +113,7 @@ func (ix *Indexer) facesStanding(ctx context.Context, items []store.JobItem) (ma
 // height at path as it did before analysis 3: not enlarged to detectSize
 // (enlarging changed), and decoded as before HEIC colour profiles were
 // converted.
-func facePixelsStand(path string, width, height, detectSize int, decodesAsAt func(string, string) bool) bool {
+func facePixelsStand(ctx context.Context, path string, width, height, detectSize int, decodesAsAt func(context.Context, string, string) bool) bool {
 	return width > 0 && height > 0 && detectSize > 0 && min(max(width, height), faceSide) >= detectSize &&
-		decodesAsAt(path, media.HEIFProfilesVersion)
+		decodesAsAt(ctx, path, media.HEIFProfilesVersion)
 }

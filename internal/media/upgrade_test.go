@@ -108,7 +108,7 @@ func TestDecodesAsAtTellsWhichPhotosTheColourFixChanged(t *testing.T) {
 		{p3, HEIFProfilesVersion, true},                       // a JPEG: only HEIC changed since
 		{write(t, "b.heic", nil), HEIFProfilesVersion, false}, // no header to read: unsure
 	} {
-		if got := DecodesAsAt(c.path, c.version); got != c.want {
+		if got := DecodesAsAt(t.Context(), c.path, c.version); got != c.want {
 			t.Errorf("DecodesAsAt(%s, %s) = %v, want %v", filepath.Base(c.path), c.version, got, c.want)
 		}
 	}
