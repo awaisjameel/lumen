@@ -142,6 +142,12 @@ results, and clears samples before privacy refreshes or failed reads. It never
 counts or filters timeline days itself. Preview retry does not save an album
 or replace the editor's draft.
 
+**Album list.** The store groups visible manual memberships in one query.
+Counts include assets awaiting thumbnails. The cover comes from the newest
+thumbnailed timestamp, with the higher asset ID breaking ties. Smart albums
+evaluate each distinct rule once per list read using the timeline predicate.
+Definitions, counts and covers share one SQLite snapshot.
+
 **Album draft admission.** Shared privacy invalidation still clears cached
 lists immediately. The existing album editor retains local fields but removes
 its form and preview until authoritative album/reference reads admit them.
