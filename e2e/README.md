@@ -46,7 +46,7 @@ Install the pinned fixture tooling with `python -m pip install -r e2e/requiremen
 | `album-draft` | Parent draft-loss reproduction; global privacy Undo with held/refused reads, local retry, reference redaction, guarded save conflicts/ID reuse, cancellation, navigation and restart | two generated photos in copied scratch libraries |
 | `collection-places` | Reproduces stale parent metadata, then checks same-count correction/Undo, current place links, coalescing, privacy/read retry and back/forward/lifetime ownership | two generated photos in copied scratch libraries |
 | `live-files` | Files renamed (also only in case), moved, copied, replaced, hidden, misnamed, locked, damaged and repaired while watched; a folder that goes away and returns; a viewing copy that stays while photos are indexed behind it; a Lumen killed three times mid-index | copies of its own in a new library |
-| `organise` | Organise on disk: preview, move, Undo, checked on the files themselves | base library + two files of its own |
+| `organise` | Organise on disk: preview with repeated names, move and Undo, checked against original bytes and sidecars | base library + three files of its own |
 | `viewer` | Zoom, pan, rotate, full screen, filmstrip, compare, slideshow; selection and batch; export and rename with Undo; audio tracks, subtitles, frame export; playback history; blocks | `media` |
 | `file-tools` | The File tools dialog and its menu at every width, by keyboard, and inside a full-screen video | `media` |
 | `branding` | The Lumen mark on every surface in both themes, and the favicon | one photo |
@@ -87,6 +87,7 @@ LUMEN_FACE_PHOTOS="<optional alternative portrait corpus>" go test -race -p 1 -c
 python e2e/perf/raw_matrix.py     # lumen-raw on every sample: time, peak memory, output size
 python e2e/perf/compression.py    # pinned encoder time, peak private commit and sizes on generated fixtures
 go test -timeout 900s -run '^$' -bench '^BenchmarkFileBatches$' -benchtime=1x -count=3 -benchmem ./services
+go test -timeout 900s -run '^$' -bench '^BenchmarkOrganiseCollisions$' -benchtime=1x -count=5 -benchmem ./services
 go test -timeout 900s -run '^$' -bench '^BenchmarkCopyPlanningReads$' -benchtime=4x -count=5 -benchmem ./internal/store
 ```
 
@@ -94,6 +95,8 @@ The file batch benchmark reports export planning and publication, organise
 planning, moves and Undo, compression planning and publication, PNG encoding
 and verification, and the cost of resuming a settled 10,000-row journal. The
 copy-planning read benchmark isolates SQLite from file checks and journal writes.
+The collision benchmark measures preview and journal writes for 1,024 photos
+with the same destination name and an existing sidecar at the first name.
 Set `TMP` and `TEMP` to an empty scratch folder on the physical drive under
 test. Two partitions on the same drive use the same storage hardware.
 

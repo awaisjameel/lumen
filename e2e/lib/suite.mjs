@@ -99,7 +99,7 @@ export const SUITES = {
   },
   organise: {
     port: 9405,
-    about: 'organise on disk: preview, move, Undo, on two isolated files',
+    about: 'organise on disk: collision preview, move and Undo',
   },
   viewer: {
     port: 9406,

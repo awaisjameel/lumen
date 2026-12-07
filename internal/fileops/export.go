@@ -20,25 +20,19 @@ import (
 // CopyNames reserves destinations for one preview. Publication still checks
 // the destination on disk immediately before writing.
 type CopyNames struct {
-	reserved map[string]bool
-	next     map[string]int
-	folders  map[string]bool
-	known    func(context.Context, string) (bool, error)
+	names   nameReservations
+	folders map[string]bool
+	known   func(context.Context, string) (bool, error)
 }
 
 // NewCopyNames optionally excludes destinations the library still owns.
 func NewCopyNames(known func(context.Context, string) (bool, error)) *CopyNames {
-	return &CopyNames{reserved: map[string]bool{}, next: map[string]int{}, folders: map[string]bool{}, known: known}
+	return &CopyNames{names: newNameReservations(), folders: map[string]bool{}, known: known}
 }
 
 // Reserve keeps a path already used by the preview, reporting a duplicate.
 func (p *CopyNames) Reserve(path string) bool {
-	key := core.Fold(path)
-	if p.reserved[key] {
-		return false
-	}
-	p.reserved[key] = true
-	return true
+	return p.names.reserve(core.Fold(path))
 }
 
 // Take reserves the first free name, using the same suffixes as organise.
@@ -55,12 +49,13 @@ func (p *CopyNames) Take(ctx context.Context, dir, name string) (string, error) 
 	key := core.Fold(filepath.Join(dir, name))
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
-	for n := max(p.next[key], 1); n <= maxCollisions; n++ {
+	for n := p.names.first(key); n <= maxCollisions; n++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
 		candidate := filepath.Join(dir, stem+collisionSuffix(n)+ext)
-		if p.reserved[core.Fold(candidate)] {
+		candidateKey := core.Fold(candidate)
+		if p.names.used[candidateKey] {
 			continue
 		}
 		if _, err := os.Lstat(candidate); err == nil {
@@ -77,8 +72,8 @@ func (p *CopyNames) Take(ctx context.Context, dir, name string) (string, error) 
 				continue
 			}
 		}
-		p.Reserve(candidate)
-		p.next[key] = n + 1
+		p.names.reserve(candidateKey)
+		p.names.advance(key, n)
 		return candidate, nil
 	}
 	return "", ErrExists

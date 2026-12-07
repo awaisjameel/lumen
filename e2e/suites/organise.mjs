@@ -1,9 +1,9 @@
 // Organise on disk, from the Settings screen: preview the moves of one folder,
 // confirm them, then Undo, checking the files themselves each time. The
-// folder is the suite's own two files, so nothing else can be moved.
+// folder contains only the suite's own files, which share a destination name.
 //   node suites/organise.mjs
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { close, go, launch, lib, resize, sleep, waitIndexed } from '../lib/app.mjs'
 import { fixture, libraryCopy } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
@@ -12,15 +12,24 @@ const s = suite('organise')
 const { must } = s
 const same = (path) => path.toLowerCase().replaceAll('\\', '/')
 
-// Two photos of the library fixture, copied flat into a folder of their own.
+// Three photos of the library fixture, copied into a folder of their own.
 const files = join(s.run, 'files')
 mkdirSync(files)
 const corpus = fixture('library')
-const wanted = ['IMG_00400.jpg', 'IMG_00401.jpg']
+const wanted = ['IMG_00400.jpg', 'IMG_00401.jpg', 'IMG_00402.jpg']
 for (const entry of readdirSync(corpus, { recursive: true })) {
   const name = wanted.find((w) => entry.endsWith(w))
   if (name) copyFileSync(join(corpus, entry), join(files, name))
 }
+
+const scheme = 'Organised/snapshot'
+const target = join(files, 'Organised')
+mkdirSync(target)
+const foreign = join(target, 'snapshot.jpg.xmp')
+writeFileSync(foreign, 'foreign sidecar')
+const originals = new Map(wanted.map((name) => [name, readFileSync(join(files, name))]))
+const withSidecar = wanted[0]
+writeFileSync(join(files, withSidecar + '.xmp'), 'original sidecar')
 
 const report = {}
 const app = await launch({ exe: s.exe, dataDir: await libraryCopy(join(s.run, 'data')), port: s.port })
@@ -49,14 +58,14 @@ try {
   await page.waitForSelector('.scroller')
   let preflight
   for (let attempt = 0; attempt < 50; attempt++) {
-    preflight = await lib(page, 'PlanOrganise', '{Year}/{Name}', source.id)
-    if (preflight.moves.length === 2) break
+    preflight = await lib(page, 'PlanOrganise', scheme, source.id)
+    if (preflight.moves.length === wanted.length) break
     await sleep(200)
   }
   report.preflight = preflight
   must(
-    'the engine plans exactly the two isolated files',
-    preflight.moves.length === 2,
+    'the engine plans exactly the three isolated files',
+    preflight.moves.length === wanted.length,
     `${preflight.moves.length} moves`,
   )
 
@@ -69,30 +78,47 @@ try {
   await page.keyboard.down('Control')
   await page.keyboard.press('a')
   await page.keyboard.up('Control')
-  await page.keyboard.type('{Year}/{Name}')
+  await page.keyboard.type(scheme)
   await clickText('button', 'Preview the moves')
-  await page.waitForFunction(() => document.querySelectorAll('.move').length === 2, { timeout: 30000 })
+  await page.waitForFunction(
+    (count) => document.querySelectorAll('.move').length === count,
+    { timeout: 30000 },
+    wanted.length,
+  )
   const moves = await page.evaluate(() =>
     [...document.querySelectorAll('.move')].map((row) => [...row.querySelectorAll('.path')].map((p) => p.title)),
   )
   const own = (path) => same(path).startsWith(same(files) + '/')
   must(
-    'the preview lists exactly the two isolated copies',
-    moves.length === 2 && moves.every(([from, to]) => own(from) && own(to)),
+    'the preview lists exactly the three isolated copies',
+    moves.length === wanted.length && moves.every(([from, to]) => own(from) && own(to)),
+    moves,
+  )
+  must(
+    'the preview reserves successive names beyond the foreign sidecar',
+    moves.every(([, to], i) => same(to) === same(join(target, `snapshot (${i + 2}).jpg`))),
     moves,
   )
   report.moves = moves
   await page.screenshot({ path: join(s.out, 'preview.png') })
 
-  await clickText('button', 'Move 2 files…')
-  await clickText('[role="dialog"] button', 'Move 2 files')
+  await clickText('button', 'Move 3 files…')
+  await clickText('[role="dialog"] button', 'Move 3 files')
   await page.waitForFunction(
     () => document.querySelector('[data-organise-finished] h2')?.textContent.includes('Your files are in their new folders.'),
     { timeout: 30000, polling: 16 },
   )
   must(
     'the confirmed action moves each file on disk',
-    moves.every(([from, to]) => !existsSync(from) && existsSync(to)),
+    moves.every(([from, to]) => !existsSync(from) && readFileSync(to).equals(originals.get(basename(from)))),
+  )
+
+  const [sideFrom, sideTo] = moves.find(([from]) => basename(from) === withSidecar)
+  must(
+    'the original sidecar moves and the foreign sidecar stays',
+    !existsSync(sideFrom + '.xmp') &&
+      readFileSync(sideTo + '.xmp', 'utf8') === 'original sidecar' &&
+      readFileSync(foreign, 'utf8') === 'foreign sidecar',
   )
 
   await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), { timeout: 5000 })
@@ -108,7 +134,13 @@ try {
   )
   must(
     'Undo puts each file back where it was',
-    moves.every(([from, to]) => existsSync(from) && !existsSync(to)),
+    moves.every(([from, to]) => !existsSync(to) && readFileSync(from).equals(originals.get(basename(from)))),
+  )
+  must(
+    'Undo restores the original sidecar and keeps the foreign one',
+    !existsSync(sideTo + '.xmp') &&
+      readFileSync(sideFrom + '.xmp', 'utf8') === 'original sidecar' &&
+      readFileSync(foreign, 'utf8') === 'foreign sidecar',
   )
   must('the screen reports no failure', !(await page.$('[data-organise-error]')))
   const runs = await lib(page, 'OrganiseRuns')
