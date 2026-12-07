@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -61,18 +60,6 @@ const SidecarExt = ".xmp"
 // a sidecar spelt ".XMP" is the one this name finds.
 func sidecarOf(photo string) string { return photo + SidecarExt }
 
-// maxCollisions is how many same-named files one folder takes before the
-// planner gives up on a name: far more than a folder of photos holds.
-const maxCollisions = 9999
-
-// collisionSuffix is what a name takes when n-1 others have it: " (2)".
-func collisionSuffix(n int) string {
-	if n <= 1 {
-		return ""
-	}
-	return " (" + strconv.Itoa(n) + ")"
-}
-
 // Planned is a dry run: the moves a template would make.
 type Planned struct {
 	// Moves are the files that would move (planned) and those left out with a
@@ -96,15 +83,13 @@ func Plan(ctx context.Context, template string, snap store.OrganiseSnapshot) (Pl
 	if err != nil {
 		return Planned{}, err
 	}
-	p := planner{snap: snap, reserved: map[string]bool{}, dirs: map[string]dirState{}}
+	p := newPlanner(snap)
 	out := Planned{Moves: []store.OrganiseMove{}}
-	for i, f := range snap.Files {
-		if i%256 == 0 {
-			if err := ctx.Err(); err != nil {
-				return Planned{}, err
-			}
+	for _, f := range snap.Files {
+		if err := ctx.Err(); err != nil {
+			return Planned{}, err
 		}
-		move, inPlace := p.plan(tmpl, f)
+		move, inPlace := p.plan(ctx, tmpl, f)
 		switch {
 		case inPlace:
 			out.InPlace++
@@ -120,14 +105,26 @@ func Plan(ctx context.Context, template string, snap store.OrganiseSnapshot) (Pl
 			out.Moves = append(out.Moves, move)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return Planned{}, err
+	}
 	return out, nil
 }
 
 // planner holds what planning one file needs to know about the others.
 type planner struct {
-	snap     store.OrganiseSnapshot
-	reserved map[string]bool     // folded destinations of the files planned so far
-	dirs     map[string]dirState // folded folder -> what is at that path
+	snap  store.OrganiseSnapshot
+	names nameReservations
+	dirs  map[string]dirState // folded folder -> what is at that path
+}
+
+func newPlanner(snap store.OrganiseSnapshot) *planner {
+	return &planner{snap: snap, names: newNameReservations(), dirs: map[string]dirState{}}
+}
+
+func (p *planner) reserve(path string) {
+	p.names.reserve(core.Fold(path))
+	p.names.reserve(core.Fold(sidecarOf(path)))
 }
 
 type dirState int
@@ -140,7 +137,7 @@ const (
 
 // plan decides the destination of one file. inPlace reports a file that is
 // already where the template puts it.
-func (p *planner) plan(tmpl Template, f store.OrganiseFile) (move store.OrganiseMove, inPlace bool) {
+func (p *planner) plan(ctx context.Context, tmpl Template, f store.OrganiseFile) (move store.OrganiseMove, inPlace bool) {
 	move = store.OrganiseMove{FileID: f.FileID, AssetID: f.AssetID, Root: f.Root, From: f.Path, State: core.MovePlanned}
 	skip := func(reason string) (store.OrganiseMove, bool) {
 		move.State, move.Error = core.MoveSkipped, reason
@@ -159,14 +156,25 @@ func (p *planner) plan(tmpl Template, f store.OrganiseFile) (move store.Organise
 		}
 	}
 
+	base := filepath.Join(dir, r.Stem+r.Ext)
+	series := core.Fold(base)
 	own := core.Fold(f.Path)
-	for n := 1; ; n++ {
-		if n > maxCollisions {
-			move.To = filepath.Join(dir, r.Stem+r.Ext)
-			return skip(ReasonTaken)
+	start := p.names.first(series)
+	// A file already at a suffix of this destination can stay in place,
+	// even when an earlier row advanced past its name.
+	if start > 1 && (own == series || strings.HasPrefix(own, core.Fold(filepath.Join(dir, r.Stem))+" (")) {
+		start = 1
+	}
+	suffix := start
+	for ; suffix <= maxCollisions; suffix++ {
+		if ctx.Err() != nil {
+			return move, false
 		}
-		candidate := filepath.Join(dir, r.Stem+collisionSuffix(n)+r.Ext)
-		key := core.Fold(candidate)
+		candidate, key := base, series
+		if suffix > 1 {
+			candidate = filepath.Join(dir, r.Stem+collisionSuffix(suffix)+r.Ext)
+			key = core.Fold(candidate)
+		}
 		if key == own {
 			return move, true // it is already here (under the name a collision gave it, perhaps)
 		}
@@ -176,8 +184,13 @@ func (p *planner) plan(tmpl Template, f store.OrganiseFile) (move store.Organise
 		if p.taken(key, candidate) || p.taken(core.Fold(side), side) {
 			continue
 		}
-		move.To, move.Renamed = candidate, n > 1
+		move.To, move.Renamed = candidate, suffix > 1
 		break
+	}
+
+	if suffix > maxCollisions {
+		move.To = base
+		return skip(ReasonTaken)
 	}
 
 	hasSidecar, _ := exists(sidecarOf(f.Path))
@@ -212,8 +225,8 @@ func (p *planner) plan(tmpl Template, f store.OrganiseFile) (move store.Organise
 	if hasSidecar {
 		move.Sidecar = store.SidecarPlanned
 	}
-	p.reserved[core.Fold(move.To)] = true
-	p.reserved[core.Fold(sidecarOf(move.To))] = true
+	p.reserve(move.To)
+	p.names.advance(series, suffix)
 	return move, false
 }
 
@@ -222,7 +235,7 @@ func (p *planner) plan(tmpl Template, f store.OrganiseFile) (move store.Organise
 // file system folds as Windows does). A path that cannot be read counts as
 // taken, to be safe.
 func (p *planner) taken(key, path string) bool {
-	if p.reserved[key] || p.snap.Known[key] {
+	if p.names.used[key] || p.snap.Known[key] {
 		return true
 	}
 	_, err := os.Lstat(path)

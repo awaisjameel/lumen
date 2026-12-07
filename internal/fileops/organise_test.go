@@ -283,6 +283,37 @@ func TestPlanGivesCollidingNamesASuffixAndNeverTakesAFreeLookingPathTwice(t *tes
 	}
 }
 
+func TestPlanKeepsAnExistingSuffixAndReusesAnUnreservedName(t *testing.T) {
+	l := newLibrary(t)
+	taken := day(2024, time.May, 1)
+	l.add("a/first.jpg", "first", taken)
+	l.add("2024/Photo (2).jpg", "already there", taken)
+	l.add("b/missing.jpg", "gone", taken)
+	l.add("c/last.JPG", "last", taken)
+	l.write(l.path("2024/photo.jpg.xmp"), "someone else's sidecar")
+	if err := os.Remove(l.path("b/missing.jpg")); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first move passes suffix 2. Its owner must still find itself
+	// there, and the missing file must leave suffix 4 for the last move.
+	p := l.plan("{Year}/photo")
+	want := []string{"2024/photo (3).jpg", "2024/photo (4).jpg", "2024/photo (4).JPG"}
+	if got := l.destinations(p.Moves); !equalStrings(got, want) {
+		t.Fatalf("destinations = %q, want %q", got, want)
+	}
+	if p.InPlace != 1 || p.Renamed != 2 || p.Moves[1].State != core.MoveSkipped || p.Moves[1].Error != ReasonMissing {
+		t.Fatalf("plan = %+v, want one in place, two renamed and one missing", p)
+	}
+
+	if err := os.Remove(l.path("2024/photo.jpg.xmp")); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.destinations(l.plan("{Year}/photo").Moves); len(got) == 0 || got[0] != "2024/photo.jpg" {
+		t.Fatalf("new preview did not see the free name: %q", got)
+	}
+}
+
 func TestPlanAvoidsFilesOnDiskThatTheLibraryDoesNotKnowAndPathsItDoesKnow(t *testing.T) {
 	l := newLibrary(t)
 	l.add("a/IMG_1.jpg", "a", day(2024, time.May, 1))

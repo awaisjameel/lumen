@@ -174,6 +174,25 @@ func BenchmarkFileBatches(b *testing.B) {
 	})
 }
 
+// BenchmarkOrganiseCollisions includes a disk-only sidecar and repeated
+// names from independent folders. Planning and journalling are both measured.
+func BenchmarkOrganiseCollisions(b *testing.B) {
+	const files = 1024
+	st, source, _ := fileBatchFixture(b, files, ".jpg", []byte("original media"), true)
+	destination := filepath.Join(source, "2023")
+	benchCheck(b, os.Mkdir(destination, 0o700))
+	benchCheck(b, os.WriteFile(filepath.Join(destination, "photo.jpg.xmp"), []byte("existing sidecar"), 0o600))
+	service := NewLibraryService(st, nil, nil, nil)
+	for b.Loop() {
+		plan, err := service.PlanOrganise(b.Context(), "{Year}/{Name}", 0)
+		benchCheck(b, err)
+		if len(plan.Moves) != files || plan.Renamed != files ||
+			filepath.Base(plan.Moves[files-1].To) != "photo (1025).jpg" {
+			b.Fatalf("planned %d moves, %d with a suffix", len(plan.Moves), plan.Renamed)
+		}
+	}
+}
+
 func pngBatchFixture(b *testing.B) (codec compress.Codec, pngBytes []byte) {
 	b.Helper()
 	runtime, err := filepath.Abs(filepath.Join("..", "deps", "runtime"))

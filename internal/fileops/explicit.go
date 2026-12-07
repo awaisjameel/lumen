@@ -15,7 +15,7 @@ import (
 // PlanPaths routes explicit rename/move actions into the existing durable
 // journal. They retain the source ownership and same-volume Undo rules.
 func PlanPaths(ctx context.Context, snap store.OrganiseSnapshot, paths map[int64]string) (Planned, error) {
-	p := planner{snap: snap, reserved: map[string]bool{}, dirs: map[string]dirState{}}
+	p := newPlanner(snap)
 	result := Planned{}
 	for _, f := range snap.Files {
 		to, ok := paths[f.FileID]
@@ -64,8 +64,7 @@ func PlanPaths(ctx context.Context, snap store.OrganiseSnapshot, paths map[int64
 			result.Sidecars++
 		}
 		result.Moves = append(result.Moves, m)
-		p.reserved[core.Fold(to)] = true
-		p.reserved[core.Fold(sidecarOf(to))] = true
+		p.reserve(to)
 	}
 	return result, nil
 }
