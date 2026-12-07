@@ -84,9 +84,9 @@ func (m *MediaService) prepareRender(ctx context.Context, id int64, side, page i
 	if f.Kind != core.KindPhoto {
 		return nil, info, store.ErrNotFound
 	}
-	path, ok := readablePath(f)
-	if !ok {
-		return nil, info, store.ErrNotFound
+	path, _, err := readableCopy(ctx, f.Paths)
+	if err != nil {
+		return nil, info, err
 	}
 	if page < 0 || page >= maxPages {
 		return nil, info, store.ErrNotFound

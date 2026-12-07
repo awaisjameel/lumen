@@ -3,6 +3,7 @@ package services
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -26,6 +27,24 @@ import (
 	"lumen/internal/store"
 	"lumen/internal/testenv"
 )
+
+func TestReadableCopyReturnsFallbackMetadataAndHonoursCancellation(t *testing.T) {
+	dir := t.TempDir()
+	copyPath := filepath.Join(dir, "copy.jpg")
+	check(t, os.WriteFile(copyPath, []byte("second copy"), 0o600))
+	paths := []string{filepath.Join(dir, "missing.jpg"), copyPath}
+	path, info, err := readableCopy(t.Context(), paths)
+	check(t, err)
+	if path != copyPath || info == nil || info.Size() != int64(len("second copy")) {
+		t.Fatalf("fallback path or stat is wrong: %q %+v", path, info)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	path, info, err = readableCopy(ctx, paths)
+	if !errors.Is(err, context.Canceled) || path != "" || info != nil {
+		t.Fatalf("cancelled lookup: %q %+v %v", path, info, err)
+	}
+}
 
 func TestVideoMediaRoutes(t *testing.T) {
 	ffmpeg := testenv.File(t, "ffmpeg", "ffmpeg.exe")

@@ -6,7 +6,6 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,23 +36,18 @@ func (s *LibraryService) PlanExport(ctx context.Context, ids []int64, directory 
 	options.Quality = min(max(1, options.Quality), 100)
 	jobs := make([]core.ExportJob, 0, len(ids))
 	destinations := fileops.NewCopyNames(nil)
-	for _, id := range ids {
-		f, err := s.store.AssetFile(ctx, id, false)
+	for f, err := range s.store.CopySources(ctx, ids) {
 		if err != nil {
 			return nil, err
 		}
-		path, ok := readablePath(f)
-		if !ok {
-			return nil, store.ErrNotFound
+		path, fi, err := readableCopy(ctx, f.Paths)
+		if err != nil {
+			return nil, err
 		}
 		// A rendered export of a video is one frame, at a time inside it.
 		frame := rendered && f.Kind == core.KindVideo
 		if frame && (options.Frame < 0 || (f.Duration > 0 && options.Frame >= f.Duration)) {
 			return nil, media.ErrUnsupported
-		}
-		fi, err := os.Stat(path)
-		if err != nil {
-			return nil, err
 		}
 		name := filepath.Base(path)
 		if rendered {
@@ -73,10 +67,10 @@ func (s *LibraryService) PlanExport(ctx context.Context, ids []int64, directory 
 		if err != nil {
 			return nil, err
 		}
-		if err := s.store.ExportAllowed(ctx, id, to); err != nil {
+		if err := f.CheckDestination(to); err != nil {
 			return nil, err
 		}
-		jobs = append(jobs, core.ExportJob{AssetID: id, From: path, To: to, Size: fi.Size(), MTime: fi.ModTime().UnixNano(), Options: options})
+		jobs = append(jobs, core.ExportJob{AssetID: f.AssetID, From: path, To: to, Size: fi.Size(), MTime: fi.ModTime().UnixNano(), Options: options})
 	}
 	batch, err := s.store.SaveExportPlan(ctx, jobs)
 	if err != nil {

@@ -225,6 +225,12 @@ and privacy checks, and requested audio and subtitle tracks must match the
 current stream table. Thumbnail and AI sampling retain their own frame
 counts, sizes and seek rules.
 
+**Copy planning.** Export and compression read visible assets, their ordered
+source copies and blocked destination folders together in bounded SQLite pages.
+Each page releases its read transaction before checking paths and reserving
+names. The existing runners revalidate visibility and source files before
+publishing output in journal order.
+
 **Visibility.** One rule feeds grids, search, counts, covers, media URLs and the video server, so a blocked item disappears everywhere at once. Blocked media is served only while the PIN-protected Blocked settings are open.
 
 The timeline lays out every day from its count. The grid reads ordinary days

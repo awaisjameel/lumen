@@ -87,12 +87,15 @@ LUMEN_FACE_PHOTOS="<optional alternative portrait corpus>" go test -race -p 1 -c
 python e2e/perf/raw_matrix.py     # lumen-raw on every sample: time, peak memory, output size
 python e2e/perf/compression.py    # pinned encoder time, peak private commit and sizes on generated fixtures
 go test -timeout 900s -run '^$' -bench '^BenchmarkFileBatches$' -benchtime=1x -count=3 -benchmem ./services
+go test -timeout 900s -run '^$' -bench '^BenchmarkCopyPlanningReads$' -benchtime=4x -count=5 -benchmem ./internal/store
 ```
 
 The file batch benchmark reports export planning and publication, organise
 planning, moves and Undo, compression planning and publication, PNG encoding
-and verification, and the cost of resuming a settled 10,000-row journal. Set
-`TMP` and `TEMP` to an empty scratch folder on the drive under test.
+and verification, and the cost of resuming a settled 10,000-row journal. The
+copy-planning read benchmark isolates SQLite from file checks and journal writes.
+Set `TMP` and `TEMP` to an empty scratch folder on the physical drive under
+test. Two partitions on the same drive use the same storage hardware.
 
 Three Go benchmarks measure what chose the scanner's worker count and the search index's loading, and run only when named. Scans read a folder of real photos; use your own, never one holding documents:
 

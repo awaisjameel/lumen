@@ -37,14 +37,15 @@ func (c *Coordinator) Plan(ctx context.Context, inputs []core.CompressionInput, 
 	}
 	jobs := make([]core.CompressionJob, 0, len(inputs))
 	names := fileops.NewCopyNames(c.Store.KnownDestination)
-	for _, input := range inputs {
-		f, err := c.Store.AssetFile(ctx, input.AssetID, false)
+	ids := make([]int64, len(inputs))
+	for i, input := range inputs {
+		ids[i] = input.AssetID
+	}
+	for f, err := range c.Store.CopySources(ctx, ids) {
 		if err != nil {
 			return 0, err
 		}
-		if len(f.Paths) == 0 {
-			return 0, store.ErrNotFound
-		}
+		input := inputs[len(jobs)]
 		path := input.Path
 		if path == "" {
 			for _, copyPath := range f.Paths {
@@ -74,7 +75,7 @@ func (c *Coordinator) Plan(ctx context.Context, inputs []core.CompressionInput, 
 		if err != nil {
 			return 0, err
 		}
-		if err := c.Store.ExportAllowed(ctx, input.AssetID, j.To); err != nil {
+		if err := f.CheckDestination(j.To); err != nil {
 			return 0, err
 		}
 		eligible := f.Kind == core.KindPhoto && core.CompressionSupported(core.FamilyOf(path), options.Mode)
