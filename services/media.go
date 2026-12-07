@@ -349,7 +349,7 @@ func assetFile(ctx context.Context, st *store.Store, id int64, unlocked bool, w 
 
 // readableCopy returns the first file that can be read now and the stat that
 // selected it, so the caller can describe that same revision.
-func readableCopy(ctx context.Context, paths []string) (string, os.FileInfo, error) {
+func readableCopy(ctx context.Context, paths []string) (selected string, stat os.FileInfo, err error) {
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return "", nil, err
