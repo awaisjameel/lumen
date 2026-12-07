@@ -266,8 +266,11 @@ func (s *Store) DeleteAlbum(ctx context.Context, id int64) error {
 	return affected(s.w.ExecContext(ctx, `DELETE FROM albums WHERE id = ?`, id))
 }
 
+const albumDefinitionColumns = "id, name, kind, COALESCE(rule_json, '{}') AS rule, identity"
+
 func album(ctx context.Context, q querier, id int64) (core.Album, error) {
-	albums, err := queryAll(ctx, q, scanAlbum, `SELECT id, name, kind, COALESCE(rule_json, '{}'), identity FROM albums WHERE id = ?
+	// Definition lookups use only the saved fields.
+	albums, err := queryAll(ctx, q, scanAlbum, `SELECT `+albumDefinitionColumns+`, 0, 0, 0 FROM albums WHERE id = ?
 		AND NOT `+labelBlocked(core.BlockAlbum, "albums.id"), id)
 	if err != nil {
 		return core.Album{}, err
@@ -284,34 +287,73 @@ func (s *Store) Albums(ctx context.Context, minScore float64) ([]core.Album, err
 	// Counts and covers must describe the same snapshot while indexing continues.
 	var albums []core.Album
 	err := s.read(ctx, func(tx *sql.Tx) (err error) {
-		albums, err = queryAll(ctx, tx, scanAlbum, `SELECT id, name, kind, COALESCE(rule_json, '{}'), identity FROM albums
-			WHERE NOT `+labelBlocked(core.BlockAlbum, "albums.id")+`
-			ORDER BY `+byName("name"))
+		albums, err = queryAll(ctx, tx, scanAlbum, albumListSQL)
 		if err != nil {
 			return err
 		}
+		smart := make(map[core.AlbumRule]albumSummary)
 		for i := range albums {
 			a := &albums[i]
-			where, args := albumFilter(*a).where(minScore)
-			err := tx.QueryRowContext(ctx, `WITH cover AS (
-				SELECT id, thumb_version FROM assets WHERE `+where+`
-				AND thumb_version > 0 ORDER BY taken_at DESC, id DESC LIMIT 1)
-				SELECT count(*), COALESCE((SELECT id FROM cover), 0),
-					COALESCE((SELECT thumb_version FROM cover), 0)
-				FROM assets WHERE `+where, slices.Concat(args, args)...).Scan(&a.Count, &a.Cover, &a.CoverThumb)
-			if err != nil {
-				return err
+			if a.Kind != core.AlbumSmart {
+				continue
 			}
+			summary, found := smart[a.Rule]
+			if !found {
+				summary, err = smartAlbumSummary(ctx, tx, *a, minScore)
+				if err != nil {
+					return err
+				}
+				smart[a.Rule] = summary
+			}
+			a.Count, a.Cover, a.CoverThumb = summary.count, summary.cover, summary.thumb
 		}
 		return nil
 	})
 	return albums, err
 }
 
+// albumListSQL groups visible manual memberships in one pass. The newest
+// thumbnailed timestamp limits the cover lookup to a single date and lets
+// the membership key resolve ties by asset ID without sorting the members.
+var albumListSQL = `WITH listed AS (
+		SELECT ` + albumDefinitionColumns + ` FROM albums WHERE NOT ` + labelBlocked(core.BlockAlbum, "albums.id") + `
+	), members AS (
+		SELECT i.album_id, count(*) AS n, max(CASE WHEN a.thumb_version > 0 THEN a.taken_at END) AS newest
+		FROM album_items i JOIN assets a ON a.id = i.asset_id
+		WHERE i.album_id IN (SELECT id FROM listed WHERE kind = 'manual') AND ` + visibleA + `
+		GROUP BY i.album_id
+	)
+	SELECT l.id, l.name, l.kind, l.rule, l.identity, COALESCE(m.n, 0), COALESCE(c.id, 0), COALESCE(c.thumb_version, 0)
+	FROM listed l LEFT JOIN members m ON m.album_id = l.id
+	LEFT JOIN assets c ON c.id = (
+		SELECT j.asset_id FROM album_items j JOIN assets x ON x.id = j.asset_id
+		WHERE j.album_id = m.album_id AND m.newest IS NOT NULL
+			AND x.taken_at = m.newest AND x.thumb_version > 0 AND ` + visibleX + `
+		ORDER BY j.asset_id DESC LIMIT 1
+	)
+	ORDER BY ` + byName("l.name")
+
+type albumSummary struct {
+	count int
+	cover int64
+	thumb int
+}
+
+func smartAlbumSummary(ctx context.Context, tx *sql.Tx, a core.Album, minScore float64) (albumSummary, error) {
+	where, args := albumFilter(a).where(minScore)
+	var summary albumSummary
+	err := tx.QueryRowContext(ctx, `WITH cover AS (
+		SELECT id, thumb_version FROM assets WHERE `+where+`
+		AND thumb_version > 0 ORDER BY `+viewOrder(core.View{})+` LIMIT 1)
+		SELECT count(*), COALESCE((SELECT id FROM cover), 0), COALESCE((SELECT thumb_version FROM cover), 0)
+		FROM assets WHERE `+where, slices.Concat(args, args)...).Scan(&summary.count, &summary.cover, &summary.thumb)
+	return summary, err
+}
+
 func scanAlbum(r *sql.Rows) (core.Album, error) {
 	var a core.Album
 	var raw, identity string
-	if err := r.Scan(&a.ID, &a.Name, &a.Kind, &raw, &identity); err != nil {
+	if err := r.Scan(&a.ID, &a.Name, &a.Kind, &raw, &identity, &a.Count, &a.Cover, &a.CoverThumb); err != nil {
 		return a, err
 	}
 	if err := json.Unmarshal([]byte(raw), &a.Rule); err != nil {
