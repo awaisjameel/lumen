@@ -2,9 +2,11 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
+	"os"
 
 	"lumen/internal/core"
 )
@@ -16,32 +18,39 @@ const contentHead = 64
 // jxlContainer starts a JPEG XL kept in boxes rather than as a bare stream.
 var jxlContainer = []byte("\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a")
 
-// contentFamily is the family whose decoder reads a photo: what its first
-// bytes say it is, or its name's family where they say nothing known. Phones,
-// messengers and renaming by hand all leave files whose name lies (a HEIC
-// called .jpg above all), which every viewer people compare Lumen with opens.
-//
-// A name that says camera RAW is believed: most of those files are TIFFs
-// inside, which their first bytes cannot tell from a picture.
-func contentFamily(path string) core.Family {
+// openPhoto identifies the format and leaves the same file ready for metadata
+// reads. The family falls back to the name when the header cannot identify it.
+// Camera RAW uses its own decoder and needs no handle here: most RAW files
+// start like TIFFs, which their first bytes cannot tell from a picture.
+func openPhoto(ctx context.Context, path string) (file *os.File, family core.Family, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	named := core.FamilyOf(path)
 	if named == core.FamilyRAW {
-		return named
+		return nil, named, nil
 	}
 	f, err := core.OpenShared(path)
 	if err != nil {
-		return named // its decoder says why
+		return nil, named, err
 	}
-	defer f.Close()
 	var head [contentHead]byte
-	n, err := io.ReadFull(f, head[:])
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return named
+	n, err := f.ReadAt(head[:], 0)
+	if err == nil || errors.Is(err, io.EOF) {
+		if family := signature(head[:n]); family != "" {
+			return f, family, nil
+		}
 	}
-	if family := signature(head[:n]); family != "" {
-		return family
+	return f, named, nil // The selected decoder reports any read failure.
+}
+
+// contentFamily identifies the decoder where the caller needs no photo handle.
+func contentFamily(ctx context.Context, path string) core.Family {
+	f, family, _ := openPhoto(ctx, path)
+	if f != nil {
+		_ = f.Close()
 	}
-	return named
+	return family
 }
 
 // signature is the photo family that starts as head does; "" if none does.

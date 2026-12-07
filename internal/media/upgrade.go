@@ -1,6 +1,7 @@
 package media
 
 import (
+	"context"
 	"encoding/binary"
 	"strings"
 	"unicode/utf16"
@@ -44,13 +45,16 @@ const BeforeJXLColourVersion = "vips-8.18-3"
 // from them then (thumbnails, faces) still stands and an upgrade needn't
 // decode the photo again. It reads at most the file's header, and is false
 // when unsure: a version it doesn't know, a header that won't read.
-func DecodesAsAt(path, version string) bool {
+func DecodesAsAt(ctx context.Context, path, version string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	family := core.FamilyOf(path)
 	// The decoder these names chose could read another family's file, and
 	// turned or coloured it differently. libvips, which the other names
 	// chose, failed on a file of a family it does not read.
 	ownDecoder := family == core.FamilyHEIF || family == core.FamilyBMP || family == core.FamilyJXL
-	if ownDecoder && contentFamily(path) != family {
+	if ownDecoder && contentFamily(ctx, path) != family {
 		return false
 	}
 	if version == BeforeContentVersion {

@@ -11,7 +11,6 @@ import (
 	"math"
 	"runtime/trace"
 	"strconv"
-	"time"
 
 	"github.com/evanoberholster/imagemeta/imagehash"
 
@@ -131,33 +130,6 @@ type Decoders struct {
 	probes     *videoProbeCache
 }
 
-// Metadata reads what a file says about itself: EXIF for photos, the
-// container's tags for videos.
-func (d Decoders) Metadata(ctx context.Context, path string, kind core.Kind) (Metadata, error) {
-	if kind != core.KindVideo {
-		switch contentFamily(path) {
-		case core.FamilyRAW:
-			return d.rawMetadata(ctx, path)
-		case core.FamilyJXL:
-			return d.jxlMetadata(ctx, path)
-		default:
-			return ReadMetadata(path, kind)
-		}
-	}
-	v, err := d.probe(ctx, path)
-	if err != nil {
-		return Metadata{Orientation: 1}, err
-	}
-	m := Metadata{
-		TakenAt: v.Capture.takenAt(time.Now()), Width: v.Width, Height: v.Height, Orientation: 1, Camera: v.Camera,
-		Duration: v.Duration, VideoCodec: v.Codec, AudioCodec: v.Audio,
-	}
-	if v.HasLocation {
-		m.Lat, m.Lon = &v.Lat, &v.Lon
-	}
-	return m, nil
-}
-
 // Thumbnail decodes a file once into both thumbnail sizes and its
 // perceptual hash, upright. A video's come from its first clear frame, and
 // it also gets a sprite.
@@ -250,7 +222,10 @@ func (d Decoders) open(ctx context.Context, path string, kind core.Kind, orienta
 	if kind != core.KindPhoto {
 		return source{}, ErrUnsupported // videos: see Frames
 	}
-	switch contentFamily(path) {
+	if err := ctx.Err(); err != nil {
+		return source{}, err
+	}
+	switch contentFamily(ctx, path) {
 	case core.FamilyHEIF:
 		return d.heif(ctx, path, orientation, maxSide)
 	case core.FamilyRAW:

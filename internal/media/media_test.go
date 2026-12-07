@@ -1,6 +1,8 @@
 package media
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -11,8 +13,8 @@ import (
 
 // testdata/gopro.jpg is JPEG.jpg from github.com/evanoberholster/imagemeta
 // (MIT): a real GoPro HERO4 photo with camera and capture tags.
-func TestReadMetadataFindsTheGoProCameraAndCaptureDate(t *testing.T) {
-	m, err := ReadMetadata("testdata/gopro.jpg", core.KindPhoto)
+func TestMetadataFindsTheGoProCameraAndCaptureDate(t *testing.T) {
+	m, err := (Decoders{}).Metadata(t.Context(), "testdata/gopro.jpg", core.KindPhoto)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,10 +29,20 @@ func TestReadMetadataFindsTheGoProCameraAndCaptureDate(t *testing.T) {
 	}
 }
 
+func TestCancelledPhotoMetadataReturnsBeforeOpeningAFile(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, path := range []string{"gone.jpg", "gone.jxl", "gone.dng"} {
+		if _, err := (Decoders{}).Metadata(ctx, path, core.KindPhoto); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: got %v, want cancellation", path, err)
+		}
+	}
+}
+
 // calendar.jpg is a generated 12x8 JPEG with an impossible original and
 // modification date, a valid leap-day digitisation date and orientation 6.
 func TestPhotoDatesRejectImpossibleDaysAndKeepOtherEXIF(t *testing.T) {
-	m, err := ReadMetadata("testdata/calendar.jpg", core.KindPhoto)
+	m, err := (Decoders{}).Metadata(t.Context(), "testdata/calendar.jpg", core.KindPhoto)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,13 +23,19 @@ func (d Decoders) Inspect(ctx context.Context, path string, kind core.Kind) (cor
 		info.Tracks = slices.Clone(info.Tracks)
 		return info, nil
 	}
-	family := contentFamily(path)
+	f, family, err := openPhoto(ctx, path)
+	if f != nil {
+		defer f.Close()
+	}
 	switch family {
 	case core.FamilyRAW:
 		return d.rawInspection(ctx, path)
 	case core.FamilyJXL:
 		return d.jxlInspection(ctx, path)
-	default: // read below, by the readers of the common formats
+	default: // The common readers use the open handle below.
+	}
+	if err != nil {
+		return info, err
 	}
 	if pages, err := vips.Pages(path); err == nil {
 		info.Pages = pages
@@ -37,11 +43,6 @@ func (d Decoders) Inspect(ctx context.Context, path string, kind core.Kind) (cor
 	if profile, err := vips.Profile(path); err == nil && len(profile) > 0 {
 		info.HasProfile, info.Profile = true, profileName(profile)
 	}
-	f, err := core.OpenShared(path)
-	if err != nil {
-		return info, err
-	}
-	defer f.Close()
 	readPhotoEXIF(f, exifFormats[family]).inspection(&info)
 	return info, nil
 }

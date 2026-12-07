@@ -262,7 +262,7 @@ func TestThumbnailStandingUsesOnlyTheKindVersion(t *testing.T) {
 		{"no prior output", core.KindPhoto, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := thumbnailsStand(store.JobItem{Kind: c.kind, Prior: c.prior, Path: "plain.jpg"}); got != c.want {
+			if got := thumbnailsStand(t.Context(), store.JobItem{Kind: c.kind, Prior: c.prior, Path: "plain.jpg"}); got != c.want {
 				t.Errorf("thumbnails stand = %v, want %v", got, c.want)
 			}
 		})
@@ -273,7 +273,7 @@ func TestJPEGXLDecoderUpgradeRefreshesItsThumbnails(t *testing.T) {
 	for _, path := range []string{"photo.jpg", "photo.JXL"} {
 		want := core.FamilyOf(path) != core.FamilyJXL
 		j := store.JobItem{Kind: core.KindPhoto, Path: path, Prior: media.BeforeJXLColourVersion + "+" + media.VideoThumbnailVersion}
-		if got := thumbnailsStand(j); got != want {
+		if got := thumbnailsStand(t.Context(), j); got != want {
 			t.Errorf("thumbnail at %s stands=%v, want %v", path, got, want)
 		}
 	}
@@ -394,7 +394,7 @@ func TestAnalysisTwoFacesStandOnlyForUnchangedLargePhotos(t *testing.T) {
 }
 
 func TestFacePixelsStandingRejectsChangedHEIC(t *testing.T) {
-	decodes := func(path, version string) bool {
+	decodes := func(_ context.Context, path, version string) bool {
 		if version != media.HEIFProfilesVersion {
 			t.Fatalf("decode version = %s", version)
 		}
@@ -412,7 +412,7 @@ func TestFacePixelsStandingRejectsChangedHEIC(t *testing.T) {
 		{"plain.jpg", 639, 480, false},
 		{"plain.jpg", 0, 1000, false},
 	} {
-		if got := facePixelsStand(c.path, c.width, c.height, 640, decodes); got != c.want {
+		if got := facePixelsStand(t.Context(), c.path, c.width, c.height, 640, decodes); got != c.want {
 			t.Errorf("%s %dx%d: stands = %v, want %v", c.path, c.width, c.height, got, c.want)
 		}
 	}

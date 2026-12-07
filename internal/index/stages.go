@@ -335,7 +335,7 @@ func (ix *Indexer) keepForFaces(ctx context.Context, items []store.JobItem) map[
 func (ix *Indexer) doThumbnail(ctx context.Context, j store.JobItem, keep bool) (r store.ThumbResult) {
 	r.AssetID = j.AssetID
 	defer recoverInto(&r.Err, j.Path)
-	if j.Prior != "" && thumbnailsStand(j) {
+	if j.Prior != "" && thumbnailsStand(ctx, j) {
 		r.Unchanged = true
 		return r
 	}

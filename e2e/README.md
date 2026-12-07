@@ -125,22 +125,48 @@ Save the previous production executable before rebuilding, then run `LUMEN_PREVI
 
 ## Performance
 
-For an indexing trace, set `LUMEN_INDEX_TRACE=1` when launching a production
-build with a fresh scratch `LUMEN_DATA_DIR`. From this directory,
-`LUMEN_INDEX_TRACE=1 node perf/index.mjs <exe> <scratch-directory>` runs
-the photo fixture through the normal pipeline and closes the app. Open the
-resulting scratch file with `go tool trace <scratch-directory>/index-*.trace`.
-For mixed media, repeat from the app with videos enabled and use the same
-source folders and build settings for each run. Import into an empty scratch
-library, then rescan it with the same files on disk.
+Use a fresh scratch directory and the same production build settings and
+source files for each indexing comparison. From this directory:
+
+```bash
+node perf/index.mjs <exe> <new-data-dir>                     # generated JPEG fixture
+LUMEN_PERF_OCR=on node perf/index.mjs <exe> <new-data-dir> <corpus-dir> <distinct-assets>
+LUMEN_PERF_OCR=after node perf/index.mjs <exe> <new-data-dir> <corpus-dir> <distinct-assets>
+```
+
+The custom corpus enables videos and requires its expected distinct asset
+count, at least eight, since duplicate files share an asset. OCR defaults to
+off. Set it to `on` to include text recognition during import, or `after` to
+report enablement latency and drain time separately. The script performs a
+no-change rescan, closes the app and writes `index-report.json` in the scratch
+directory. The report includes the first eight decoded thumbnails, complete
+import throughput, animation-frame gaps, ten-second process-tree memory
+samples reduced to a peak, and durable job outcomes by stage and format. Use
+the scanner's logged duration for short rescans, since the harness observes
+completion at 500 ms intervals.
+
+Use the same contents and run settings on both drives for a storage
+comparison. Record whether each run uses warm filesystem caches, the AI
+device, and the corpus's format mix. A large library can take hours.
+`LUMEN_PERF_TIMEOUT_MS` overrides the default one-day wait per phase.
+
+Set `LUMEN_INDEX_TRACE=1` for a separate diagnostic run, and open its trace
+with `go tool trace <new-data-dir>/index-*.trace`.
 
 The trace measures directory walking, fingerprinting, ingest and per-stage
 processing. CPU, encoder and GPU waits have separate regions from inference.
 SQLite writer acquisition, body, settlement and commit are separate, as are
 OCR enablement, startup reconciliation and asset-scoped scheduling. Regions
 can overlap across goroutines. Compare their durations alongside wall-clock
-throughput. Take frame and memory measurements in separate runs when measuring
-trace overhead.
+throughput. Use untraced runs for frame and memory comparisons.
+`LUMEN_PERF_MEMORY=0` omits process-tree sampling when isolating its overhead.
+
+To isolate per-file metadata work on warm filesystem caches:
+
+```bash
+source scripts/env.sh
+go test -run '^$' -bench '^BenchmarkPhotoMetadata$' -benchmem -count=6 -timeout 120s ./internal/media
+```
 
 The `favourite-undo` suite records forward capture and inverse call counts,
 maximum outstanding writes, IDs per request, JSON request bytes, elapsed
@@ -216,7 +242,7 @@ The standalone commands below are not part of `run.mjs`: they need a quiet PC on
 
 ```bash
 node perf/perf.mjs [label]                               # the build under test, on a copy of the base library
-node perf/index.mjs <exe> <dataDir>                      # index the library fixture with any build, timed
+node perf/index.mjs <exe> <new-data-dir>                 # index the library fixture with a production build
 node perf/perf.mjs <label> <exe> <dataDir>               # measure that build on that library
 node perf/compare.mjs <exeA> <dataA> <exeB> <dataB>      # two builds, launches alternated
 ```

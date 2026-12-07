@@ -3,6 +3,7 @@
 package media
 
 import (
+	"context"
 	"image"
 	"io"
 	"math"
@@ -28,19 +29,42 @@ type Metadata struct {
 	AudioCodec       string // "" = silent
 }
 
-// ReadMetadata reads capture date, size, orientation, camera and GPS. A file
-// without EXIF is not an error: the result is simply mostly empty, and the
-// width and height come from the image header when Go can decode it.
-func ReadMetadata(path string, kind core.Kind) (Metadata, error) {
-	m := Metadata{Orientation: 1}
-	if kind != core.KindPhoto {
-		return m, nil // videos: see Decoders.Metadata
+// Metadata reads capture date, size, orientation, camera and GPS from photos
+// and container tags and stream details from videos.
+func (d Decoders) Metadata(ctx context.Context, path string, kind core.Kind) (Metadata, error) {
+	if kind == core.KindVideo {
+		v, err := d.probe(ctx, path)
+		if err != nil {
+			return Metadata{Orientation: 1}, err
+		}
+		m := Metadata{
+			TakenAt: v.Capture.takenAt(time.Now()), Width: v.Width, Height: v.Height, Orientation: 1, Camera: v.Camera,
+			Duration: v.Duration, VideoCodec: v.Codec, AudioCodec: v.Audio,
+		}
+		if v.HasLocation {
+			m.Lat, m.Lon = &v.Lat, &v.Lon
+		}
+		return m, nil
 	}
-	f, err := core.OpenShared(path)
+
+	m := Metadata{Orientation: 1}
+	f, family, err := openPhoto(ctx, path)
+	if f != nil {
+		defer f.Close()
+	}
+	switch family {
+	case core.FamilyRAW:
+		return d.rawMetadata(ctx, path)
+	case core.FamilyJXL:
+		return d.jxlMetadata(ctx, path)
+	default: // The common readers use the open handle below.
+	}
+	if kind != core.KindPhoto {
+		return m, nil
+	}
 	if err != nil {
 		return m, err
 	}
-	defer f.Close()
 
 	// The pixel size from the image itself: EXIF's can be the size before
 	// an editor cropped it. Go reads the common formats' headers.
@@ -51,7 +75,7 @@ func ReadMetadata(path string, kind core.Kind) (Metadata, error) {
 		return m, err
 	}
 
-	readPhotoEXIF(f, exifFormats[contentFamily(path)]).metadata(&m)
+	readPhotoEXIF(f, exifFormats[family]).metadata(&m)
 
 	// Neither Go nor the EXIF knows the size: libvips reads the header of
 	// the rest (AVIF, HEIC).
