@@ -349,12 +349,17 @@ func assetFile(ctx context.Context, st *store.Store, id int64, unlocked bool, w 
 
 // readablePath is the first of the asset's files that can be read now.
 func readablePath(f store.MediaFile) (string, bool) {
-	for _, p := range f.Paths {
-		if _, err := os.Stat(p); err == nil {
-			return p, true
+	path, info := readableCopy(f.Paths)
+	return path, info != nil
+}
+
+func readableCopy(paths []string) (string, os.FileInfo) {
+	for _, path := range paths {
+		if info, err := os.Stat(path); err == nil {
+			return path, info
 		}
 	}
-	return "", false
+	return "", nil
 }
 
 // served reports whether err is nil. Otherwise it answers with the status

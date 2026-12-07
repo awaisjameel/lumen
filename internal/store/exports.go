@@ -159,12 +159,7 @@ func (s *Store) ExportAllowed(ctx context.Context, id int64, destination string)
 		if err != nil {
 			return err
 		}
-		for _, folder := range blocked {
-			if core.IsWithin(destination, folder) {
-				return ErrNotFound
-			}
-		}
-		return nil
+		return checkCopyDestination(destination, blocked)
 	})
 }
 
