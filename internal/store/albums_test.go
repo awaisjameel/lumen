@@ -113,6 +113,68 @@ func TestManualAlbumsKeepAssetIdentityAndRespectVisibility(t *testing.T) {
 	}
 }
 
+func TestAlbumListKeepsLiveCountsAndNewestVisibleThumbnail(t *testing.T) {
+	st, ctx := placedLibrary(t)
+	check(t, errOf(st.w.ExecContext(ctx, `UPDATE assets SET
+		taken_at = CASE WHEN id = 1 THEN -1 WHEN id IN (2, 3) THEN -2 ELSE -3 END,
+		thumb_version = CASE WHEN id BETWEEN 2 AND 5 THEN id ELSE 0 END,
+		favourite = id BETWEEN 1 AND 4,
+		missing_since = CASE WHEN id = 4 THEN 1 END,
+		hidden = id = 5, trashed_at = CASE WHEN id = 6 THEN 1 END`)))
+
+	first, err := st.CreateAlbum(ctx, "Album 2", core.AlbumManual, core.AlbumRule{}, []int64{1, 2, 3})
+	check(t, err)
+	second, err := st.CreateAlbum(ctx, "Album 10", core.AlbumManual, core.AlbumRule{}, []int64{1, 2})
+	check(t, err)
+	empty, err := st.CreateAlbum(ctx, "Empty", core.AlbumManual, core.AlbumRule{}, nil)
+	check(t, err)
+	rule := core.AlbumRule{Favourites: true}
+	smart1, err := st.CreateAlbum(ctx, "Smart 1", core.AlbumSmart, rule, nil)
+	check(t, err)
+	smart2, err := st.CreateAlbum(ctx, "Smart 2", core.AlbumSmart, rule, nil)
+	check(t, err)
+	check(t, errOf(st.w.ExecContext(ctx, `INSERT INTO album_items (album_id, asset_id, added_at)
+		VALUES (?, 4, 0), (?, 5, 0), (?, 6, 0)`, first, first, first)))
+
+	type summary struct {
+		id    int64
+		count int
+		cover int64
+		thumb int
+	}
+	assertList := func(want ...summary) {
+		t.Helper()
+		albums, err := st.Albums(ctx, core.TagConfidenceDefault)
+		check(t, err)
+		var got []summary
+		for _, a := range albums {
+			got = append(got, summary{a.ID, a.Count, a.Cover, a.CoverThumb})
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("album summaries = %+v, want %+v", got, want)
+		}
+	}
+	assertList(summary{first, 3, 3, 3}, summary{second, 2, 2, 2}, summary{id: empty},
+		summary{smart1, 3, 3, 3}, summary{smart2, 3, 3, 3})
+
+	// A date edit changes the cover with no change in membership. Thumbnail
+	// revisions also propagate independently of the count and cover identity.
+	check(t, st.SetTakenAt(ctx, []int64{2}, 0))
+	check(t, errOf(st.w.ExecContext(ctx, `UPDATE assets SET thumb_version = 9 WHERE id = 2`)))
+	assertList(summary{first, 3, 2, 9}, summary{second, 2, 2, 9}, summary{id: empty},
+		summary{smart1, 3, 2, 9}, summary{smart2, 3, 2, 9})
+
+	_, err = st.SetBlock(ctx, core.BlockAlbum, second, "", core.BlockLabel)
+	check(t, err)
+	_, err = st.SetBlock(ctx, core.BlockAsset, 2, "", core.BlockPhotos)
+	check(t, err)
+	assertList(summary{first, 2, 3, 3}, summary{id: empty}, summary{smart1, 2, 3, 3}, summary{smart2, 2, 3, 3})
+
+	_, err = st.SetBlock(ctx, core.BlockPlace, 2, "", core.BlockPhotos)
+	check(t, err)
+	assertList(summary{first, 1, 0, 0}, summary{id: empty}, summary{smart1, 1, 0, 0}, summary{smart2, 1, 0, 0})
+}
+
 func TestSmartAlbumReevaluatesCurrentMetadataAndTags(t *testing.T) {
 	st, ctx := openTest(t), context.Background()
 	src, err := st.AddSource(ctx, `C:\Photos`)
