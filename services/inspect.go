@@ -41,9 +41,9 @@ func (m *MediaService) Inspect(ctx context.Context, id int64) (core.MediaInspect
 	if err != nil {
 		return core.MediaInspection{}, err
 	}
-	path, ok := readablePath(f)
-	if !ok {
-		return core.MediaInspection{}, store.ErrNotFound
+	path, _, err := readableCopy(ctx, f.Paths)
+	if err != nil {
+		return core.MediaInspection{}, err
 	}
 	info, err := m.cache.Inspect(ctx, path, f.Kind)
 	// Wails reports the late result as well as cancelling the UI promise.

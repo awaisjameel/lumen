@@ -146,10 +146,10 @@ func (s *Streamer) admitted(w http.ResponseWriter, r *http.Request, id int64) (f
 	if !ok {
 		return f, "", adm, false
 	}
-	path, ok = readablePath(f)
-	if !ok {
+	path, _, err := readableCopy(adm.r.Context(), f.Paths)
+	if err != nil {
 		adm.release()
-		http.Error(w, "the file is not available", http.StatusNotFound)
+		unavailableCopy(w, err, id)
 		return f, "", adm, false
 	}
 	return f, path, adm, true

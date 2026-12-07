@@ -40,9 +40,9 @@ func (s *LibraryService) PlanExport(ctx context.Context, ids []int64, directory 
 		if err != nil {
 			return nil, err
 		}
-		path, fi := readableCopy(f.Paths)
-		if fi == nil {
-			return nil, store.ErrNotFound
+		path, fi, err := readableCopy(ctx, f.Paths)
+		if err != nil {
+			return nil, err
 		}
 		// A rendered export of a video is one frame, at a time inside it.
 		frame := rendered && f.Kind == core.KindVideo

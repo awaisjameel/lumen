@@ -432,7 +432,7 @@ func (s *Store) OrganiseMovable(ctx context.Context, m OrganiseMove) (refusal st
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(blocked, func(dir string) bool { return core.IsWithin(m.To, dir) }) {
+		if checkFileDestination(m.To, blocked) != nil {
 			refusal = MoveRefusedBlockedFolder
 		}
 		return nil

@@ -159,7 +159,7 @@ func (s *Store) ExportAllowed(ctx context.Context, id int64, destination string)
 		if err != nil {
 			return err
 		}
-		return checkCopyDestination(destination, blocked)
+		return checkFileDestination(destination, blocked)
 	})
 }
 

@@ -101,10 +101,9 @@ func (s *LibraryService) OpenMedia(ctx context.Context, id int64, path string, c
 		return err
 	}
 	if path == "" {
-		var ok bool
-		path, ok = readablePath(f)
-		if !ok {
-			return store.ErrNotFound
+		path, _, err = readableCopy(ctx, f.Paths)
+		if err != nil {
+			return err
 		}
 	}
 	if !slices.Contains(f.Paths, path) {

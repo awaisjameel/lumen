@@ -25,7 +25,7 @@ type CopySource struct {
 // CheckDestination checks the preview's snapshot. Publication revalidates
 // against the current library through ExportAllowed.
 func (f CopySource) CheckDestination(path string) error {
-	return checkCopyDestination(path, f.blocked)
+	return checkFileDestination(path, f.blocked)
 }
 
 // CopySources reads the requested assets in bounded pages and yields them in
@@ -90,7 +90,7 @@ func (s *Store) copySources(ctx context.Context, ids []int64) (map[int64]CopySou
 	return files, err
 }
 
-func checkCopyDestination(path string, blocked []string) error {
+func checkFileDestination(path string, blocked []string) error {
 	if slices.ContainsFunc(blocked, func(dir string) bool { return core.IsWithin(path, dir) }) {
 		return ErrNotFound
 	}
