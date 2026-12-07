@@ -16,6 +16,6 @@
     "perf": "node perf/perf.mjs"
   },
   "dependencies": {
-    "puppeteer-core": "25.17.0"
+    "puppeteer-core": "25.18.1"
   }
 }

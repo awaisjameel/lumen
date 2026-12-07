@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { mountInApp, recordNotifications } from './testing'
 import type { RecordedNotifications } from './testing'
 import { t } from './i18n'
@@ -66,10 +67,12 @@ it('cancels a batch between items while settling the current item once', async (
 })
 
 async function choose(label: string) {
-  const field = body.findAll('[for]').find((item) => item.text() === label)
-  const id = field?.attributes('for')
-  if (!id) throw new Error(`the dialog has no radio labelled ${label}`)
-  await body.get(`[id="${id}"][role="radio"]`).trigger('click')
+  const field = body
+    .findAll<HTMLLabelElement>('label')
+    .find((item) => item.element.control?.getAttribute('role') === 'radio' && item.text().startsWith(label))
+  if (!field) throw new Error(`the dialog has no radio labelled ${label}`)
+  field.element.click()
+  await nextTick()
 }
 beforeEach(() => {
   setActivePinia(createPinia())
