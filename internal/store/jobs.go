@@ -56,6 +56,36 @@ var waitsFor = map[core.Stage][]core.Stage{
 // which only some photos have.
 var queuedStages = append(slices.Clone(core.Stages), core.StageOCR)
 
+var initialJobValues, initialJobArgs = func() (string, []any) {
+	args := make([]any, 0, 2*len(core.Stages))
+	for _, stage := range core.Stages {
+		status := core.JobPending
+		if len(waitsFor[stage]) > 0 {
+			status = core.JobWaiting
+		}
+		args = append(args, stage, status)
+	}
+	return "(?, ?)" + strings.Repeat(", (?, ?)", len(core.Stages)-1), args
+}()
+
+// seedAssetJobs starts the regular stages for newly inserted assets. Read the
+// final capture time so that another copy discovered in this batch can improve it.
+func seedAssetJobs(ctx context.Context, tx *sql.Tx, assets []int64, now int64) error {
+	if len(assets) == 0 {
+		return nil
+	}
+	list, err := json.Marshal(assets)
+	if err != nil {
+		return err
+	}
+	args := append(slices.Clone(initialJobArgs), now, string(list))
+	_, err = tx.ExecContext(ctx, `WITH initial(stage, status) AS (VALUES `+initialJobValues+`)
+		INSERT INTO asset_jobs (asset_id, stage, status, updated_at, taken_at, kind)
+		SELECT a.id, initial.stage, initial.status, ?, a.taken_at, a.kind
+		FROM json_each(?) ids CROSS JOIN assets a ON a.id = ids.value CROSS JOIN initial`, args...)
+	return err
+}
+
 // unfinished is the SQL list of statuses of a job still to do.
 const unfinished = "('pending', 'waiting')"
 

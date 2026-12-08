@@ -209,6 +209,41 @@ func TestJobsCarryTheirAssetsCaptureTime(t *testing.T) {
 	}
 }
 
+func TestNewJobsUseTheBestDateFromCopiesInTheSameBatch(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	src, err := st.AddSource(ctx, `C:\Photos`)
+	check(t, err)
+	photo := item(src.ID, `C:\Photos\first.jpg`, "photo")
+	photo.DateFrom = core.DateFromFile
+	duplicate := item(src.ID, `C:\Photos\dated.jpg`, "photo")
+	duplicate.TakenAt, duplicate.DateFrom = 1_600_000_000, core.DateFromFilename
+	video := item(src.ID, `C:\Photos\movie.mp4`, "video")
+	video.Kind, video.Ext = core.KindVideo, ".mp4"
+	n, err := st.Ingest(ctx, []IngestItem{photo, video, duplicate})
+	check(t, err)
+	if n != 2 {
+		t.Fatalf("found %d new assets, want one photo and one video", n)
+	}
+	var jobs, dated int
+	check(t, st.r.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE taken_at = ? AND kind = 'photo')
+		FROM asset_jobs`, duplicate.TakenAt).Scan(&jobs, &dated))
+	if jobs != 2*len(core.Stages) || dated != len(core.Stages) {
+		t.Fatalf("found %d jobs, %d with the best photo date", jobs, dated)
+	}
+	for _, kind := range []core.Kind{core.KindPhoto, core.KindVideo} {
+		ready, err := st.PendingJobsKind(ctx, core.StageMetadata, kind, nil, 2)
+		check(t, err)
+		if len(ready) != 1 {
+			t.Fatalf("%s has %d runnable metadata jobs, want one", kind, len(ready))
+		}
+		waiting, err := st.PendingJobsKind(ctx, core.StageThumbnail, kind, nil, 2)
+		check(t, err)
+		if len(waiting) != 0 {
+			t.Fatalf("%s thumbnail ran ahead of metadata", kind)
+		}
+	}
+}
+
 func TestLaterStagesWaitForEveryEarlierStage(t *testing.T) {
 	st, ctx := openTest(t), context.Background()
 	src, err := st.AddSource(ctx, `C:\Photos`)
