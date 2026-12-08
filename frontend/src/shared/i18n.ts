@@ -85,7 +85,7 @@ const en = {
   'compression.effortHint.maximum': 'Search longer for the smallest output. Preservation checks stay the same.',
   'compression.advanced': 'Advanced options',
   'compression.advancedHint':
-    'Only candidates meeting the minimum are kept. More CPU threads may make other apps slower. The shared indexing budget allows up to {n}.',
+    'Only candidates meeting the minimum are kept. More CPU threads analyse several files at once and may make other apps slower. The shared indexing budget allows up to {n}.',
   'compression.folder': 'Choose another folder',
   'compression.path': 'Destination path',
   'compression.badFolder': 'Enter an absolute folder path, such as D:/Photos/Smaller copies.',

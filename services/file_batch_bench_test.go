@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -84,58 +85,17 @@ func BenchmarkFileBatches(b *testing.B) {
 		reportBatchPhase(b, "move", moving)
 		reportBatchPhase(b, "undo", undoing)
 	})
-	b.Run("compression", func(b *testing.B) {
-		const files = 12
-		codec, raw := pngBatchFixture(b)
-		var planning, analysing, committing time.Duration
-		var candidates int64
-		for b.Loop() {
-			b.StopTimer()
-			st, source, ids := fileBatchFixture(b, files, ".png", raw, false)
-			coordinator := compress.Coordinator{Store: st, Root: filepath.Join(filepath.Dir(source), "candidates"), Codec: codec}
-			input := make([]core.CompressionInput, len(ids))
-			for i, id := range ids {
-				input[i].AssetID = id
-			}
-			b.StartTimer()
-			start := time.Now()
-			run, err := coordinator.Plan(b.Context(), input, "", core.DefaultCompressionOptions())
-			planning += time.Since(start)
-			benchCheck(b, err)
-			start = time.Now()
-			benchCheck(b, coordinator.Analyse(b.Context(), run))
-			analysing += time.Since(start)
-			b.StopTimer()
-			rows, err := st.CompressionJobs(b.Context(), run)
-			benchCheck(b, err)
-			selected := make([]int64, 0, len(rows))
-			for _, row := range rows {
-				if row.State != core.CompressionReady {
-					b.Fatalf("candidate: %s (%s)", row.State, row.Reason)
-				}
-				selected = append(selected, row.ID)
-				candidates += row.Size + row.OutputSize
-			}
-			b.StartTimer()
-			start = time.Now()
-			benchCheck(b, coordinator.Commit(b.Context(), run, selected))
-			committing += time.Since(start)
-			rows, err = st.CompressionJobs(b.Context(), run)
-			benchCheck(b, err)
-			for _, row := range rows {
-				if row.State != core.CompressionDone {
-					b.Fatalf("publication: %s (%s)", row.State, row.Reason)
-				}
-			}
+	// Each format runs one file at a time and with the default indexing
+	// budget, which analysis shares between files and their encoders.
+	for _, format := range []string{".png", ".jpg"} {
+		for _, threads := range []int{1, core.DefaultCPUThreads()} {
+			b.Run(fmt.Sprintf("compression%s/threads-%d", format, threads), func(b *testing.B) {
+				benchmarkCompressionBatch(b, format, threads)
+			})
 		}
-		reportBatchPhase(b, "plan", planning)
-		reportBatchPhase(b, "encode-and-verify", analysing)
-		reportBatchPhase(b, "publish", committing)
-		b.ReportMetric(float64(candidates)/float64(b.N), "review-bytes")
-		b.SetBytes(int64(files * len(raw)))
-	})
+	}
 	b.Run("png-codec", func(b *testing.B) {
-		codec, raw := pngBatchFixture(b)
+		codec, raw := compressionBatchFixture(b, ".png")
 		dir := b.TempDir()
 		source := filepath.Join(dir, "source.png")
 		benchCheck(b, os.WriteFile(source, raw, 0o600))
@@ -286,7 +246,65 @@ func BenchmarkOrganiseCollisions(b *testing.B) {
 	}
 }
 
-func pngBatchFixture(b *testing.B) (codec compress.Codec, pngBytes []byte) {
+// benchmarkCompressionBatch measures planning, analysis and publication of
+// twelve same-format sources with the given thread budget.
+func benchmarkCompressionBatch(b *testing.B, format string, threads int) {
+	b.Helper()
+	const files = 12
+	codec, raw := compressionBatchFixture(b, format)
+	options := core.DefaultCompressionOptions()
+	options.Threads = threads
+	var planning, analysing, committing time.Duration
+	var candidates int64
+	for b.Loop() {
+		b.StopTimer()
+		st, source, ids := fileBatchFixture(b, files, format, raw, false)
+		coordinator := compress.Coordinator{Store: st, Root: filepath.Join(filepath.Dir(source), "candidates"), Codec: codec}
+		input := make([]core.CompressionInput, len(ids))
+		for i, id := range ids {
+			input[i].AssetID = id
+		}
+		b.StartTimer()
+		start := time.Now()
+		run, err := coordinator.Plan(b.Context(), input, "", options)
+		planning += time.Since(start)
+		benchCheck(b, err)
+		start = time.Now()
+		benchCheck(b, coordinator.Analyse(b.Context(), run))
+		analysing += time.Since(start)
+		b.StopTimer()
+		rows, err := st.CompressionJobs(b.Context(), run)
+		benchCheck(b, err)
+		selected := make([]int64, 0, len(rows))
+		for _, row := range rows {
+			if row.State != core.CompressionReady {
+				b.Fatalf("candidate: %s (%s)", row.State, row.Reason)
+			}
+			selected = append(selected, row.ID)
+			candidates += row.Size + row.OutputSize
+		}
+		b.StartTimer()
+		start = time.Now()
+		benchCheck(b, coordinator.Commit(b.Context(), run, selected))
+		committing += time.Since(start)
+		rows, err = st.CompressionJobs(b.Context(), run)
+		benchCheck(b, err)
+		for _, row := range rows {
+			if row.State != core.CompressionDone {
+				b.Fatalf("publication: %s (%s)", row.State, row.Reason)
+			}
+		}
+	}
+	reportBatchPhase(b, "plan", planning)
+	reportBatchPhase(b, "encode-and-verify", analysing)
+	reportBatchPhase(b, "publish", committing)
+	b.ReportMetric(float64(candidates)/float64(b.N), "review-bytes")
+	b.SetBytes(int64(files * len(raw)))
+}
+
+// compressionBatchFixture encodes one uncompressed PNG or one baseline JPEG
+// that the compatible mode can make smaller.
+func compressionBatchFixture(b *testing.B, format string) (codec compress.Codec, data []byte) {
 	b.Helper()
 	runtime, err := filepath.Abs(filepath.Join("..", "deps", "runtime"))
 	benchCheck(b, err)
@@ -294,16 +312,24 @@ func pngBatchFixture(b *testing.B) (codec compress.Codec, pngBytes []byte) {
 	if !codec.Available(b.Context()) {
 		b.Skip("the bundled compression tools are unavailable")
 	}
-	pixels := image.NewNRGBA(image.Rect(0, 0, 512, 512))
-	for y := range 512 {
-		for x := range 512 {
+	size := 512
+	if format == ".jpg" {
+		size = 2048
+	}
+	pixels := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for y := range size {
+		for x := range size {
 			pixels.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: 91, A: 255})
 		}
 	}
-	var raw bytes.Buffer
-	encoder := png.Encoder{CompressionLevel: png.NoCompression}
-	benchCheck(b, encoder.Encode(&raw, pixels))
-	return codec, raw.Bytes()
+	var encoded bytes.Buffer
+	if format == ".jpg" {
+		benchCheck(b, jpeg.Encode(&encoded, pixels, &jpeg.Options{Quality: 92}))
+	} else {
+		encoder := png.Encoder{CompressionLevel: png.NoCompression}
+		benchCheck(b, encoder.Encode(&encoded, pixels))
+	}
+	return codec, encoded.Bytes()
 }
 
 func fileBatchFixture(b *testing.B, n int, extension string, data []byte, repeatedName bool) (st *store.Store, photos string, ids []int64) {
