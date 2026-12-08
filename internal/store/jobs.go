@@ -126,9 +126,21 @@ func settle(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
 	return err
 }
 
-// afterMetadata are the stages whose results depend on the orientation
-// metadata reads, so they re-run when it changes.
-var afterMetadata = []core.Stage{core.StageThumbnail, core.StageEmbedding, core.StageFaces, core.StageOCR}
+// laterStages is the reverse of waitsFor, in queue order.
+var laterStages = func() map[core.Stage][]core.Stage {
+	m := make(map[core.Stage][]core.Stage)
+	for _, stage := range queuedStages {
+		for _, earlier := range waitsFor[stage] {
+			m[earlier] = append(m[earlier], stage)
+		}
+	}
+	return m
+}()
+
+// resetJobsSQL discards progress for jobs whose inputs have changed. Its
+// callers settle them against the queue once the new input is recorded.
+const resetJobsSQL = `UPDATE asset_jobs SET status = 'pending', error = NULL, attempts = 0,
+	updated_at = ?1, prior_version = NULL WHERE `
 
 const terminalOutcomes = "('error', 'skipped')"
 
@@ -418,9 +430,8 @@ func (s *Store) SaveMetadata(ctx context.Context, version string, rs []MetadataR
 		// Thumbnails, embeddings and faces made with another orientation are
 		// sideways: redo them in full (unless they are still to do anyway, with
 		// no output to keep). The job is settled below, with the metadata job.
-		redo, err := tx.PrepareContext(ctx, `UPDATE asset_jobs SET status = 'pending', error = NULL, attempts = 0, updated_at = ?1,
-				prior_version = NULL
-			WHERE asset_id = ?2 AND (status NOT IN `+unfinished+` OR prior_version IS NOT NULL)
+		afterMetadata := laterStages[core.StageMetadata]
+		redo, err := tx.PrepareContext(ctx, resetJobsSQL+`asset_id = ?2 AND (status NOT IN `+unfinished+` OR prior_version IS NOT NULL)
 			AND (SELECT orientation FROM assets WHERE id = ?2) != ?3
 			AND stage IN (`+placeholders(len(afterMetadata))+`)`) // ?4 on, as SQLite numbers them after ?3
 		if err != nil {
@@ -522,34 +533,44 @@ func (s *Store) SaveThumbnails(ctx context.Context, version string, rs []ThumbRe
 			return err
 		}
 		defer upd.Close()
-		// Settled with the thumbnail job, below.
-		reanalyse, err := tx.PrepareContext(ctx, `UPDATE asset_jobs SET status = 'pending', error = NULL, attempts = 0, updated_at = ?,
-				prior_version = NULL
-			WHERE asset_id = ? AND stage = ? AND status NOT IN `+unfinished)
-		if err != nil {
-			return err
+		rebuilt := make([]int64, 0, len(rs))
+		for _, r := range rs {
+			if r.Err != "" || r.Skipped || r.Unchanged {
+				continue
+			}
+			var ph any
+			if r.PHash != nil {
+				ph = int64(*r.PHash) // SQLite integers are signed; the bits are what matter
+			}
+			if _, err := upd.ExecContext(ctx, ph, r.AssetID); err != nil {
+				return err
+			}
+			rebuilt = append(rebuilt, r.AssetID)
 		}
-		defer reanalyse.Close()
+		// Reset finished dependants together, then settle them as each
+		// thumbnail job closes. Unfinished work keeps its retry state.
+		if len(rebuilt) > 0 {
+			list, err := json.Marshal(rebuilt)
+			if err != nil {
+				return err
+			}
+			stages := laterStages[core.StageThumbnail]
+			args := make([]any, 0, 2+len(stages))
+			args = append(args, now, string(list))
+			for _, stage := range stages {
+				args = append(args, stage)
+			}
+			if _, err := tx.ExecContext(ctx, resetJobsSQL+`asset_id IN (SELECT value FROM json_each(?2))
+				AND stage IN (`+placeholders(len(stages))+`) AND status NOT IN `+unfinished, args...); err != nil {
+				return err
+			}
+		}
 		job, err := prepareJobUpdate(ctx, tx)
 		if err != nil {
 			return err
 		}
 		defer job.Close()
 		for _, r := range rs {
-			if r.Err == "" && !r.Skipped && !r.Unchanged {
-				var ph any
-				if r.PHash != nil {
-					ph = int64(*r.PHash) // SQLite integers are signed; the bits are what matter
-				}
-				if _, err := upd.ExecContext(ctx, ph, r.AssetID); err != nil {
-					return err
-				}
-				for _, stage := range []core.Stage{core.StageEmbedding, core.StageFaces, core.StageOCR} {
-					if _, err := reanalyse.ExecContext(ctx, now, r.AssetID, stage); err != nil {
-						return err
-					}
-				}
-			}
 			if err := execJob(ctx, job, r.AssetID, core.StageThumbnail, version, jobStatus(r.Err, r.Skipped), r.Err, now); err != nil {
 				return err
 			}
@@ -612,23 +633,12 @@ func execJob(ctx context.Context, c *jobCloser, assetID int64, stage core.Stage,
 	if _, err := c.update.ExecContext(ctx, status, version, errMsg, now, assetID, stage, video); err != nil {
 		return err
 	}
-	if !hasLaterStages[stage] {
+	if len(laterStages[stage]) == 0 {
 		return nil
 	}
 	_, err := c.settle.ExecContext(ctx, assetID)
 	return err
 }
-
-// hasLaterStages is true for a stage other stages wait for.
-var hasLaterStages = func() map[core.Stage]bool {
-	m := map[core.Stage]bool{}
-	for _, before := range waitsFor {
-		for _, st := range before {
-			m[st] = true
-		}
-	}
-	return m
-}()
 
 // CountPending returns how many visible assets still wait for any of the
 // stages, so a search can say its results may grow.
