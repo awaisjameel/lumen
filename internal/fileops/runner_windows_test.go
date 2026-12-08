@@ -1061,7 +1061,7 @@ func TestUndoLeavesAFileThatTheLibraryNoLongerHoldsAtItsPlace(t *testing.T) {
 	// The library no longer has the first photo's file where the run put it,
 	// so it is not the run's to move.
 	var gone int64
-	for _, f := range l.snapshot(0).Files {
+	for _, f := range l.snapshot(0, false).Files {
 		if f.AssetID == assets[0] {
 			gone = f.FileID
 		}

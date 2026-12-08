@@ -65,6 +65,25 @@ func TestTemplatesTheUserMayWrite(t *testing.T) {
 	}
 }
 
+func TestTemplateUsesTokensInFoldersAndFileNamesWithoutMatchingLiterals(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{DefaultTemplate, true},
+		{`Photos\{Year}\{Name} - {Event}`, true},
+		{"Event/{Year}/{Name}", false},
+	} {
+		tmpl, err := ParseTemplate(c.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tmpl.uses(TokenEvent); got != c.want {
+			t.Errorf("%q uses {Event} = %v, want %v", c.text, got, c.want)
+		}
+	}
+}
+
 func TestTemplatesThatCannotWorkAreRefusedWithTheRuleTheyBreak(t *testing.T) {
 	for _, c := range []struct{ name, text string }{
 		{"empty", ""},

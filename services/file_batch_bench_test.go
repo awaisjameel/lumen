@@ -208,6 +208,65 @@ func BenchmarkFileBatches(b *testing.B) {
 	})
 }
 
+// BenchmarkOrganiseSelectedSource measures previews of a small folder while
+// the Events list spans a large library. Each cold preview starts with an
+// empty in-memory cache; the database stays on the same drive.
+func BenchmarkOrganiseSelectedSource(b *testing.B) {
+	const files = 128
+	st, photos, _ := fileBatchFixture(b, files, ".jpg", []byte("original media"), false)
+	ctx := b.Context()
+	sources, err := st.ListSources(ctx)
+	benchCheck(b, err)
+	background, err := st.AddSource(ctx, filepath.Join(filepath.Dir(photos), "background"))
+	benchCheck(b, err)
+	const photosPerDay = 20
+	var items [100]store.IngestItem
+	for start := 0; start < 100_000; start += len(items) {
+		for i := range items {
+			n := start + i
+			path := filepath.Join(background.Path, fmt.Sprintf("%06d.jpg", n))
+			items[i] = store.IngestItem{SourceID: background.ID, Path: path, Hash: []byte(path), Size: 64 << 10,
+				Kind: core.KindPhoto, Ext: ".jpg", TakenAt: 1_700_000_000 + int64(n/photosPerDay)*86400, DateFrom: core.DateFromFile}
+		}
+		_, err := st.Ingest(ctx, items[:])
+		benchCheck(b, err)
+	}
+	for _, scheme := range []struct{ name, text string }{
+		{"date", "{Year}/{Month}/{Name}"}, {"event", fileops.DefaultTemplate},
+	} {
+		b.Run(scheme.name, func(b *testing.B) {
+			preview := func(service *LibraryService) {
+				b.Helper()
+				plan, err := service.PlanOrganise(b.Context(), scheme.text, sources[0].ID)
+				benchCheck(b, err)
+				if len(plan.Moves) != files || plan.Moves[files-1].State != core.MovePlanned {
+					b.Fatalf("preview did not plan %d files: %d moves", files, len(plan.Moves))
+				}
+			}
+			b.Run("cold", func(b *testing.B) {
+				for b.Loop() {
+					b.StopTimer()
+					reopened, err := store.Open(filepath.Join(filepath.Dir(photos), "library.db"))
+					benchCheck(b, err)
+					service := NewLibraryService(reopened, nil, nil, nil)
+					b.StartTimer()
+					preview(service)
+					b.StopTimer()
+					benchCheck(b, reopened.Close())
+					b.StartTimer()
+				}
+			})
+			b.Run("warm", func(b *testing.B) {
+				service := NewLibraryService(st, nil, nil, nil)
+				preview(service)
+				for b.Loop() {
+					preview(service)
+				}
+			})
+		})
+	}
+}
+
 // BenchmarkOrganiseCollisions includes a disk-only sidecar and repeated
 // names from independent folders. Planning and journalling are both measured.
 func BenchmarkOrganiseCollisions(b *testing.B) {

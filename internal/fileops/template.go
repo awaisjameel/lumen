@@ -91,6 +91,16 @@ type Template struct {
 	components [][]segment
 }
 
+// uses reports whether the parsed scheme needs a token's value.
+func (t Template) uses(token string) bool {
+	for _, component := range t.components {
+		if slices.Contains(component, segment{text: token, token: true}) {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseTemplate checks a scheme and breaks it into components. It refuses an
 // empty or absolute scheme, one that climbs out with "..", an unknown token,
 // a character Windows does not allow in a name, a reserved device name, a

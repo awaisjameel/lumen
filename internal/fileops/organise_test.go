@@ -94,7 +94,7 @@ func (l library) write(path, content string) {
 // assetAt is the asset the library has a file of at path.
 func (l library) assetAt(path string) int64 {
 	l.t.Helper()
-	snap, err := l.st.OrganiseSnapshot(l.ctx, 0, core.EventGapDefault)
+	snap, err := l.st.OrganiseSnapshot(l.ctx, 0, false)
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -108,9 +108,9 @@ func (l library) assetAt(path string) int64 {
 	return 0
 }
 
-func (l library) snapshot(sourceID int64) store.OrganiseSnapshot {
+func (l library) snapshot(sourceID int64, includeEvents bool) store.OrganiseSnapshot {
 	l.t.Helper()
-	snap, err := l.st.OrganiseSnapshot(l.ctx, sourceID, core.EventGapDefault)
+	snap, err := l.st.OrganiseSnapshot(l.ctx, sourceID, includeEvents)
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -119,11 +119,21 @@ func (l library) snapshot(sourceID int64) store.OrganiseSnapshot {
 
 func (l library) plan(template string) Planned {
 	l.t.Helper()
-	p, err := Plan(l.ctx, template, l.snapshot(0))
+	tmpl := l.template(template)
+	p, err := tmpl.Plan(l.ctx, l.st, 0)
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	return p
+}
+
+func (l library) template(text string) Template {
+	l.t.Helper()
+	tmpl, err := ParseTemplate(text)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return tmpl
 }
 
 // savePlan previews the template for every source and stores it as a run.
@@ -202,7 +212,7 @@ func TestPlanPutsEachFileInItsSourceUnderTheSchemeWithTheNamesTheViewsShow(t *te
 
 func eventTitle(t *testing.T, l library, rel string) string {
 	t.Helper()
-	for _, f := range l.snapshot(0).Files {
+	for _, f := range l.snapshot(0, true).Files {
 		if core.Fold(f.Path) == core.Fold(l.path(rel)) {
 			return f.Event
 		}
@@ -244,7 +254,8 @@ func TestPlanNeverMovesAFileOutOfItsOwnSource(t *testing.T) {
 		}
 	}
 	// One source only.
-	only, err := Plan(l.ctx, "{Year}/{Name}", l.snapshot(src2.ID))
+	tmpl := l.template("{Year}/{Name}")
+	only, err := tmpl.Plan(l.ctx, l.st, src2.ID)
 	if err != nil || len(only.Moves) != 1 || filepath.Base(only.Moves[0].From) != "b.jpg" {
 		t.Fatalf("plan for one source = %+v, %v", only.Moves, err)
 	}
@@ -357,7 +368,7 @@ func TestPlanNeverPlansBlockedTrashedHiddenOrMissingAssets(t *testing.T) {
 	if _, err := l.st.SetBlock(l.ctx, core.BlockFolder, 0, l.path("Private"), core.BlockPhotos); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range l.snapshot(0).Files {
+	for _, f := range l.snapshot(0, false).Files {
 		if filepath.Base(f.Path) == "gone.jpg" {
 			if err := l.st.RemoveFiles(l.ctx, []int64{f.FileID}); err != nil {
 				t.Fatal(err)
@@ -471,20 +482,13 @@ func TestPlanMakesNamesWindowsAccepts(t *testing.T) {
 	}
 }
 
-func TestPlanWithABadTemplateFailsBeforeLookingAtAnyFile(t *testing.T) {
-	l := newLibrary(t)
-	l.add("a.jpg", "a", day(2024, time.May, 1))
-	if _, err := Plan(l.ctx, "{Year}/{Nonsense}", l.snapshot(0)); !errors.Is(err, ErrInvalidTemplate) {
-		t.Fatalf("a bad scheme gave %v, want ErrInvalidTemplate", err)
-	}
-}
-
 func TestPlanStopsWhenItsContextEnds(t *testing.T) {
 	l := newLibrary(t)
 	l.add("a.jpg", "a", day(2024, time.May, 1))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Plan(ctx, "{Name}", l.snapshot(0)); !errors.Is(err, context.Canceled) {
+	tmpl := l.template("{Name}")
+	if _, err := tmpl.Plan(ctx, l.st, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled plan gave %v", err)
 	}
 }

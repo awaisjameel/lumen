@@ -88,6 +88,7 @@ python e2e/perf/raw_matrix.py     # lumen-raw on every sample: time, peak memory
 python e2e/perf/compression.py    # pinned encoder time, peak private commit and sizes on generated fixtures
 go test -timeout 900s -run '^$' -bench '^BenchmarkFileBatches$' -benchtime=1x -count=3 -benchmem ./services
 go test -timeout 900s -run '^$' -bench '^BenchmarkOrganiseCollisions$' -benchtime=1x -count=5 -benchmem ./services
+go test -timeout 900s -run '^$' -bench '^BenchmarkOrganiseSelectedSource$' -benchtime=5x -count=3 -benchmem ./services
 go test -timeout 900s -run '^$' -bench '^BenchmarkCopyPlanningReads$' -benchtime=4x -count=5 -benchmem ./internal/store
 ```
 
@@ -98,6 +99,8 @@ resuming a settled 10,000-row journal. The copy-planning read benchmark isolates
 SQLite from file checks and journal writes.
 The collision benchmark measures preview and journal writes for 1,024 photos
 with the same destination name and an existing sidecar at the first name.
+The selected-source benchmark previews a 128-file folder in a 100,128-photo
+library with date and event schemes, with and without a warm Events cache.
 Set `TMP` and `TEMP` to an empty scratch folder on the physical drive under
 test. Two partitions on the same drive use the same storage hardware.
 
