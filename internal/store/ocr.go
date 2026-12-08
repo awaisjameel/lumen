@@ -237,10 +237,11 @@ func (s *Store) SaveOCR(ctx context.Context, version string, rs []OCRResult) err
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		now := time.Now().Unix()
 		// An asset deleted since the job was fetched is skipped, not a
-		// failure of the batch.
+		// failure of the batch. Unchanged results still close their jobs.
 		put, err := tx.PrepareContext(ctx, `INSERT INTO ocr_text (asset_id, model, text)
 			SELECT id, ?2, ?3 FROM assets WHERE id = ?1
-			ON CONFLICT (asset_id) DO UPDATE SET model = excluded.model, text = excluded.text`)
+			ON CONFLICT (asset_id) DO UPDATE SET model = excluded.model, text = excluded.text
+			WHERE ocr_text.model IS NOT excluded.model OR ocr_text.text IS NOT excluded.text`)
 		if err != nil {
 			return err
 		}
