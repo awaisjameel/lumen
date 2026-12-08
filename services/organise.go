@@ -240,18 +240,11 @@ func (s *LibraryService) PlanOrganise(ctx context.Context, template string, sour
 		}
 	}
 	// A bad scheme fails before the library is read.
-	if _, err := fileops.ParseTemplate(template); err != nil {
-		return core.OrganisePlan{}, err
-	}
-	gap, err := s.store.EventGapHours(ctx)
+	tmpl, err := fileops.ParseTemplate(template)
 	if err != nil {
 		return core.OrganisePlan{}, err
 	}
-	snap, err := s.store.OrganiseSnapshot(ctx, sourceID, gap)
-	if err != nil {
-		return core.OrganisePlan{}, err
-	}
-	planned, err := fileops.Plan(ctx, template, snap)
+	planned, err := tmpl.Plan(ctx, s.store, sourceID)
 	if err != nil {
 		return core.OrganisePlan{}, err
 	}

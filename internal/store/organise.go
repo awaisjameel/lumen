@@ -52,29 +52,44 @@ type OrganiseSnapshot struct {
 
 // OrganiseSnapshot reads the visible files of the enabled source sourceID
 // (0: every enabled source), oldest photo first, with the names a path may
-// use. Blocked, trashed, hidden and missing assets are left out by the same
-// predicate every view uses.
-func (s *Store) OrganiseSnapshot(ctx context.Context, sourceID int64, gapHours int) (OrganiseSnapshot, error) {
-	events, err := s.Events(ctx, gapHours)
-	if err != nil {
-		return OrganiseSnapshot{}, err
+// use. Schemes with an event token need the library-wide event names. Blocked,
+// trashed, hidden and missing assets are left out by the same predicate every
+// view uses.
+func (s *Store) OrganiseSnapshot(ctx context.Context, sourceID int64, includeEvents bool) (OrganiseSnapshot, error) {
+	var events []core.Event
+	if includeEvents {
+		gap, err := s.EventGapHours(ctx)
+		if err != nil {
+			return OrganiseSnapshot{}, err
+		}
+		events, err = s.Events(ctx, gap)
+		if err != nil {
+			return OrganiseSnapshot{}, err
+		}
+		// The Events view orders pins first. The planner matches files and
+		// events in timeline order.
+		slices.SortFunc(events, func(a, b core.Event) int {
+			return cmp.Or(cmp.Compare(a.StartAt, b.StartAt), cmp.Compare(a.FirstID, b.FirstID))
+		})
 	}
-	// Events come newest first with pinned ones ahead; the lookup needs them
-	// in timeline order, which is how their photos are walked below.
-	slices.SortFunc(events, func(a, b core.Event) int {
-		return cmp.Or(cmp.Compare(a.StartAt, b.StartAt), cmp.Compare(a.FirstID, b.FirstID))
-	})
+	// Keep file admission and path reservations in the same scope. For one
+	// folder, SQLite can look up its source directly by primary key.
+	scope := " JOIN sources s ON s.id = f.source_id WHERE s.enabled = 1"
+	var args []any
+	if sourceID != 0 {
+		scope += " AND f.source_id = ?"
+		args = append(args, sourceID)
+	}
 	var snap OrganiseSnapshot
-	err = s.read(ctx, func(tx *sql.Tx) error {
+	err := s.read(ctx, func(tx *sql.Tx) error {
 		files, err := queryAll(ctx, tx, func(r *sql.Rows) (f OrganiseFile, err error) {
 			err = r.Scan(&f.FileID, &f.AssetID, &f.SourceID, &f.Root, &f.Path, &f.Size, &f.MTime, &f.TakenAt, &f.Camera, &f.Place)
 			return f, err
 		}, `SELECT f.id, f.asset_id, f.source_id, s.path, f.path, f.size, f.mtime, a.taken_at, COALESCE(a.camera, ''),
 			CASE WHEN a.place_id IS NULL OR `+placeBlocked("a.place_id")+` THEN ''
 				ELSE COALESCE((SELECT name FROM places WHERE id = a.place_id), '') END
-			FROM files f JOIN assets a ON a.id = f.asset_id JOIN sources s ON s.id = f.source_id
-			WHERE s.enabled = 1 AND (?1 = 0 OR f.source_id = ?1) AND `+visibleA+`
-			ORDER BY a.taken_at, f.asset_id, f.id`, sourceID)
+			FROM files f JOIN assets a ON a.id = f.asset_id`+scope+` AND `+visibleA+`
+			ORDER BY a.taken_at, f.asset_id, f.id`, args...)
 		if err != nil {
 			return err
 		}
@@ -82,7 +97,7 @@ func (s *Store) OrganiseSnapshot(ctx context.Context, sourceID int64, gapHours i
 		known, err := queryAll(ctx, tx, func(r *sql.Rows) (p string, err error) {
 			err = r.Scan(&p)
 			return p, err
-		}, "SELECT path FROM files WHERE source_id IN (SELECT id FROM sources WHERE enabled = 1 AND (?1 = 0 OR id = ?1))", sourceID)
+		}, "SELECT f.path FROM files f"+scope, args...)
 		if err != nil {
 			return err
 		}
@@ -95,6 +110,9 @@ func (s *Store) OrganiseSnapshot(ctx context.Context, sourceID int64, gapHours i
 	})
 	if err != nil {
 		return OrganiseSnapshot{}, err
+	}
+	if len(events) == 0 {
+		return snap, nil
 	}
 	// The files come in timeline order, as the events do: one walk pairs them.
 	next := 0

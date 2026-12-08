@@ -472,7 +472,7 @@ func TestAScanWaitingForAHoldReadsWhatToScanOnlyAfterTheHoldEnds(t *testing.T) {
 	if n := scans.Load(); n != 0 {
 		t.Fatalf("a removed source was scanned (%d scans)", n)
 	}
-	if files, err := st.OrganiseSnapshot(ctx, 0, core.EventGapDefault); err != nil || len(files.Files) != 0 {
+	if files, err := st.OrganiseSnapshot(ctx, 0, false); err != nil || len(files.Files) != 0 {
 		t.Fatalf("library files after the removed source: %+v, %v", files.Files, err)
 	}
 

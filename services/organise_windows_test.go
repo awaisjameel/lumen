@@ -121,7 +121,7 @@ func (l *organiseLibrary) add(rel string, shade uint8, taken time.Time) int64 {
 	}}); err != nil {
 		l.t.Fatal(err)
 	}
-	snap, err := l.st.OrganiseSnapshot(l.t.Context(), 0, core.EventGapDefault)
+	snap, err := l.st.OrganiseSnapshot(l.t.Context(), 0, false)
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -524,7 +524,7 @@ type fileRow struct {
 // fileRows are the library's visible files by id.
 func fileRows(t *testing.T, st *store.Store) map[int64]fileRow {
 	t.Helper()
-	snap, err := st.OrganiseSnapshot(t.Context(), 0, core.EventGapDefault)
+	snap, err := st.OrganiseSnapshot(t.Context(), 0, false)
 	check(t, err)
 	out := map[int64]fileRow{}
 	for _, f := range snap.Files {

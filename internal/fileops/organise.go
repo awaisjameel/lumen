@@ -73,13 +73,12 @@ type Planned struct {
 	Sidecars int
 }
 
-// Plan works out where template would put every file of the snapshot. Each
-// file stays inside its own source. A destination is never a path anything
-// else has: a file on disk, a file the library knows, another planned file,
-// or a case-folded twin of one of them all push the name on to " (2)",
-// " (3)"…; so nothing is overwritten. The disk is only read.
-func Plan(ctx context.Context, template string, snap store.OrganiseSnapshot) (Planned, error) {
-	tmpl, err := ParseTemplate(template)
+// Plan works out where the scheme would put the files of sourceID (0 for all
+// enabled sources). Each file stays inside its own source. A file on disk, a
+// file the library knows, another planned file, or a case-folded twin pushes
+// the name on to " (2)", " (3)"…; so nothing is overwritten. The disk is only read.
+func (t Template) Plan(ctx context.Context, st *store.Store, sourceID int64) (Planned, error) {
+	snap, err := st.OrganiseSnapshot(ctx, sourceID, t.uses(TokenEvent))
 	if err != nil {
 		return Planned{}, err
 	}
@@ -89,7 +88,7 @@ func Plan(ctx context.Context, template string, snap store.OrganiseSnapshot) (Pl
 		if err := ctx.Err(); err != nil {
 			return Planned{}, err
 		}
-		move, inPlace := p.plan(ctx, tmpl, f)
+		move, inPlace := p.plan(ctx, t, f)
 		switch {
 		case inPlace:
 			out.InPlace++

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -62,7 +63,7 @@ func newOrganiseFixture(t *testing.T) organiseFixture {
 
 func (f organiseFixture) snapshot(t *testing.T, sourceID int64) OrganiseSnapshot {
 	t.Helper()
-	snap, err := f.st.OrganiseSnapshot(f.ctx, sourceID, core.EventGapDefault)
+	snap, err := f.st.OrganiseSnapshot(f.ctx, sourceID, true)
 	check(t, err)
 	return snap
 }
@@ -120,6 +121,32 @@ func TestOrganiseSnapshotCanBeLimitedToOneSource(t *testing.T) {
 	}
 }
 
+func TestOrganiseSnapshotReadsEventsOnlyWhenTheSchemeUsesTheirNames(t *testing.T) {
+	f := newOrganiseFixture(t)
+	other, err := f.st.AddSource(f.ctx, `C:\Other`)
+	check(t, err)
+	check(t, errOf(f.st.Ingest(f.ctx, []IngestItem{item(other.ID, `C:\Other\outside.jpg`, "outside")})))
+	without, err := f.st.OrganiseSnapshot(f.ctx, f.src.ID, false)
+	check(t, err)
+	if f.st.eventsCache.loaded {
+		t.Fatal("a snapshot without event names loaded the Events list")
+	}
+	with := f.snapshot(t, f.src.ID)
+	if !f.st.eventsCache.loaded || len(with.Files) != 3 || with.Files[0].Event == "" {
+		t.Fatalf("the snapshot did not load event names: %+v", with.Files)
+	}
+	for i := range with.Files {
+		with.Files[i].Event = ""
+	}
+	if !slices.Equal(without.Files, with.Files) || !maps.Equal(without.Known, with.Known) ||
+		!slices.Equal(without.BlockedDirs, with.BlockedDirs) {
+		t.Fatal("omitting event names changed file admission, order or collision reservations")
+	}
+	if without.Known[core.Fold(`C:\Other\outside.jpg`)] || !without.Known[core.Fold(`C:\Photos\hidden.jpg`)] {
+		t.Fatal("path reservations did not stay within the selected source or lost a hidden file")
+	}
+}
+
 func TestOrganiseSnapshotUsesTheNamesTheViewsShow(t *testing.T) {
 	f := newOrganiseFixture(t)
 	check(t, f.st.SetEventName(f.ctx, f.ids["beach1"], "Beach day", core.EventGapDefault))
@@ -135,6 +162,30 @@ func TestOrganiseSnapshotUsesTheNamesTheViewsShow(t *testing.T) {
 	later := files["later.jpg"]
 	if later.Event == "" || later.Event == "Beach day" || later.Place != "Lahore" {
 		t.Errorf("later.jpg = %+v, want its own event title and place", later)
+	}
+}
+
+func TestOrganiseSnapshotUsesTheSavedGapAndGroupsAcrossSources(t *testing.T) {
+	f := newOrganiseFixture(t)
+	other, err := f.st.AddSource(f.ctx, `C:\Other`)
+	check(t, err)
+	check(t, errOf(f.st.Ingest(f.ctx, []IngestItem{item(other.ID, `C:\Other\bridge.jpg`, "bridge")})))
+	// With a one-hour gap, the bridge in another source joins these two files
+	// into one event. Removing it from the grouping would split the event.
+	start := int64(organiseDay/86400*86400 + 23*3600)
+	check(t, errOf(f.st.w.ExecContext(f.ctx, "UPDATE assets SET taken_at = ? WHERE id = ?", start, f.ids["beach1"])))
+	check(t, errOf(f.st.w.ExecContext(f.ctx, "UPDATE assets SET taken_at = ? WHERE id = ?", start+2*3600, f.ids["beach2"])))
+	check(t, errOf(f.st.w.ExecContext(f.ctx, "UPDATE assets SET taken_at = ? WHERE id = (SELECT asset_id FROM files WHERE source_id = ?)",
+		start+3600, other.ID)))
+	check(t, f.st.SetEventGapHours(f.ctx, 1))
+	plan := filesByName(f.snapshot(t, f.src.ID))
+	if len(plan) != 3 || plan["beach1.jpg"].Event == "" || plan["beach1.jpg"].Event != plan["beach2.jpg"].Event {
+		t.Fatalf("files separated by another source did not get the same event name: %+v", plan)
+	}
+	check(t, f.st.RemoveSource(f.ctx, other.ID))
+	plan = filesByName(f.snapshot(t, f.src.ID))
+	if plan["beach1.jpg"].Event == "" || plan["beach2.jpg"].Event == "" || plan["beach1.jpg"].Event == plan["beach2.jpg"].Event {
+		t.Fatalf("the saved gap did not split the event after the bridge was removed: %+v", plan)
 	}
 }
 

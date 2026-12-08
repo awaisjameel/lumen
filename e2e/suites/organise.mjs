@@ -3,7 +3,7 @@
 // folder contains only the suite's own files, which share a destination name.
 //   node suites/organise.mjs
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { close, go, launch, lib, resize, sleep, waitIndexed } from '../lib/app.mjs'
 import { fixture, libraryCopy } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
@@ -68,6 +68,27 @@ try {
     preflight.moves.length === wanted.length,
     `${preflight.moves.length} moves`,
   )
+
+  const named = new Set()
+  const eventName = 'Organise preview event'
+  for (const move of preflight.moves) {
+    const event = await lib(page, 'Event', move.assetId)
+    if (named.has(event.id)) continue
+    await lib(page, 'SetEventName', event.id, eventName)
+    named.add(event.id)
+  }
+  const eventPlan = await lib(page, 'PlanOrganise', '{Year}/{Month}/{Event}/{Name}', source.id)
+  must(
+    'the default scheme uses the names shown in Events for exactly the selected files',
+    eventPlan.moves.length === wanted.length &&
+      eventPlan.moves.every((move, i) =>
+        same(move.from) === same(preflight.moves[i].from) &&
+        basename(dirname(move.to)) === eventName &&
+        basename(move.to) === basename(move.from),
+      ),
+    eventPlan.moves,
+  )
+  report.eventPlan = eventPlan
 
   await go(page, '/settings/organise', 0)
   await page.waitForSelector('#organise-source')
