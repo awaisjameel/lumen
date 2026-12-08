@@ -178,22 +178,13 @@ func (s *Store) SaveOrganisePlan(ctx context.Context, template string, moves []O
 		if runID, err = res.LastInsertId(); err != nil {
 			return err
 		}
-		ins, err := tx.PrepareContext(ctx, `INSERT INTO organise_moves
-			(run_id, seq, file_id, asset_id, root, from_path, to_path, size, mtime, renamed, sidecar, state, error)
-			VALUES (?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))`)
-		if err != nil {
-			return err
-		}
-		defer ins.Close()
-		for i := range moves {
-			m := &moves[i]
-			m.Seq = i + 1
-			if _, err := ins.ExecContext(ctx, runID, m.Seq, m.FileID, m.AssetID, m.Root, m.From, m.To, m.Size, m.MTime, m.Renamed,
-				m.Sidecar, m.State, m.Error); err != nil {
-				return err
-			}
-		}
-		return nil
+		return insertJournalRows(ctx, tx, moves, `INSERT INTO organise_moves
+			(run_id, seq, file_id, asset_id, root, from_path, to_path, size, mtime, renamed, sidecar, state, error) VALUES `,
+			"(?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))", func(args []any, i int, m *OrganiseMove) ([]any, error) {
+				m.Seq = i + 1
+				return append(args, runID, m.Seq, m.FileID, m.AssetID, m.Root, m.From, m.To, m.Size, m.MTime, m.Renamed,
+					m.Sidecar, m.State, m.Error), nil
+			})
 	})
 	return runID, err
 }
