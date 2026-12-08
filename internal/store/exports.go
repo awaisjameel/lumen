@@ -38,21 +38,14 @@ func (s *Store) SaveExportPlan(ctx context.Context, jobs []core.ExportJob) (int6
 		if err != nil {
 			return err
 		}
-		stmt, err := tx.PrepareContext(ctx, "INSERT INTO export_jobs(batch, asset_id, from_path, to_path, size, mtime, options) VALUES (?, ?, ?, ?, ?, ?, ?)")
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for _, job := range jobs {
-			data, err := json.Marshal(job.Options)
-			if err != nil {
-				return err
-			}
-			if _, err := stmt.ExecContext(ctx, batch, job.AssetID, job.From, job.To, job.Size, job.MTime, string(data)); err != nil {
-				return err
-			}
-		}
-		return nil
+		return insertJournalRows(ctx, tx, jobs, "INSERT INTO export_jobs(batch, asset_id, from_path, to_path, size, mtime, options) VALUES ",
+			"(?, ?, ?, ?, ?, ?, ?)", func(args []any, _ int, job *core.ExportJob) ([]any, error) {
+				data, err := json.Marshal(job.Options)
+				if err != nil {
+					return nil, err
+				}
+				return append(args, batch, job.AssetID, job.From, job.To, job.Size, job.MTime, string(data)), nil
+			})
 	})
 	return batch, err
 }

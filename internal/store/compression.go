@@ -30,17 +30,11 @@ func (s *Store) SaveCompressionPlan(ctx context.Context, options core.Compressio
 		if err != nil {
 			return err
 		}
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO compression_jobs(run_id, asset_id, from_path, to_path, copies, size, mtime, state, reason, restore_digest, restore_size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
-		for _, j := range jobs {
-			if _, err := stmt.ExecContext(ctx, id, j.AssetID, j.From, j.To, j.Copies, j.Size, j.MTime, j.State, j.Reason, j.RestoreDigest, j.RestoreSize); err != nil {
-				return err
-			}
-		}
-		return nil
+		return insertJournalRows(ctx, tx, jobs, `INSERT INTO compression_jobs
+			(run_id, asset_id, from_path, to_path, copies, size, mtime, state, reason, restore_digest, restore_size) VALUES `,
+			"(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", func(args []any, _ int, j *core.CompressionJob) ([]any, error) {
+				return append(args, id, j.AssetID, j.From, j.To, j.Copies, j.Size, j.MTime, j.State, j.Reason, j.RestoreDigest, j.RestoreSize), nil
+			})
 	})
 	return id, err
 }
