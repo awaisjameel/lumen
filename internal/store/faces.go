@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -68,15 +69,23 @@ func (s *Store) SaveFaceVersions(ctx context.Context, model string, version Stag
 	if len(rs) == 0 {
 		return nil
 	}
+	previous := make(map[int64][]storedBox, len(rs))
+	for _, r := range rs {
+		if r.replacesFaces() {
+			previous[r.AssetID] = nil
+		}
+	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		now := time.Now().Unix()
-		old, err := tx.PrepareContext(ctx, "SELECT id, at_ms, x, y, w, h FROM faces WHERE asset_id = ?")
-		if err != nil {
+		if err := readFaceBoxes(ctx, tx, previous); err != nil {
 			return err
 		}
-		defer old.Close()
-		upd, err := tx.PrepareContext(ctx, `UPDATE faces SET at_ms = ?, x = ?, y = ?, w = ?, h = ?, score = ?, sharpness = ?, yaw = ?,
-			model = ?, vec = ? WHERE id = ?`)
+		// A repeated detection still closes its job and reconciles face blocks.
+		// Only a changed row needs to invalidate selection and clustering.
+		upd, err := tx.PrepareContext(ctx, `UPDATE faces
+			SET (at_ms, x, y, w, h, score, sharpness, yaw, model, vec) = (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+			WHERE id = ?11 AND (at_ms, x, y, w, h, score, sharpness, yaw, model, vec)
+				IS NOT (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`)
 		if err != nil {
 			return err
 		}
@@ -100,15 +109,17 @@ func (s *Store) SaveFaceVersions(ctx context.Context, model string, version Stag
 
 		var saved []savedFaces
 		for _, r := range rs {
-			if r.Err == "" && !r.Skipped && !r.Unchanged {
-				rows, err := old.QueryContext(ctx, r.AssetID)
-				before, err := collect(rows, err, func(rows *sql.Rows) (f storedBox, err error) {
-					err = rows.Scan(&f.id, &f.Frame, &f.X, &f.Y, &f.W, &f.H)
-					return f, err
-				})
-				if err != nil {
-					return err
+			if r.replacesFaces() {
+				before, first := previous[r.AssetID]
+				if !first {
+					// A repeated asset in this batch sees the result saved immediately before it.
+					pending := map[int64][]storedBox{r.AssetID: nil}
+					if err := readFaceBoxes(ctx, tx, pending); err != nil {
+						return err
+					}
+					before = pending[r.AssetID]
 				}
+				delete(previous, r.AssetID)
 				took := matchFaces(before, r.Faces)
 				ids := make([]int64, len(r.Faces))
 				for i, f := range r.Faces {
@@ -145,6 +156,37 @@ func (s *Store) SaveFaceVersions(ctx context.Context, model string, version Stag
 		}
 		return dropEmptyPeople(ctx, tx)
 	})
+}
+
+func (r FaceResult) replacesFaces() bool {
+	return r.Err == "" && !r.Skipped && !r.Unchanged
+}
+
+// readFaceBoxes looks up only the results being replaced, in the writer's
+// snapshot so each box is matched against the current rows and corrections.
+func readFaceBoxes(ctx context.Context, tx *sql.Tx, byAsset map[int64][]storedBox) error {
+	if len(byAsset) == 0 {
+		return nil
+	}
+	ids, err := json.Marshal(slices.Collect(maps.Keys(byAsset)))
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT asset_id, id, at_ms, x, y, w, h FROM faces
+		WHERE asset_id IN (SELECT value FROM json_each(?)) ORDER BY asset_id, id`, string(ids))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var asset int64
+		var f storedBox
+		if err := rows.Scan(&asset, &f.id, &f.Frame, &f.X, &f.Y, &f.W, &f.H); err != nil {
+			return err
+		}
+		byAsset[asset] = append(byAsset[asset], f)
+	}
+	return rows.Err()
 }
 
 // box is a face box as fractions of the photo.
