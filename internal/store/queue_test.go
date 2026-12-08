@@ -599,6 +599,88 @@ func TestNewThumbnailsRequeueDependentImageAnalysis(t *testing.T) {
 	}
 }
 
+func TestThumbnailBatchReanalysesOnlyRebuiltAssetsAndRollsBackTogether(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	src, err := st.AddSource(ctx, `C:\Photos`)
+	check(t, err)
+	check(t, errOf(st.Ingest(ctx, []IngestItem{
+		item(src.ID, `C:\Photos\rebuilt.jpg`, "rebuilt"),
+		item(src.ID, `C:\Photos\unchanged.jpg`, "unchanged"),
+		item(src.ID, `C:\Photos\failed.jpg`, "failed"),
+		item(src.ID, `C:\Photos\skipped.jpg`, "skipped"),
+	})))
+	ids, err := queryAll(ctx, st.r, scanID, "SELECT id FROM assets ORDER BY id")
+	check(t, err)
+	rebuilt := ids[0]
+	writeInTx(t, st, "UPDATE assets SET thumb_version = 1, phash = 42")
+	writeInTx(t, st, "UPDATE asset_jobs SET status = 'done', model_version = 'old'")
+	writeInTx(t, st, `INSERT INTO asset_jobs(asset_id, stage, status, kind, updated_at, model_version)
+		SELECT id, 'ocr', 'done', kind, 0, 'old' FROM assets`)
+	writeInTx(t, st, `UPDATE asset_jobs SET status = 'pending', attempts = 2, prior_version = 'keep'
+		WHERE asset_id = ? AND stage = 'embedding'`, rebuilt)
+	writeInTx(t, st, `UPDATE asset_jobs SET status = 'error', attempts = 3, error = 'old failure'
+		WHERE asset_id = ? AND stage = 'faces'`, rebuilt)
+	writeInTx(t, st, `CREATE TRIGGER fail_thumbnail_save BEFORE UPDATE ON asset_jobs
+		WHEN NEW.stage = 'thumbnail' AND NEW.model_version = 'reject' AND NEW.status = 'skipped'
+		BEGIN SELECT RAISE(ABORT, 'test thumbnail save failure'); END`)
+	lastHash := uint64(1)<<63 | 7
+	batch := []ThumbResult{
+		{AssetID: rebuilt},
+		{AssetID: ids[1], Unchanged: true},
+		{AssetID: ids[2], Err: "unreadable"},
+		{AssetID: rebuilt, PHash: &lastHash},
+		{AssetID: ids[3], Skipped: true},
+	}
+
+	err = st.SaveThumbnails(ctx, "reject", batch)
+	if err == nil || !strings.Contains(err.Error(), "test thumbnail save failure") {
+		t.Fatalf("save got %v, want test failure", err)
+	}
+	var phash int64
+	var version int
+	check(t, st.r.QueryRowContext(ctx, "SELECT phash, thumb_version FROM assets WHERE id = ?", rebuilt).Scan(&phash, &version))
+	if phash != 42 || version != 1 {
+		t.Fatalf("failed batch saved the rebuilt thumbnail: %d at %d", phash, version)
+	}
+	if status, attempts := readJob(t, st, rebuilt, core.StageFaces); status != core.JobError || attempts != 3 {
+		t.Fatalf("failed batch changed the faces job to %s after %d attempts", status, attempts)
+	}
+
+	check(t, st.SaveThumbnails(ctx, "new", batch))
+	check(t, st.r.QueryRowContext(ctx, "SELECT phash, thumb_version FROM assets WHERE id = ?", rebuilt).Scan(&phash, &version))
+	if uint64(phash) != lastHash || version != 3 {
+		t.Fatalf("last saved thumbnail has hash %d at version %d", phash, version)
+	}
+	for i, want := range []core.JobStatus{core.JobDone, core.JobDone, core.JobError, core.JobSkipped} {
+		if got, _ := readJob(t, st, ids[i], core.StageThumbnail); got != want {
+			t.Errorf("asset %d thumbnail job = %s, want %s", ids[i], got, want)
+		}
+	}
+	for _, id := range ids[1:] {
+		check(t, st.r.QueryRowContext(ctx, "SELECT phash, thumb_version FROM assets WHERE id = ?", id).Scan(&phash, &version))
+		if phash != 42 || version != 1 {
+			t.Errorf("asset %d kept thumbnail has hash %d at version %d", id, phash, version)
+		}
+		for _, stage := range []core.Stage{core.StageEmbedding, core.StageFaces, core.StageOCR} {
+			if got, _ := readJob(t, st, id, stage); got != core.JobDone {
+				t.Errorf("asset %d %s job = %s, want done", id, stage, got)
+			}
+		}
+	}
+	if status, attempts := readJob(t, st, rebuilt, core.StageFaces); status != core.JobPending || attempts != 0 {
+		t.Errorf("rebuilt faces job = %s after %d attempts, want pending with no attempts", status, attempts)
+	}
+	var prior string
+	check(t, st.r.QueryRowContext(ctx, "SELECT prior_version FROM asset_jobs WHERE asset_id = ? AND stage = 'embedding'", rebuilt).Scan(&prior))
+	if status, attempts := readJob(t, st, rebuilt, core.StageEmbedding); status != core.JobPending || attempts != 2 || prior != "keep" {
+		t.Errorf("unfinished embedding job = %s after %d attempts with prior %q", status, attempts, prior)
+	}
+	if status, _ := readJob(t, st, rebuilt, core.StageOCR); status != core.JobWaiting {
+		t.Errorf("rebuilt OCR job = %s, want waiting for embedding", status)
+	}
+	check(t, st.read(ctx, func(tx *sql.Tx) error { compareKeptCounts(ctx, t, tx); return nil }))
+}
+
 func TestCPUThreadsAreHeldToTheMachines(t *testing.T) {
 	st, ctx := openTest(t), t.Context()
 	if n, err := st.CPUThreads(ctx); err != nil || n != core.DefaultCPUThreads() {
