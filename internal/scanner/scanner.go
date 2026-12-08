@@ -410,6 +410,31 @@ func Fingerprint(ctx context.Context, path string, size int64) ([]byte, error) {
 	return fp.sum(ctx, path, size)
 }
 
+// DigestFingerprint reads a stable file positioned at its start and returns its
+// full verification digest and scanner identity. Up to fullHashLimit, both
+// hashes come from the same stream. Larger files keep the sampled identity.
+// An incomplete or longer read supplies no identity.
+func DigestFingerprint(ctx context.Context, file interface {
+	io.Reader
+	io.ReaderAt
+}, size int64) (digest string, read int64, id []byte, err error) {
+	var fp fingerprinter
+	var out io.Writer = &fp.hash
+	if size > fullHashLimit {
+		out = io.Discard
+	}
+	digest, read, err = core.CopyDigest(ctx, out, file)
+	if err != nil || read != size {
+		return digest, read, nil, err
+	}
+	if size > fullHashLimit {
+		if err := fp.sample(ctx, file, size); err != nil {
+			return digest, read, nil, err
+		}
+	}
+	return digest, read, fp.bytes(), nil
+}
+
 // Each scan worker reuses its buffer and hash state across files. Sampled
 // windows use the same buffer, so a large video does not allocate a 4 MiB read.
 type fingerprinter struct {
@@ -428,24 +453,37 @@ func (fp *fingerprinter) sum(ctx context.Context, path string, size int64) ([]by
 	}
 	defer f.Close()
 	fp.hash.Reset()
+	if size <= fullHashLimit {
+		if err := fp.copy(ctx, f); err != nil {
+			return nil, fmt.Errorf("fingerprint %s: %w", path, err)
+		}
+	} else if err := fp.sample(ctx, f, size); err != nil {
+		return nil, fmt.Errorf("fingerprint %s: %w", path, err)
+	}
+	return fp.bytes(), nil
+}
+
+func (fp *fingerprinter) sample(ctx context.Context, file io.ReaderAt, size int64) error {
+	fmt.Fprintf(&fp.hash, "lumen-sampled:%d:", size)
+	for _, off := range []int64{0, size/2 - sampleWindow/2, size - sampleWindow} {
+		if err := fp.copy(ctx, io.NewSectionReader(file, off, sampleWindow)); err != nil {
+			return fmt.Errorf("read sample at %d: %w", off, err)
+		}
+	}
+	return nil
+}
+
+func (fp *fingerprinter) copy(ctx context.Context, file io.Reader) error {
 	if fp.buf == nil {
 		fp.buf = make([]byte, 128<<10)
 	}
-	if size <= fullHashLimit {
-		if _, err := io.CopyBuffer(&fp.hash, hashReader{ctx: ctx, r: f}, fp.buf); err != nil {
-			return nil, fmt.Errorf("fingerprint %s: %w", path, err)
-		}
-	} else {
-		fmt.Fprintf(&fp.hash, "lumen-sampled:%d:", size)
-		for _, off := range []int64{0, size/2 - sampleWindow/2, size - sampleWindow} {
-			part := io.NewSectionReader(f, off, sampleWindow)
-			if _, err := io.CopyBuffer(&fp.hash, hashReader{ctx: ctx, r: part}, fp.buf); err != nil {
-				return nil, fmt.Errorf("fingerprint %s at %d: %w", path, off, err)
-			}
-		}
-	}
+	_, err := io.CopyBuffer(&fp.hash, hashReader{ctx: ctx, r: file}, fp.buf)
+	return err
+}
+
+func (fp *fingerprinter) bytes() []byte {
 	sum := fp.hash.Sum128().Bytes()
-	return sum[:], nil
+	return sum[:]
 }
 
 // hashReader stops a full-file hash between reads when the scan is cancelled.

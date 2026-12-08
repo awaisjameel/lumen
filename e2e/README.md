@@ -93,8 +93,9 @@ go test -timeout 900s -run '^$' -bench '^BenchmarkCopyPlanningReads$' -benchtime
 
 The file batch benchmark reports export planning and publication, organise
 planning, moves and Undo, compression planning and publication, PNG encoding
-and verification, and the cost of resuming a settled 10,000-row journal. The
-copy-planning read benchmark isolates SQLite from file checks and journal writes.
+and verification, settlement of a 32 MiB published output, and the cost of
+resuming a settled 10,000-row journal. The copy-planning read benchmark isolates
+SQLite from file checks and journal writes.
 The collision benchmark measures preview and journal writes for 1,024 photos
 with the same destination name and an existing sidecar at the first name.
 Set `TMP` and `TEMP` to an empty scratch folder on the physical drive under

@@ -3,6 +3,7 @@ package scanner
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -167,6 +168,54 @@ func TestAReusedFingerprinterKeepsFullAndSampledContentIDs(t *testing.T) {
 		if err != nil || !bytes.Equal(got, tc.id[:]) {
 			t.Fatalf("%s: content ID %x, want %x, err %v", tc.path, got, tc.id, err)
 		}
+		file, err := os.Open(tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest, n, identity, err := DigestFingerprint(t.Context(), file, tc.size)
+		h := sha256.New()
+		_, hashErr := io.Copy(h, io.NewSectionReader(file, 0, tc.size))
+		closeErr := file.Close()
+		if err != nil || n != tc.size || !bytes.Equal(identity, tc.id[:]) {
+			t.Fatalf("%s: verified identity %x, want %x, read %d, err %v", tc.path, identity, tc.id, n, err)
+		}
+		if hashErr != nil || closeErr != nil || digest != fmt.Sprintf("%x", h.Sum(nil)) {
+			t.Fatalf("%s: full verification digest differs, read %v, close %v", tc.path, hashErr, closeErr)
+		}
+	}
+}
+
+type countedFingerprintRead struct {
+	*bytes.Reader
+	sequential, random int
+}
+
+func (r *countedFingerprintRead) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.sequential += n
+	return n, err
+}
+
+func (r *countedFingerprintRead) ReadAt(p []byte, offset int64) (int, error) {
+	n, err := r.Reader.ReadAt(p, offset)
+	r.random += n
+	return n, err
+}
+
+func TestVerificationReadsAFullFingerprintOnlyOnce(t *testing.T) {
+	data := bytes.Repeat([]byte("reviewed bytes"), 10_000)
+	file := &countedFingerprintRead{Reader: bytes.NewReader(data)}
+	digest, n, identity, err := DigestFingerprint(t.Context(), file, int64(len(data)))
+	want := xxh3.Hash128(data).Bytes()
+	if err != nil || n != int64(len(data)) || digest != fmt.Sprintf("%x", sha256.Sum256(data)) || !bytes.Equal(identity, want[:]) {
+		t.Fatalf("verification read %d bytes, digest %q, identity %x, err %v", n, digest, identity, err)
+	}
+	if file.sequential != len(data) || file.random != 0 {
+		t.Fatalf("read %d bytes sequentially and %d from samples", file.sequential, file.random)
+	}
+	file.Reset(data)
+	if _, n, identity, err := DigestFingerprint(t.Context(), file, int64(len(data))+1); err != nil || n != int64(len(data)) || identity != nil {
+		t.Fatalf("an incomplete file read %d bytes with identity %x and error %v", n, identity, err)
 	}
 }
 

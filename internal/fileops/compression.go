@@ -172,9 +172,14 @@ func (p *CompressionPublisher) Settle(ctx context.Context, j core.CompressionJob
 		return ErrSourceChanged
 	}
 	defer func() { _ = output.Close() }()
-	d, size, err := core.FullDigest(ctx, output)
-	if err != nil || d != j.OutputDigest || size != j.OutputSize {
+	d, size, hash, err := scanner.DigestFingerprint(ctx, output, j.OutputSize)
+	// A failed full read has no digest. A later sample failure still leaves
+	// the verified checkpoint for recovery to retry.
+	if d == "" || d != j.OutputDigest || size != j.OutputSize {
 		return ErrSourceChanged
+	}
+	if err != nil {
+		return err
 	}
 	if j.SidecarDigest != "" {
 		side, err := core.OpenStable(ctx, j.To+SidecarExt)
@@ -192,10 +197,6 @@ func (p *CompressionPublisher) Settle(ctx context.Context, j core.CompressionJob
 		if err != nil || existing != j.SidecarDigest {
 			return ErrExists
 		}
-	}
-	hash, err := scanner.Fingerprint(ctx, j.To, j.OutputSize)
-	if err != nil {
-		return err
 	}
 	info, err := output.Stat()
 	if err != nil {
