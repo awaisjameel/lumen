@@ -159,6 +159,40 @@ func BenchmarkFileBatches(b *testing.B) {
 		reportBatchPhase(b, "encode", encoding)
 		reportBatchPhase(b, "verify", verifying)
 	})
+	b.Run("compression-settlement", func(b *testing.B) {
+		// A published output still needs verification and library registration.
+		// Preparing the interrupted checkpoint and its bytes is outside the timer.
+		data := bytes.Repeat([]byte{0xa5}, 32<<20)
+		published := fileops.CompressionPublisher{}
+		for b.Loop() {
+			b.StopTimer()
+			st, source, ids := fileBatchFixture(b, 1, ".png", []byte("source"), false)
+			destination := filepath.Join(source, "published.png")
+			benchCheck(b, os.WriteFile(destination, data, 0o600))
+			digest, size, err := fileops.FileDigest(b.Context(), destination)
+			benchCheck(b, err)
+			run, err := st.SaveCompressionPlan(b.Context(), core.DefaultCompressionOptions(), []core.CompressionJob{
+				{AssetID: ids[0], From: filepath.Join(source, "0000.png"), To: destination, State: core.CompressionCommitting},
+			})
+			benchCheck(b, err)
+			rows, err := st.CompressionJobs(b.Context(), run)
+			benchCheck(b, err)
+			j := rows[0]
+			j.OutputDigest, j.OutputSize = digest, size
+			benchCheck(b, st.SetCompressionJob(b.Context(), j))
+			published.Store = st
+			b.StartTimer()
+			benchCheck(b, published.Settle(b.Context(), j))
+			b.StopTimer()
+			saved, err := st.CompressionJob(b.Context(), j.ID)
+			benchCheck(b, err)
+			if saved.State != core.CompressionDone || saved.OutputAssetID == 0 {
+				b.Fatalf("settlement: %+v", saved)
+			}
+			b.StartTimer()
+		}
+		b.SetBytes(int64(len(data)))
+	})
 	b.Run("settled-compression-journal", func(b *testing.B) {
 		st, source, ids := fileBatchFixture(b, 1, ".png", nil, false)
 		jobs := make([]core.CompressionJob, core.CompressionMaxInputs)

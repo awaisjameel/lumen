@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -108,6 +109,24 @@ func TestCompressionReviewsBeforePublishingAndRetainsAnnotationsAndExternalSidec
 	after, _, err := fileops.FileDigest(t.Context(), source)
 	if err != nil || after != original {
 		t.Fatal("source changed")
+	}
+	// A changed timestamp makes the scanner read the published bytes again.
+	changed := time.Unix(1_700_000_000, 0)
+	if err := os.Chtimes(j.To, changed, changed); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := c.Store.ListSources(t.Context())
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("fixture sources: %+v, %v", sources, err)
+	}
+	scan := scanner.Scanner{Store: c.Store}
+	rescan, err := scan.Scan(t.Context(), sources[0], "", scanner.Options{})
+	if err != nil || rescan.Changed != 1 || rescan.NewAssets != 0 {
+		t.Fatalf("rescan created a new identity for the published copy: %+v, %v", rescan, err)
+	}
+	file, err := c.Store.AssetFile(t.Context(), j.OutputAssetID, false)
+	if err != nil || !slices.Contains(file.Paths, j.To) {
+		t.Fatalf("the rescan lost the published path: %+v, %v", file, err)
 	}
 }
 
@@ -253,7 +272,7 @@ func TestRestartSettlesPublishedBytesOnceAndPreservesAnUnrelatedDestination(t *t
 				t.Fatal(err)
 			}
 			if !valid {
-				data = []byte("keep the user's later file")
+				data[len(data)/2] ^= 1
 			}
 			if err := os.WriteFile(j.To, data, 0o600); err != nil {
 				t.Fatal(err)
