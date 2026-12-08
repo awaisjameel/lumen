@@ -89,7 +89,7 @@ func (s *Store) Ingest(ctx context.Context, items []IngestItem) (int, error) {
 	if len(items) == 0 {
 		return 0, nil
 	}
-	created := 0
+	var created []int64
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		now := time.Now().Unix()
 		findAsset, err := tx.PrepareContext(ctx, "SELECT id FROM assets WHERE content_hash = ?")
@@ -135,14 +135,6 @@ func (s *Store) Ingest(ctx context.Context, items []IngestItem) (int, error) {
 			return err
 		}
 		defer insAsset.Close()
-		// Jobs start with the asset's capture time (see migration 0007), and
-		// waiting if an earlier stage has to run first.
-		insJob, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO asset_jobs (asset_id, stage, status, updated_at, taken_at, kind)
-			VALUES (?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer insJob.Close()
 		// A file is the same file in any case, as Windows treats "ÉTÉ" and
 		// "été" as one name: rows are found by their folded path (the
 		// files_path_fold index), and an update also stores the new spelling.
@@ -187,17 +179,11 @@ func (s *Store) Ingest(ctx context.Context, items []IngestItem) (int, error) {
 				if err != nil {
 					return err
 				}
-				assetID, _ = res.LastInsertId()
-				for _, st := range core.Stages {
-					status := core.JobPending
-					if len(waitsFor[st]) > 0 {
-						status = core.JobWaiting
-					}
-					if _, err := insJob.ExecContext(ctx, assetID, st, status, now, it.TakenAt, it.Kind); err != nil {
-						return err
-					}
+				assetID, err = res.LastInsertId()
+				if err != nil {
+					return err
 				}
-				created++
+				created = append(created, assetID)
 			default:
 				return err
 			}
@@ -219,9 +205,12 @@ func (s *Store) Ingest(ctx context.Context, items []IngestItem) (int, error) {
 				return err
 			}
 		}
+		if err := seedAssetJobs(ctx, tx, created, now); err != nil {
+			return err
+		}
 		return markOrphans(ctx, tx, orphanCandidates, now)
 	})
-	return created, err
+	return len(created), err
 }
 
 // RespellFiles records how unchanged files are spelled on disk now (a file or

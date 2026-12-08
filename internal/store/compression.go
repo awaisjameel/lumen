@@ -300,14 +300,8 @@ func (s *Store) FinishCompression(ctx context.Context, j core.CompressionJob, ha
 				if err := transferCompressionAnnotations(ctx, tx, j.AssetID, output); err != nil {
 					return err
 				}
-				for _, stage := range core.Stages {
-					status := core.JobPending
-					if len(waitsFor[stage]) > 0 {
-						status = core.JobWaiting
-					}
-					if _, err := tx.ExecContext(ctx, `INSERT INTO asset_jobs(asset_id, stage, status, updated_at, taken_at, kind) SELECT id, ?, ?, ?, taken_at, kind FROM assets WHERE id = ?`, stage, status, time.Now().Unix(), output); err != nil {
-						return err
-					}
+				if err := seedAssetJobs(ctx, tx, []int64{output}, time.Now().Unix()); err != nil {
+					return err
 				}
 			} else if err != nil {
 				return err
