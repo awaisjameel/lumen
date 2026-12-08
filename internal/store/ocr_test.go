@@ -410,6 +410,52 @@ func TestSavedTextReplacesTheOldTextAndErrorsKeepIt(t *testing.T) {
 	checkFTS(t, st)
 }
 
+func TestOCRVersionUpdatesKeepTheExistingSearchIndex(t *testing.T) {
+	l := newOCRLibrary(t)
+	st, ctx := l.st, t.Context()
+	id := l.photo(t, "receipt")
+	l.tag(t, id, l.docs, 0.8)
+	check(t, st.SetOCR(ctx, true))
+
+	// Seed the library with the pre-upgrade triggers and a searchable document.
+	legacy, err := migrationFS.ReadFile("migrations/0022_ocr.sql")
+	check(t, err)
+	check(t, errOf(st.w.ExecContext(ctx, `DROP TRIGGER ocr_text_before_update;
+		DROP TRIGGER ocr_text_after_update;
+		PRAGMA user_version = 42;`+string(legacy))))
+	rs := []OCRResult{{AssetID: id, Text: "Café invoice"}}
+	check(t, st.SaveOCR(ctx, "ocr-1", rs))
+	check(t, st.migrate(ctx))
+	checkFTS(t, st)
+
+	// FTS4 writes a segment entry when token data is rewritten. Refuse
+	// those writes while testing that unchanged text can still be saved.
+	check(t, errOf(st.w.ExecContext(ctx, `CREATE TEMP TRIGGER ocr_segment_write
+		BEFORE INSERT ON ocr_fts_segdir BEGIN SELECT RAISE(ABORT, 'unneeded index write'); END;
+		CREATE TEMP TRIGGER ocr_content_write BEFORE UPDATE ON ocr_text
+		WHEN OLD.model IS NEW.model AND OLD.text IS NEW.text
+		BEGIN SELECT RAISE(ABORT, 'unneeded content write'); END;`)))
+	check(t, st.SaveOCR(ctx, "ocr-1", rs))
+	n, err := st.RequeueOutdated(ctx, map[core.Stage]string{core.StageOCR: "ocr-2"})
+	check(t, err)
+	if n != 1 {
+		t.Fatalf("requeued %d OCR jobs, want 1", n)
+	}
+	check(t, st.SaveOCR(ctx, "ocr-2", rs))
+	var model, jobVersion string
+	var status core.JobStatus
+	check(t, st.r.QueryRowContext(ctx, `SELECT o.model, j.model_version, j.status FROM ocr_text o
+		JOIN asset_jobs j ON j.asset_id = o.asset_id WHERE o.asset_id = ? AND j.stage = ?`,
+		id, core.StageOCR).Scan(&model, &jobVersion, &status))
+	if model != "ocr-2" || jobVersion != model || status != core.JobDone {
+		t.Fatalf("saved model %q, job version %q, status %q", model, jobVersion, status)
+	}
+	if got := matches(t, st, "cafe invo"); !slices.Equal(got, []int64{id}) {
+		t.Fatalf("prefix matches after upgrade and re-read = %v, want asset %d", got, id)
+	}
+	checkFTS(t, st)
+}
+
 func ocrJobStatus(t *testing.T, st *Store, id int64) (status core.JobStatus, attempts int) {
 	t.Helper()
 	return readJob(t, st, id, core.StageOCR)
@@ -646,6 +692,64 @@ func BenchmarkOCRPendingJobs(b *testing.B) {
 		if jobs, err := st.PendingJobs(ctx, core.StageOCR, nil, 8); err != nil || len(jobs) != 8 {
 			b.Fatalf("%d jobs, %v", len(jobs), err)
 		}
+	}
+}
+
+// BenchmarkSaveOCR measures an eight-photo stage batch in a 100,000-photo library.
+func BenchmarkSaveOCR(b *testing.B) {
+	st, err := Open(filepath.Join(b.TempDir(), "library.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer st.Close()
+	seedOCRLibrary(b, st, 100_000, 10_000)
+	ctx := b.Context()
+	// Most of the native OCR fixture's documents contain hundreds of characters.
+	body := strings.Repeat("Invoice total order date tracking address shipping payment terms. ", 12)
+	const batch = 8
+	for _, name := range []string{"fresh", "unchanged", "new_version", "changed"} {
+		b.Run(name, func(b *testing.B) {
+			base, changed := make([]OCRResult, batch), make([]OCRResult, batch)
+			for i := range base {
+				id := int64((i + 1) * 20)
+				if name == "fresh" {
+					id -= 10 // The other half of the fixture has no text yet.
+				}
+				base[i] = OCRResult{AssetID: id, Text: body}
+				changed[i] = OCRResult{AssetID: id, Text: body + "Delivered"}
+			}
+			if name != "fresh" {
+				if err := st.SaveOCR(ctx, "ocr", base); err != nil {
+					b.Fatal(err)
+				}
+			}
+			results, version := base, "ocr"
+			versions := [2]string{"ocr", "ocr-next"}
+			texts := [2][]OCRResult{base, changed}
+			iteration := 0
+			for b.Loop() {
+				b.StopTimer()
+				if name == "fresh" {
+					if _, err := st.w.ExecContext(ctx, "DELETE FROM ocr_text WHERE asset_id < ? AND asset_id % 20 = 10", batch*20); err != nil {
+						b.Fatal(err)
+					}
+				}
+				if _, err := st.w.ExecContext(ctx, "UPDATE asset_jobs SET status = 'pending' WHERE stage = 'ocr' AND asset_id <= ?", batch*20); err != nil {
+					b.Fatal(err)
+				}
+				iteration ^= 1
+				if name == "new_version" {
+					version = versions[iteration]
+				}
+				if name == "changed" {
+					results = texts[iteration]
+				}
+				b.StartTimer()
+				if err := st.SaveOCR(ctx, version, results); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 
