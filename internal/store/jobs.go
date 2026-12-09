@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -327,7 +326,7 @@ type ThumbResult struct {
 func (s *Store) RequeueOutdated(ctx context.Context, versions map[core.Stage]string) (total int64, err error) {
 	kinds := make(map[core.Stage]StageVersion, len(versions))
 	for stage, version := range versions {
-		kinds[stage] = StageVersion{Photo: version, Video: version}
+		kinds[stage] = oneVersion(version)
 	}
 	return s.RequeueVersions(ctx, kinds)
 }
@@ -337,6 +336,11 @@ type StageVersion struct {
 	Photo       string
 	Video       string
 	LegacyPhoto string
+}
+
+// oneVersion is the StageVersion of a stage that versions photos and videos alike.
+func oneVersion(version string) StageVersion {
+	return StageVersion{Photo: version, Video: version}
 }
 
 // RequeueVersions retries outdated work without rerunning unchanged legacy photos.
@@ -438,11 +442,7 @@ func (s *Store) SaveMetadata(ctx context.Context, version string, rs []MetadataR
 			return err
 		}
 		defer redo.Close()
-		job, err := prepareJobUpdate(ctx, tx)
-		if err != nil {
-			return err
-		}
-		defer job.Close()
+		outcomes := make([]jobOutcome, 0, len(rs))
 		for i, r := range rs {
 			if r.Err == "" && !r.Skipped && !r.Unchanged {
 				if err := savePlace(ctx, tx, cities[i]); err != nil {
@@ -465,11 +465,9 @@ func (s *Store) SaveMetadata(ctx context.Context, version string, rs []MetadataR
 					return err
 				}
 			}
-			if err := execJob(ctx, job, r.AssetID, core.StageMetadata, version, jobStatus(r.Err, r.Skipped), r.Err, now); err != nil {
-				return err
-			}
+			outcomes = append(outcomes, jobOutcome{r.AssetID, r.Err, r.Skipped})
 		}
-		return nil
+		return closeJobs(ctx, tx, core.StageMetadata, oneVersion(version), now, outcomes)
 	})
 }
 
@@ -534,7 +532,9 @@ func (s *Store) SaveThumbnails(ctx context.Context, version string, rs []ThumbRe
 		}
 		defer upd.Close()
 		rebuilt := make([]int64, 0, len(rs))
+		outcomes := make([]jobOutcome, 0, len(rs))
 		for _, r := range rs {
+			outcomes = append(outcomes, jobOutcome{r.AssetID, r.Err, r.Skipped})
 			if r.Err != "" || r.Skipped || r.Unchanged {
 				continue
 			}
@@ -547,8 +547,8 @@ func (s *Store) SaveThumbnails(ctx context.Context, version string, rs []ThumbRe
 			}
 			rebuilt = append(rebuilt, r.AssetID)
 		}
-		// Reset finished dependants together, then settle them as each
-		// thumbnail job closes. Unfinished work keeps its retry state.
+		// Reset finished dependants together, then settle them when the
+		// thumbnail jobs close. Unfinished work keeps its retry state.
 		if len(rebuilt) > 0 {
 			list, err := json.Marshal(rebuilt)
 			if err != nil {
@@ -565,53 +565,95 @@ func (s *Store) SaveThumbnails(ctx context.Context, version string, rs []ThumbRe
 				return err
 			}
 		}
-		job, err := prepareJobUpdate(ctx, tx)
-		if err != nil {
-			return err
-		}
-		defer job.Close()
-		for _, r := range rs {
-			if err := execJob(ctx, job, r.AssetID, core.StageThumbnail, version, jobStatus(r.Err, r.Skipped), r.Err, now); err != nil {
-				return err
-			}
-		}
-		return nil
+		return closeJobs(ctx, tx, core.StageThumbnail, oneVersion(version), now, outcomes)
 	})
 }
 
-// jobCloser closes jobs (see execJob) in a save's transaction.
-type jobCloser struct {
-	update *sql.Stmt // records the outcome, counting consecutive failures
-	settle *sql.Stmt // then releases the asset's jobs that waited for it
-	video  string
+// jobOutcome is how one asset's run of a stage ended, for closeJobs.
+type jobOutcome struct {
+	assetID int64
+	err     string
+	skipped bool
 }
 
-func prepareJobUpdate(ctx context.Context, tx *sql.Tx) (*jobCloser, error) {
-	update, err := tx.PrepareContext(ctx, `UPDATE asset_jobs SET status = ?1,
-		model_version = CASE (SELECT kind FROM assets WHERE id = ?5) WHEN 'video' THEN ?7 ELSE ?2 END,
-		error = NULLIF(?3, ''), updated_at = ?4,
-			prior_version = NULL, attempts = CASE WHEN ?1 = 'error' THEN attempts + 1 ELSE 0 END
-		WHERE asset_id = ?5 AND stage = ?6`)
+// closedJob is what a save's outcomes for one asset leave on its job, in the
+// order they were reported: the last outcome stands, and its attempts count
+// Errors failures in a row, from zero when an earlier outcome succeeded
+// (Restart) and from the stored count otherwise.
+type closedJob struct {
+	Asset   int64          `json:"a"`
+	Status  core.JobStatus `json:"s"`
+	Error   string         `json:"e"`
+	Restart bool           `json:"r"`
+	Errors  int            `json:"n"`
+}
+
+// closeJobsSQL records closedJob outcomes (?1) at their kind's version (?2
+// for photos, ?3 for videos), seeking each asset's job of stage ?5 by key.
+const closeJobsSQL = `UPDATE asset_jobs SET status = json_extract(o.value, '$.s'),
+	model_version = CASE (SELECT kind FROM assets WHERE id = asset_jobs.asset_id) WHEN 'video' THEN ?3 ELSE ?2 END,
+	error = NULLIF(json_extract(o.value, '$.e'), ''), updated_at = ?4, prior_version = NULL,
+	attempts = CASE WHEN json_extract(o.value, '$.s') = 'error'
+		THEN CASE WHEN json_extract(o.value, '$.r') THEN 0 ELSE attempts END + json_extract(o.value, '$.n') ELSE 0 END
+	FROM json_each(?1) o WHERE asset_jobs.asset_id = json_extract(o.value, '$.a') AND asset_jobs.stage = ?5`
+
+// closeJobs closes a save's jobs of stage at version in its transaction: one
+// statement records every outcome, then one settles the assets' later stages
+// (see settleSQL). An asset reported more than once ends as if each outcome
+// had closed the job in turn. Call it once the save's other writes are done,
+// so the jobs it releases see them.
+//
+// Only the later stages can change: they are the jobs that wait for this one,
+// and the only ones a save resets. Naming them with the assets keeps the
+// settle to index seeks instead of a walk through the whole unfinished queue.
+func closeJobs(ctx context.Context, tx *sql.Tx, stage core.Stage, version StageVersion, now int64, outcomes []jobOutcome) error {
+	if len(outcomes) == 0 {
+		return nil
+	}
+	closed := make([]closedJob, 0, len(outcomes))
+	at := make(map[int64]int, len(outcomes))
+	for _, o := range outcomes {
+		i, seen := at[o.assetID]
+		if !seen {
+			i = len(closed)
+			at[o.assetID] = i
+			closed = append(closed, closedJob{Asset: o.assetID})
+		}
+		c := &closed[i]
+		c.Status, c.Error = jobStatus(o.err, o.skipped), o.err
+		if c.Status == core.JobError {
+			c.Errors++
+		} else {
+			c.Restart, c.Errors = true, 0
+		}
+	}
+	list, err := json.Marshal(closed)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	settle, err := tx.PrepareContext(ctx, settleSQL+"asset_id = ?")
-	if err != nil {
-		return nil, err // update closes with tx
+	if _, err := tx.ExecContext(ctx, closeJobsSQL, string(list), version.Photo, version.Video, now, stage); err != nil {
+		return err
 	}
-	return &jobCloser{update: update, settle: settle}, nil
+	if where, args := closedJobsLater(stage, string(list)); where != "" {
+		return settle(ctx, tx, where, args...)
+	}
+	return nil
 }
 
-func prepareVersionedJobUpdate(ctx context.Context, tx *sql.Tx, version StageVersion) (*jobCloser, error) {
-	closer, err := prepareJobUpdate(ctx, tx)
-	if err == nil {
-		closer.video = version.Video
+// closedJobsLater is the condition on asset_jobs, for settleSQL, that selects
+// the jobs of stage's later stages for the assets of a closedJob list, or ""
+// when no stage waits for stage.
+func closedJobsLater(stage core.Stage, list string) (where string, args []any) {
+	later := laterStages[stage]
+	if len(later) == 0 {
+		return "", nil
 	}
-	return closer, err
-}
-
-func (c *jobCloser) Close() error {
-	return errors.Join(c.update.Close(), c.settle.Close())
+	args = make([]any, 0, 1+len(later))
+	args = append(args, list)
+	for _, st := range later {
+		args = append(args, st)
+	}
+	return "asset_id IN (SELECT json_extract(value, '$.a') FROM json_each(?)) AND stage IN (" + placeholders(len(later)) + ")", args
 }
 
 func jobStatus(errMsg string, skipped bool) core.JobStatus {
@@ -622,22 +664,6 @@ func jobStatus(errMsg string, skipped bool) core.JobStatus {
 		return core.JobSkipped
 	}
 	return core.JobDone
-}
-
-func execJob(ctx context.Context, c *jobCloser, assetID int64, stage core.Stage, version string,
-	status core.JobStatus, errMsg string, now int64) error {
-	video := c.video
-	if video == "" {
-		video = version
-	}
-	if _, err := c.update.ExecContext(ctx, status, version, errMsg, now, assetID, stage, video); err != nil {
-		return err
-	}
-	if len(laterStages[stage]) == 0 {
-		return nil
-	}
-	_, err := c.settle.ExecContext(ctx, assetID)
-	return err
 }
 
 // CountPending returns how many visible assets still wait for any of the

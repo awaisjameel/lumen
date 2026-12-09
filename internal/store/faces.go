@@ -61,7 +61,7 @@ func (s *Store) WithFaces(ctx context.Context, ids []int64) (map[int64]bool, err
 // transaction (see saveFaceBlocks), so a new photo of a blocked face is hidden
 // by the commit that saves it.
 func (s *Store) SaveFaces(ctx context.Context, model, version string, rs []FaceResult) error {
-	return s.SaveFaceVersions(ctx, model, StageVersion{Photo: version, Video: version}, rs)
+	return s.SaveFaceVersions(ctx, model, oneVersion(version), rs)
 }
 
 // SaveFaceVersions saves faces at their media-kind-specific stage versions.
@@ -101,13 +101,9 @@ func (s *Store) SaveFaceVersions(ctx context.Context, model string, version Stag
 			return err
 		}
 		defer del.Close()
-		job, err := prepareVersionedJobUpdate(ctx, tx, version)
-		if err != nil {
-			return err
-		}
-		defer job.Close()
 
 		var saved []savedFaces
+		outcomes := make([]jobOutcome, 0, len(rs))
 		for _, r := range rs {
 			if r.replacesFaces() {
 				before, first := previous[r.AssetID]
@@ -147,9 +143,10 @@ func (s *Store) SaveFaceVersions(ctx context.Context, model string, version Stag
 					}
 				}
 			}
-			if err := execJob(ctx, job, r.AssetID, core.StageFaces, version.Photo, jobStatus(r.Err, r.Skipped), r.Err, now); err != nil {
-				return err
-			}
+			outcomes = append(outcomes, jobOutcome{r.AssetID, r.Err, r.Skipped})
+		}
+		if err := closeJobs(ctx, tx, core.StageFaces, version, now, outcomes); err != nil {
+			return err
 		}
 		if err := saveFaceBlocks(ctx, tx, model, saved); err != nil {
 			return err

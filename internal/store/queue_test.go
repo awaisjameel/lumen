@@ -301,6 +301,96 @@ func TestFailedJobsRetryAFewTimes(t *testing.T) {
 	}
 }
 
+func TestASaveClosesEachJobAsIfItsOutcomesArrivedInTurn(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	src, err := st.AddSource(ctx, `C:\Media`)
+	check(t, err)
+	video := item(src.ID, `C:\Media\clip.mp4`, "clip")
+	video.Kind = core.KindVideo
+	check(t, errOf(st.Ingest(ctx, []IngestItem{
+		item(src.ID, `C:\Media\twice.jpg`, "twice"),
+		item(src.ID, `C:\Media\recovered.jpg`, "recovered"),
+		item(src.ID, `C:\Media\skipped.jpg`, "skipped"),
+		item(src.ID, `C:\Media\read.jpg`, "read"),
+		video,
+	})))
+	ids, err := queryAll(ctx, st.r, scanID, "SELECT id FROM assets ORDER BY id")
+	check(t, err)
+	twice, recovered, skipped, read, clip := ids[0], ids[1], ids[2], ids[3], ids[4]
+	writeInTx(t, st, "UPDATE asset_jobs SET status = 'done' WHERE stage IN ('metadata', 'thumbnail')")
+	writeInTx(t, st, "UPDATE asset_jobs SET status = 'pending', prior_version = 'old' WHERE stage = 'embedding'")
+	writeInTx(t, st, "UPDATE asset_jobs SET attempts = 1 WHERE stage = 'embedding' AND asset_id = ?", twice)
+	writeInTx(t, st, "UPDATE asset_jobs SET attempts = 2 WHERE stage = 'embedding' AND asset_id = ?", recovered)
+	writeInTx(t, st, "UPDATE asset_jobs SET status = 'pending' WHERE stage = 'thumbnail' AND asset_id = ?", skipped)
+	writeInTx(t, st, `INSERT INTO asset_jobs(asset_id, stage, status, kind, updated_at)
+		SELECT id, 'ocr', 'waiting', kind, 0 FROM assets WHERE id IN (?, ?, ?)`, twice, skipped, read)
+	vec := make([]int8, 4)
+
+	check(t, st.SaveEmbeddingVersions(ctx, "model", StageVersion{Photo: "photo-2", Video: "video-2"}, []EmbedResult{
+		{AssetID: twice, Err: "first"},
+		{AssetID: recovered, Err: "first"},
+		{AssetID: twice, Err: "second"},
+		{AssetID: recovered, Vec: vec, Scale: 1},
+		{AssetID: skipped, Skipped: true},
+		{AssetID: recovered, Err: "again"},
+		{AssetID: clip, Vec: vec, Scale: 1},
+		{AssetID: read, Vec: vec, Scale: 1},
+	}))
+
+	for _, want := range []struct {
+		asset    int64
+		status   core.JobStatus
+		attempts int
+		version  string
+		err      string
+	}{
+		// Consecutive failures add to the stored count; a success between them starts it again.
+		{twice, core.JobError, 3, "photo-2", "second"},
+		{recovered, core.JobError, 1, "photo-2", "again"},
+		{skipped, core.JobSkipped, 0, "photo-2", ""},
+		{read, core.JobDone, 0, "photo-2", ""},
+		{clip, core.JobDone, 0, "video-2", ""},
+	} {
+		var status core.JobStatus
+		var attempts int
+		var version, errText string
+		var prior sql.NullString
+		check(t, st.r.QueryRowContext(ctx, `SELECT status, attempts, model_version, COALESCE(error, ''), prior_version
+			FROM asset_jobs WHERE asset_id = ? AND stage = 'embedding'`, want.asset).Scan(&status, &attempts, &version, &errText, &prior))
+		if status != want.status || attempts != want.attempts || version != want.version || errText != want.err || prior.Valid {
+			t.Errorf("asset %d embedding job = %s after %d attempts at %q with %q (prior %v), want %s after %d at %q with %q",
+				want.asset, status, attempts, version, errText, prior, want.status, want.attempts, want.version, want.err)
+		}
+	}
+	// Text starts once every stage before it has finished, failed ones included,
+	// and keeps waiting for a thumbnail still to do.
+	for asset, want := range map[int64]core.JobStatus{read: core.JobPending, twice: core.JobPending, skipped: core.JobWaiting} {
+		if s, _ := readJob(t, st, asset, core.StageOCR); s != want {
+			t.Errorf("asset %d OCR job = %s, want %s", asset, s, want)
+		}
+	}
+	check(t, st.read(ctx, func(tx *sql.Tx) error { compareKeptCounts(ctx, t, tx); return nil }))
+}
+
+func TestClosingJobsReleasesLaterStagesByKey(t *testing.T) {
+	st := openTest(t)
+	for _, stage := range queuedStages {
+		where, args := closedJobsLater(stage, `[{"a":1}]`)
+		if where == "" {
+			if len(laterStages[stage]) > 0 {
+				t.Errorf("%s jobs close without releasing %v", stage, laterStages[stage])
+			}
+			continue
+		}
+		// Seeking each asset's jobs keeps the settle independent of the backlog.
+		plan := queryPlan(t, st, settleSQL+where, args...)
+		outer, _, _ := strings.Cut(plan, "\n")
+		if !strings.HasPrefix(outer, "SEARCH asset_jobs ") || !strings.Contains(outer, "asset_id=?") || strings.Contains(plan, "SCAN asset_jobs") {
+			t.Errorf("settling after %s does not seek each asset's jobs:\n%s", stage, plan)
+		}
+	}
+}
+
 func TestKnownFilesFoldsCaseLikeWindows(t *testing.T) {
 	st, ctx := openTest(t), context.Background()
 	src, err := st.AddSource(ctx, `C:\Photos`)

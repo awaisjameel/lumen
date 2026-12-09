@@ -251,11 +251,7 @@ func (s *Store) SaveOCR(ctx context.Context, version string, rs []OCRResult) err
 			return err
 		}
 		defer drop.Close()
-		job, err := prepareJobUpdate(ctx, tx)
-		if err != nil {
-			return err
-		}
-		defer job.Close()
+		outcomes := make([]jobOutcome, 0, len(rs))
 		for _, r := range rs {
 			if r.Err == "" && !r.Skipped {
 				if r.Text == "" {
@@ -267,11 +263,9 @@ func (s *Store) SaveOCR(ctx context.Context, version string, rs []OCRResult) err
 					return err
 				}
 			}
-			if err := execJob(ctx, job, r.AssetID, core.StageOCR, version, jobStatus(r.Err, r.Skipped), r.Err, now); err != nil {
-				return err
-			}
+			outcomes = append(outcomes, jobOutcome{r.AssetID, r.Err, r.Skipped})
 		}
-		return nil
+		return closeJobs(ctx, tx, core.StageOCR, oneVersion(version), now, outcomes)
 	})
 }
 
