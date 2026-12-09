@@ -1,12 +1,13 @@
 //go:build windows
 
-package scanner
+package core
 
 import (
 	"context"
 	"encoding/binary"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -40,8 +41,29 @@ func TestSeekPenaltyRequiresACompleteDescriptor(t *testing.T) {
 func TestDriveProbeReportsCancellationBeforeOpeningTheVolume(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := driveSeekPenalty(ctx, `Z:\missing`); !errors.Is(err, context.Canceled) {
+	if _, err := SeekPenalty(ctx, `Z:\missing`); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled probe=%v", err)
+	}
+}
+
+func TestDriveNamesTheVolumeHoldingAPath(t *testing.T) {
+	dir := t.TempDir()
+	drive, err := Drive(filepath.Join(dir, "not yet written.jpg"))
+	if err != nil || !IsWithin(dir, drive) {
+		t.Fatalf("drive of %s = %q, %v", dir, drive, err)
+	}
+	for _, path := range []string{dir, filepath.VolumeName(dir) + `\`} {
+		if again, err := Drive(path); err != nil || again != drive {
+			t.Fatalf("%s on the same volume named %q, %v", path, again, err)
+		}
+	}
+	working, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Drive(working)
+	if got, gotErr := Drive("relative"); err != nil || gotErr != nil || got != want {
+		t.Fatalf("a relative path named %q, %v; its folder's drive is %q, %v", got, gotErr, want, err)
 	}
 }
 
@@ -51,7 +73,7 @@ func BenchmarkDriveSeekPenalty(b *testing.B) {
 		b.Fatal("LUMEN_SCAN_BENCH_ROOT must name a folder on the drive to probe")
 	}
 	for range b.N {
-		seeks, err := driveSeekPenalty(b.Context(), root)
+		seeks, err := SeekPenalty(b.Context(), root)
 		if err != nil {
 			b.Fatal(err)
 		}

@@ -68,6 +68,7 @@ LATENCY_PREFIXES = (
     "internal/core/",
     "internal/fileops/",
     "internal/media/",
+    "internal/parallel/",
     "internal/places/",
     "internal/scanner/",
     "internal/store/",

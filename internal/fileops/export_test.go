@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -311,6 +313,8 @@ func TestLargeExportCancelsTheRemainingPagesAndRetriesWithoutReplacingOutputs(t 
 	l.write(jobs[0].To, "keep this collision")
 	ctx, cancel := context.WithCancel(l.ctx)
 	defer cancel()
+	// One file at a time, nothing after the cancelling row begins.
+	runner.Workers = 1
 	runner.Render = func(_ context.Context, job core.ExportJob, out io.Writer) error {
 		if job.To == jobs[129].To {
 			cancel()
@@ -355,6 +359,187 @@ func TestLargeExportCancelsTheRemainingPagesAndRetriesWithoutReplacingOutputs(t 
 	for i, want := range map[int]string{0: "keep this collision", 128: "rendered output", 129: "retried output", 259: "retried output"} {
 		data, err := os.ReadFile(jobs[i].To)
 		if err != nil || string(data) != want {
+			t.Errorf("copy %d = %q, %v", i, data, err)
+		}
+	}
+}
+
+// convertedExports journals n PNG copies of the fixture's photo beside its
+// planned copy.
+func convertedExports(t *testing.T, l library, first core.ExportJob, n int) (int64, []core.ExportJob) {
+	t.Helper()
+	jobs := make([]core.ExportJob, n)
+	for i := range jobs {
+		jobs[i] = first
+		jobs[i].Options = core.ExportOptions{Format: core.ExportPNG, Side: media.RenderSideMin, Frame: -1}
+		jobs[i].To = filepath.Join(filepath.Dir(first.To), fmt.Sprintf("copy-%02d.png", i))
+	}
+	batch, err := l.st.SaveExportPlan(l.ctx, jobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return batch, jobs
+}
+
+func TestAnExportPublishesSeveralFilesAtOnceWhereNoDriveSeeks(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	if _, err := l.st.SetCPUThreads(l.ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	batch, jobs := convertedExports(t, l, first, 3)
+	var probed []string
+	runner.seekPenalty = func(_ context.Context, drive string) (bool, error) {
+		probed = append(probed, drive)
+		return false, nil
+	}
+	// No file finishes rendering until two are rendering together.
+	var rendering atomic.Int32
+	together := make(chan struct{})
+	runner.Render = func(ctx context.Context, _ core.ExportJob, out io.Writer) error {
+		if rendering.Add(1) == 2 {
+			close(together)
+		}
+		select {
+		case <-together:
+		case <-time.After(5 * time.Second):
+			return errors.New("rendered alone")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		_, err := io.WriteString(out, "rendered output")
+		return err
+	}
+	if err := runner.Run(l.ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := l.st.ExportJobs(l.ctx, batch)
+	if err != nil || len(rows) != len(jobs) {
+		t.Fatalf("outcomes: %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.State != core.ExportDone {
+			t.Fatalf("%s = %s (%s)", row.To, row.State, row.Error)
+		}
+	}
+	if len(probed) == 0 || len(slices.Compact(slices.Sorted(slices.Values(probed)))) != len(probed) {
+		t.Fatalf("each drive is asked once, asked %q", probed)
+	}
+}
+
+func TestAnExportKeepsToOneFileAtATimeWhereADriveSeeksOrCannotSay(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	batch, _ := convertedExports(t, l, first, 4)
+	for _, tc := range []struct {
+		name  string
+		seeks bool
+		err   error
+		want  int
+	}{
+		{name: "spinning", seeks: true, want: 1},
+		{name: "cannot say", err: errors.New("remote drive"), want: 1},
+		{name: "solid state", want: exportShare(core.DefaultCPUThreads(), 4, media.RenderSideMin, core.PhysicalMemory())},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner.seekPenalty = func(context.Context, string) (bool, error) { return tc.seeks, tc.err }
+			if got, err := runner.workers(l.ctx, batch); err != nil || got != tc.want {
+				t.Fatalf("workers = %d, %v; want %d", got, err, tc.want)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(l.ctx)
+	cancel()
+	runner.seekPenalty = func(context.Context, string) (bool, error) { return false, nil }
+	if got, err := runner.workers(ctx, batch); !errors.Is(err, context.Canceled) || got > 1 {
+		t.Fatalf("cancelled choice = %d, %v", got, err)
+	}
+	runner.Workers = 6
+	runner.seekPenalty = func(context.Context, string) (bool, error) {
+		t.Fatal("an explicit worker count asked the drives")
+		return false, nil
+	}
+	if got, err := runner.workers(l.ctx, batch); err != nil || got != 6 {
+		t.Fatalf("explicit workers = %d, %v", got, err)
+	}
+}
+
+func TestAnExportShareFollowsTheCPUBudgetTheFilesLeftAndTheMemory(t *testing.T) {
+	quick := min(8, core.MaxCPUThreads())
+	for _, tc := range []struct {
+		name                   string
+		threads, pending, side int
+		memory                 uint64
+		want                   int
+	}{
+		{"originals need no memory", 2, 10, 0, 0, min(2, quick)},
+		{"no more than the files left", 32, 3, 0, 0, min(3, quick)},
+		{"nothing left", 4, 0, 0, 0, 1},
+		{"at most eight", 64, 100, 0, 0, quick},
+		{"converted copies within a quarter of memory", 8, 100, 4096, 4 * 2 * exportMemory(4096), min(2, quick)},
+		{"memory unknown", 8, 100, 4096, 0, 1},
+	} {
+		if got := exportShare(tc.threads, tc.pending, tc.side, tc.memory); got != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestCancellingAnExportOfSeveralFilesAtOnceKeepsTheOutcomesItRecorded(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	batch, jobs := convertedExports(t, l, first, 20)
+	l.write(jobs[0].To, "keep this collision")
+	ctx, cancel := context.WithCancel(l.ctx)
+	defer cancel()
+	// Row 1 holds one worker until the run is cancelled, so the other takes
+	// every further row in turn until row 8 cancels the run.
+	runner.Workers = 2
+	unreadable := errors.New("unreadable source")
+	runner.Render = func(ctx context.Context, job core.ExportJob, out io.Writer) error {
+		switch job.To {
+		case jobs[1].To:
+			<-ctx.Done()
+			return ctx.Err()
+		case jobs[4].To:
+			return unreadable
+		case jobs[8].To:
+			cancel()
+		}
+		_, err := io.WriteString(out, "rendered output")
+		return err
+	}
+	if err := runner.Run(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := l.st.ExportJobs(l.ctx, batch)
+	if err != nil || len(rows) != len(jobs) {
+		t.Fatalf("outcomes: %d, %v", len(rows), err)
+	}
+	for i, row := range rows {
+		want, reason := core.ExportDone, ""
+		switch {
+		case i == 0:
+			want, reason = core.ExportFailed, ReasonTaken
+		case i == 4:
+			want, reason = core.ExportFailed, exportReason(unreadable)
+		case i == 1 || i >= 8:
+			want = core.ExportCancelled
+		}
+		if row.State != want || row.Error != reason || row.Temp != "" {
+			t.Errorf("row %d = %s (%q), want %s (%q)", i, row.State, row.Error, want, reason)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Dir(first.To))
+	if err != nil || len(entries) != 6 {
+		t.Fatalf("destination holds %d entries, want the collision and five copies: %v", len(entries), err)
+	}
+	runner.Render = func(_ context.Context, _ core.ExportJob, out io.Writer) error {
+		_, err := io.WriteString(out, "retried output")
+		return err
+	}
+	if err := runner.Run(l.ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range map[int]string{0: "keep this collision", 2: "rendered output", 1: "retried output", 4: "retried output", 19: "retried output"} {
+		if data, err := os.ReadFile(jobs[i].To); err != nil || string(data) != want {
 			t.Errorf("copy %d = %q, %v", i, data, err)
 		}
 	}

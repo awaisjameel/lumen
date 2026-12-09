@@ -7,13 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"lumen/internal/core"
 	"lumen/internal/media"
+	"lumen/internal/parallel"
 	"lumen/internal/store"
 )
 
@@ -85,46 +90,93 @@ func (p *CopyNames) Take(ctx context.Context, dir, name string) (string, error) 
 type ExportRunner struct {
 	Store  *store.Store
 	Render func(context.Context, core.ExportJob, io.Writer) error
+	// Workers, when positive, is how many files a run publishes at once;
+	// otherwise the drives and the memory decide (see workers).
+	Workers int
+
+	// seekPenalty is the drive probe, core.SeekPenalty unless a test sets it.
+	seekPenalty func(context.Context, string) (bool, error)
 }
 
-// Run publishes each pending item and records its independent outcome.
+// Run publishes the pending items, several at once where the drives allow,
+// and records each one's independent outcome. Every item keeps its own
+// checkpoints, so items finish in any order.
 func (r *ExportRunner) Run(ctx context.Context, batch int64) error {
 	if err := r.Store.RequireExportBatch(ctx, batch); err != nil {
 		return err
 	}
-	// Cancellation still records an outcome for every pending item.
-	for job, err := range r.Store.PendingExports(context.WithoutCancel(ctx), batch) {
-		if err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return r.Store.CancelRemainingExports(context.WithoutCancel(ctx), batch, job.ID)
-		}
-		state := core.ExportDone
-		err = r.one(ctx, job)
-		if err != nil {
-			var pending *pendingExportError
-			if errors.As(err, &pending) {
-				return err
+	// A run cancelled while choosing still settles its items below.
+	workers, err := r.workers(ctx, batch)
+	if err != nil && ctx.Err() == nil {
+		return err
+	}
+	left := unstarted{ids: map[int64]bool{}}
+	err = parallel.Each(ctx, left.read(r.Store.PendingExports(context.WithoutCancel(ctx), batch)), workers,
+		func(work context.Context, job core.ExportJob) error {
+			left.start(job.ID)
+			return r.settle(work, job)
+		})
+	if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+		return err
+	}
+	// Cancellation still records an outcome for every pending item: those
+	// that started settled themselves, and the rest are cancelled here.
+	return r.Store.CancelRemainingExports(context.WithoutCancel(ctx), batch, left.list(), left.last)
+}
+
+// settle publishes one item and records its outcome. The error is only for
+// what stops the run: a failed copy is the item's outcome.
+func (r *ExportRunner) settle(ctx context.Context, job core.ExportJob) error {
+	err := r.one(ctx, job)
+	if err == nil {
+		return nil // one settles published copies itself
+	}
+	var pending *pendingExportError
+	if errors.As(err, &pending) {
+		return err
+	}
+	state, message := core.ExportFailed, exportReason(err)
+	if ctx.Err() != nil {
+		state, message = core.ExportCancelled, ""
+	}
+	return r.Store.SetExportJob(context.WithoutCancel(ctx), job.ID, state, message, "", "")
+}
+
+// unstarted follows the items a run has read from its journal but not begun.
+// Workers take items in journal order, but one may begin a later item before
+// another begins an earlier one, so a cancelled run names both those never
+// begun and the last one read.
+type unstarted struct {
+	mu   sync.Mutex
+	ids  map[int64]bool
+	last int64
+}
+
+func (u *unstarted) read(jobs iter.Seq2[core.ExportJob, error]) iter.Seq2[core.ExportJob, error] {
+	return func(yield func(core.ExportJob, error) bool) {
+		for job, err := range jobs {
+			if err == nil {
+				u.mu.Lock()
+				u.ids[job.ID], u.last = true, job.ID
+				u.mu.Unlock()
 			}
-			state = core.ExportFailed
-			if ctx.Err() != nil {
-				state = core.ExportCancelled
-			}
-		}
-		message := ""
-		if state == core.ExportFailed {
-			message = exportReason(err)
-		}
-		// one settles published copies itself. An unsuccessful item still
-		// receives an outcome when the batch was cancelled.
-		if state != core.ExportDone {
-			if err := r.Store.SetExportJob(context.WithoutCancel(ctx), job.ID, state, message, "", ""); err != nil {
-				return err
+			if !yield(job, err) {
+				return
 			}
 		}
 	}
-	return nil
+}
+
+func (u *unstarted) start(id int64) {
+	u.mu.Lock()
+	delete(u.ids, id)
+	u.mu.Unlock()
+}
+
+func (u *unstarted) list() []int64 {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Sorted(maps.Keys(u.ids))
 }
 
 func (r *ExportRunner) one(ctx context.Context, j core.ExportJob) (result error) {
@@ -336,4 +388,85 @@ func exportDigest(ctx context.Context, path string) (string, error) {
 	defer func() { _ = f.Close() }()
 	digest, _, err := core.FullDigest(ctx, f)
 	return digest, err
+}
+
+// workers is how many files a run publishes at once. A copy waits on reading,
+// hashing and flushing its bytes and on the antivirus scan, and a converted
+// one on its encoder, so files overlap well where no drive seeks (see
+// exportShare). A spinning disk, or a drive that does not say, keeps a run to
+// one file at a time.
+func (r *ExportRunner) workers(ctx context.Context, batch int64) (int, error) {
+	if r.Workers > 0 {
+		return r.Workers, nil
+	}
+	drives := seekingDrives{probe: r.seekPenalty, folders: map[string]bool{}, quick: map[string]bool{}}
+	if drives.probe == nil {
+		drives.probe = core.SeekPenalty
+	}
+	pending, side := 0, 0
+	for job, err := range r.Store.PendingExports(ctx, batch) {
+		if err != nil {
+			return 0, err
+		}
+		pending++
+		if job.Options.Format != core.ExportOriginal {
+			side = max(side, job.Options.Side)
+		}
+		for _, folder := range []string{filepath.Dir(job.From), filepath.Dir(job.To)} {
+			if seeks, err := drives.seeks(ctx, folder); err != nil || seeks {
+				return 1, err
+			}
+		}
+	}
+	threads, err := r.Store.CPUThreads(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return exportShare(threads, pending, side, core.PhysicalMemory()), nil
+}
+
+// exportMemory bounds what converting one file at side may hold at once: the
+// decoded pixels, an adjusted copy and a video frame's conversion, each of
+// four bytes a pixel.
+func exportMemory(side int) uint64 { return 3 * 4 * uint64(side) * uint64(side) }
+
+// exportShare is how many of the pending files publish at once on drives that
+// do not seek: as many as core.DriveWorkers gives the CPU budget, and for
+// converted copies at side (zero for originals only) what a quarter of the
+// PC's memory allows. One file at a time is the least.
+func exportShare(threads, pending, side int, memory uint64) int {
+	workers := min(core.DriveWorkers(threads), pending)
+	if side > 0 {
+		workers = int(min(memory/4/exportMemory(side), uint64(workers)))
+	}
+	return max(workers, 1)
+}
+
+// seekingDrives asks each drive a run reads or writes once whether it seeks.
+// A drive that cannot say is taken to seek.
+type seekingDrives struct {
+	probe   func(context.Context, string) (bool, error)
+	folders map[string]bool // folded folders already found on a quick drive
+	quick   map[string]bool // folded drives found not to seek
+}
+
+func (d *seekingDrives) seeks(ctx context.Context, folder string) (bool, error) {
+	key := core.Fold(folder)
+	if d.folders[key] {
+		return false, nil
+	}
+	drive, err := core.Drive(folder)
+	seeks := false
+	if err == nil && !d.quick[core.Fold(drive)] {
+		seeks, err = d.probe(ctx, drive)
+	}
+	if ctx.Err() != nil {
+		return true, ctx.Err()
+	}
+	if err != nil || seeks {
+		slog.Debug("export: one file at a time", "seeks", seeks, "err", err)
+		return true, nil
+	}
+	d.folders[key], d.quick[core.Fold(drive)] = true, true
+	return false, nil
 }

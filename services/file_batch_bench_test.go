@@ -4,11 +4,13 @@ package services
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -23,39 +25,46 @@ import (
 // BenchmarkFileBatches measures the real planners, journals and filesystem
 // runners on scratch files. TMP and TEMP choose the drive for the fixture.
 func BenchmarkFileBatches(b *testing.B) {
-	b.Run("export", func(b *testing.B) {
-		const files = 384
-		data := bytes.Repeat([]byte("original media"), (64<<10)/14)
-		var planning, running time.Duration
-		for b.Loop() {
-			b.StopTimer()
-			st, source, ids := fileBatchFixture(b, files, ".jpg", data, true)
-			service := NewLibraryService(st, nil, nil, nil)
-			b.Cleanup(func() { benchCheck(b, service.ServiceShutdown()) })
-			destination := filepath.Join(filepath.Dir(source), "exports")
-			benchCheck(b, os.Mkdir(destination, 0o700))
-			b.StartTimer()
-			start := time.Now()
-			plan, err := service.PlanExport(b.Context(), ids, destination, core.ExportOptions{Format: core.ExportOriginal})
-			planning += time.Since(start)
-			benchCheck(b, err)
-			start = time.Now()
-			done, err := service.RunExport(b.Context(), plan[0].Batch)
-			running += time.Since(start)
-			benchCheck(b, err)
-			if len(done) != files {
-				b.Fatalf("export outcomes: %d", len(done))
-			}
-			for _, row := range done {
-				if row.State != core.ExportDone {
-					b.Fatalf("export failed: %s", row.Error)
+	// Small copies wait mostly on each new file's flush; photo-sized ones
+	// also on reading and hashing their bytes.
+	for _, c := range []struct {
+		name        string
+		files, size int
+	}{{"export", 384, 64 << 10}, {"export-photos", 24, 16 << 20}} {
+		b.Run(c.name, func(b *testing.B) {
+			data := bytes.Repeat([]byte("original media"), c.size/14)
+			var planning, running time.Duration
+			for b.Loop() {
+				b.StopTimer()
+				st, source, ids := fileBatchFixture(b, c.files, ".jpg", data, true)
+				service := NewLibraryService(st, nil, nil, nil)
+				b.Cleanup(func() { benchCheck(b, service.ServiceShutdown()) })
+				destination := filepath.Join(filepath.Dir(source), "exports")
+				benchCheck(b, os.Mkdir(destination, 0o700))
+				b.StartTimer()
+				start := time.Now()
+				plan, err := service.PlanExport(b.Context(), ids, destination, core.ExportOptions{Format: core.ExportOriginal})
+				planning += time.Since(start)
+				benchCheck(b, err)
+				start = time.Now()
+				done, err := service.RunExport(b.Context(), plan[0].Batch)
+				running += time.Since(start)
+				benchCheck(b, err)
+				if len(done) != c.files {
+					b.Fatalf("export outcomes: %d", len(done))
+				}
+				for _, row := range done {
+					if row.State != core.ExportDone {
+						b.Fatalf("export failed: %s", row.Error)
+					}
 				}
 			}
-		}
-		reportBatchPhase(b, "plan", planning)
-		reportBatchPhase(b, "copy-and-publish", running)
-		b.SetBytes(int64(files * len(data)))
-	})
+			reportBatchPhase(b, "plan", planning)
+			reportBatchPhase(b, "copy-and-publish", running)
+			b.SetBytes(int64(c.files * len(data)))
+		})
+	}
+	b.Run("export-converted", benchmarkConvertedExport)
 	b.Run("organise", func(b *testing.B) {
 		const files = 320
 		var planning, moving, undoing time.Duration
@@ -244,6 +253,54 @@ func BenchmarkOrganiseCollisions(b *testing.B) {
 			b.Fatalf("planned %d moves, %d with a suffix", len(plan.Moves), plan.Renamed)
 		}
 	}
+}
+
+// benchmarkConvertedExport publishes 24 JPEG copies through the runner. The
+// render decodes and encodes a 3072 x 2048 JPEG in place of the media cache's
+// render, so it measures the runner and the encoder's share of a conversion.
+func benchmarkConvertedExport(b *testing.B) {
+	const files = 24
+	pixels := image.NewNRGBA(image.Rect(0, 0, 3072, 2048))
+	for y := range 2048 {
+		for x := range 3072 {
+			pixels.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: uint8(x ^ y), A: 255})
+		}
+	}
+	var rendered bytes.Buffer
+	benchCheck(b, jpeg.Encode(&rendered, pixels, &jpeg.Options{Quality: 92}))
+	render := func(_ context.Context, _ core.ExportJob, out io.Writer) error {
+		im, err := jpeg.Decode(bytes.NewReader(rendered.Bytes()))
+		if err != nil {
+			return err
+		}
+		return jpeg.Encode(out, im, &jpeg.Options{Quality: 90})
+	}
+	var running time.Duration
+	for b.Loop() {
+		b.StopTimer()
+		st, source, ids := fileBatchFixture(b, files, ".jpg", rendered.Bytes(), true)
+		service := NewLibraryService(st, nil, nil, nil)
+		destination := filepath.Join(filepath.Dir(source), "exports")
+		benchCheck(b, os.Mkdir(destination, 0o700))
+		plan, err := service.PlanExport(b.Context(), ids, destination, core.ExportOptions{Format: core.ExportJPEG, Side: 4096, Quality: 90, Frame: -1})
+		benchCheck(b, err)
+		runner := fileops.ExportRunner{Store: st, Render: render}
+		b.StartTimer()
+		start := time.Now()
+		benchCheck(b, runner.Run(b.Context(), plan[0].Batch))
+		running += time.Since(start)
+		b.StopTimer()
+		rows, err := st.ExportJobs(b.Context(), plan[0].Batch)
+		benchCheck(b, err)
+		for _, row := range rows {
+			if row.State != core.ExportDone {
+				b.Fatalf("export failed: %s", row.Error)
+			}
+		}
+		benchCheck(b, service.ServiceShutdown())
+		b.StartTimer()
+	}
+	reportBatchPhase(b, "convert-and-publish", running)
 }
 
 // benchmarkCompressionBatch measures planning, analysis and publication of

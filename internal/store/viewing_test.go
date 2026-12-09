@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -286,5 +287,49 @@ func TestANewExportPlanReplacesUnrunOnesAndKeepsOnlyRecentOutcomes(t *testing.T)
 	check(t, st.r.QueryRowContext(ctx, "SELECT count(*) FROM export_batches").Scan(&batches))
 	if batches != 2 {
 		t.Fatalf("%d batches remain, want the settled and the current one", batches)
+	}
+}
+
+func TestCancellingAnExportSettlesOnlyTheRowsItNeverBegan(t *testing.T) {
+	st, ids := viewingFixture(t)
+	ctx := t.Context()
+	jobs := make([]core.ExportJob, 8)
+	for i := range jobs {
+		jobs[i] = core.ExportJob{AssetID: ids[0], From: `C:\Photos\a.jpg`, To: fmt.Sprintf(`D:\Out\%d.jpg`, i), Options: core.ExportOptions{Format: core.ExportOriginal}}
+	}
+	other, err := st.SaveExportPlan(ctx, jobs[:1])
+	check(t, err)
+	untouched, err := st.ExportJobs(ctx, other)
+	check(t, err)
+	check(t, st.SetExportJob(ctx, untouched[0].ID, core.ExportFailed, "elsewhere", "", ""))
+	batch, err := st.SaveExportPlan(ctx, jobs)
+	check(t, err)
+	rows, err := st.ExportJobs(ctx, batch)
+	check(t, err)
+	// Row 1 was handed to a worker but never begun. Rows 2 to 4 settled while
+	// row 1 waited, and row 5 still owes recovery its copy. Nothing after row
+	// 5 was read.
+	check(t, st.SetExportJob(ctx, rows[0].ID, core.ExportDone, "", "", "digest"))
+	check(t, st.SetExportJob(ctx, rows[2].ID, core.ExportFailed, "taken", "", ""))
+	check(t, st.SetExportJob(ctx, rows[3].ID, core.ExportCancelled, "", "", ""))
+	check(t, st.SetExportJob(ctx, rows[4].ID, core.ExportDone, "", "", "digest"))
+	check(t, st.SetExportJob(ctx, rows[5].ID, core.ExportWriting, "", `D:\Out\.lumen-export-1`, ""))
+	check(t, st.CancelRemainingExports(ctx, batch, []int64{rows[1].ID}, rows[5].ID))
+	rows, err = st.ExportJobs(ctx, batch)
+	check(t, err)
+	want := []core.ExportState{core.ExportDone, core.ExportCancelled, core.ExportFailed, core.ExportCancelled,
+		core.ExportDone, core.ExportWriting, core.ExportCancelled, core.ExportCancelled}
+	for i, row := range rows {
+		if row.State != want[i] {
+			t.Errorf("row %d = %s, want %s", i, row.State, want[i])
+		}
+	}
+	if rows[2].Error != "taken" || rows[5].Temp == "" {
+		t.Fatalf("an outcome the run recorded was replaced: %+v", rows)
+	}
+	untouched, err = st.ExportJobs(ctx, other)
+	check(t, err)
+	if untouched[0].State != core.ExportFailed || untouched[0].Error != "elsewhere" {
+		t.Fatalf("another batch was cancelled: %+v", untouched)
 	}
 }

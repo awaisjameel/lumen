@@ -232,8 +232,17 @@ counts, sizes and seek rules.
 **Copy planning.** Export and compression read visible assets, their ordered
 source copies and blocked destination folders together in bounded SQLite pages.
 Each page releases its read transaction before checking paths and reserving
-names. The existing runners revalidate visibility and source files before
-publishing output in journal order.
+names. The runners revalidate visibility and source files before publishing
+each output, and compression publishes in journal order.
+
+**Export.** A run publishes several files at once when none of the drives it
+reads from or writes to seeks. `core.SeekPenalty` asks each drive once, and
+the scanner's hash readers use the same check. A run takes up to eight files
+within the indexing CPU budget. Converted copies are also limited by what a
+quarter of the PC's memory allows at the chosen size. A spinning disk, or a
+drive that does not answer, keeps the run to one file at a time. Each file
+keeps its own checkpoints, so files settle in any order. A cancelled run
+cancels the files it never began and keeps the outcomes it recorded.
 
 **Compression analysis.** A run's CPU threads are shared between files
 analysed at once and each file's encoder. The JPEG tools and the PNG verifier

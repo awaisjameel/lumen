@@ -53,7 +53,13 @@ func TestFilePreviewsCannotReplaceJournalRowsWhileAnExportRuns(t *testing.T) {
 	}
 	current, err := s.ExportJobs(t.Context(), jobs[0].Batch)
 	check(t, err)
-	if len(current) != 2 || current[1].State != core.ExportPlanned {
+	// The run may have begun either row or both: neither has settled.
+	for _, job := range current {
+		if job.State != core.ExportPlanned && job.State != core.ExportWriting {
+			t.Errorf("a row settled while its export ran: %+v", job)
+		}
+	}
+	if len(current) != 2 {
 		t.Fatalf("active journal was pruned: %+v", current)
 	}
 	s.CancelExport(jobs[0].Batch)
