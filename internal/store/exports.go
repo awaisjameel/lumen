@@ -129,12 +129,17 @@ func (s *Store) InterruptedExports(ctx context.Context, batch int64) iter.Seq2[c
 	})
 }
 
-// CancelRemainingExports settles the rest of a batch without touching earlier
-// outcomes or rows that still own a copy requiring recovery.
-func (s *Store) CancelRemainingExports(ctx context.Context, batch, from int64) error {
-	_, err := s.w.ExecContext(ctx, `UPDATE export_jobs SET state = ?, error = '', temp = '', digest = ''
-		WHERE batch = ? AND id >= ? AND state IN (?, ?, ?)`,
-		core.ExportCancelled, batch, from, core.ExportPlanned, core.ExportFailed, core.ExportCancelled)
+// CancelRemainingExports settles the rest of a batch: the rows a run read but
+// never began, and those after the last it read. Outcomes the run recorded
+// and rows that still own a copy requiring recovery are left as they are.
+func (s *Store) CancelRemainingExports(ctx context.Context, batch int64, unstarted []int64, after int64) error {
+	list, err := json.Marshal(unstarted)
+	if err != nil {
+		return err
+	}
+	_, err = s.w.ExecContext(ctx, `UPDATE export_jobs SET state = ?, error = '', temp = '', digest = ''
+		WHERE batch = ? AND (id > ? OR id IN (SELECT value FROM json_each(?))) AND state IN (?, ?, ?)`,
+		core.ExportCancelled, batch, after, string(list), core.ExportPlanned, core.ExportFailed, core.ExportCancelled)
 	return err
 }
 

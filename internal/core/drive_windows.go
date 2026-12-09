@@ -1,28 +1,53 @@
 //go:build windows
 
-package scanner
+package core
 
 import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
 )
 
-// driveSeekPenalty probes the volume holding the resolved scan root, including
-// volumes mounted in folders. Remote volumes are left to the existing default.
-func driveSeekPenalty(ctx context.Context, root string) (bool, error) {
+// Drive is where the volume holding path is mounted, which may be a folder.
+func Drive(path string) (string, error) {
+	mount, err := driveMount(path)
+	if err != nil {
+		return "", err
+	}
+	return windows.UTF16ToString(mount), nil
+}
+
+func driveMount(path string) ([]uint16, error) {
+	p, err := windows.UTF16FromString(path)
+	if err != nil {
+		return nil, err
+	}
+	// An absolute path's mount point is a prefix of it, with a separator
+	// after; a relative path resolves first, to any length Windows allows.
+	size := len(p) + 1
+	if !filepath.IsAbs(path) {
+		size = 32768
+	}
+	mount := make([]uint16, size)
+	if err := windows.GetVolumePathName(&p[0], &mount[0], uint32(len(mount))); err != nil {
+		return nil, err
+	}
+	return mount, nil
+}
+
+// SeekPenalty reports whether the volume holding path, including one mounted
+// in a folder, seeks between files: a spinning disk. Remote volumes and
+// drives that do not say are an error, for the caller's own default.
+func SeekPenalty(ctx context.Context, path string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	path, err := windows.UTF16PtrFromString(root)
+	mount, err := driveMount(path)
 	if err != nil {
-		return false, err
-	}
-	mount := make([]uint16, 32768)
-	if err := windows.GetVolumePathName(path, &mount[0], uint32(len(mount))); err != nil {
 		return false, err
 	}
 	kind := windows.GetDriveType(&mount[0])

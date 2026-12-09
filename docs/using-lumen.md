@@ -250,7 +250,8 @@ From selected media, open **File tools**. Preview a rename or move before
 applying it. Journalled moves recover after interruption and can be undone;
 name collisions receive a numbered name instead of overwriting another file.
 An export writes originals or converted JPEG/PNG copies to a chosen folder,
-reporting each outcome. Display rotation does not edit the original.
+reporting each outcome. Between solid-state drives it copies several files at
+once. Display rotation does not edit the original.
 
 For a whole-library move, open **Settings → Files and organisation → Organise
 files on disk…**. Try this folder scheme in the preview:

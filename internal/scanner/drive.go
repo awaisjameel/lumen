@@ -15,7 +15,7 @@ func (s *Scanner) hashWorkers(ctx context.Context, root string) int {
 	}
 	probe := s.seekPenalty
 	if probe == nil {
-		probe = driveSeekPenalty
+		probe = core.SeekPenalty
 	}
 	seeks, err := probe(ctx, root)
 	if err != nil {
@@ -38,6 +38,5 @@ func (s *Scanner) hashWorkers(ctx context.Context, root string) int {
 		}
 		threads = n
 	}
-	// Eight readers improved cold NVMe scans; higher counts varied under contention.
-	return min(8, max(1, threads), core.MaxCPUThreads())
+	return core.DriveWorkers(threads)
 }
