@@ -44,7 +44,7 @@ type FrameEmbedding struct {
 // The user's own tag edits are never touched: an AI tag the user removed
 // stays removed.
 func (s *Store) SaveEmbeddings(ctx context.Context, model, version string, rs []EmbedResult) error {
-	return s.SaveEmbeddingVersions(ctx, model, StageVersion{Photo: version, Video: version}, rs)
+	return s.SaveEmbeddingVersions(ctx, model, oneVersion(version), rs)
 }
 
 // SaveEmbeddingVersions saves embeddings at their media-kind-specific stage versions.
@@ -77,13 +77,9 @@ func (s *Store) SaveEmbeddingVersions(ctx context.Context, model string, version
 			return err
 		}
 		defer tags.close()
-		job, err := prepareVersionedJobUpdate(ctx, tx, version)
-		if err != nil {
-			return err
-		}
-		defer job.Close()
 		// OCR still reconciles every saved asset, including those with unchanged tags.
 		var tagged []int64
+		outcomes := make([]jobOutcome, 0, len(rs))
 		for _, r := range rs {
 			if r.Err == "" && !r.Skipped {
 				if _, err := emb.ExecContext(ctx, r.AssetID, model, r.Scale, int8Bytes(r.Vec)); err != nil {
@@ -102,11 +98,12 @@ func (s *Store) SaveEmbeddingVersions(ctx context.Context, model string, version
 				}
 				tagged = append(tagged, r.AssetID)
 			}
-			if err := execJob(ctx, job, r.AssetID, core.StageEmbedding, version.Photo, jobStatus(r.Err, r.Skipped), r.Err, now); err != nil {
-				return err
-			}
+			outcomes = append(outcomes, jobOutcome{r.AssetID, r.Err, r.Skipped})
 		}
-		// After the jobs are closed, so a new OCR job is not held back by one.
+		// Close the jobs before queueing OCR, so a new OCR job is not held back by one.
+		if err := closeJobs(ctx, tx, core.StageEmbedding, version, now, outcomes); err != nil {
+			return err
+		}
 		return queueOCR(ctx, tx, tagged)
 	})
 }
