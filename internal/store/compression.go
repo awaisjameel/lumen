@@ -44,9 +44,18 @@ func (s *Store) CompressionJobs(ctx context.Context, run int64) ([]core.Compress
 	return queryAll(ctx, s.r, readCompressionJob, "SELECT "+compressionColumns+" FROM compression_jobs j WHERE j.run_id = ? ORDER BY j.id", run)
 }
 
+// compressionAnalysable is a candidate that can be prepared or retried.
+const compressionAnalysable = "j.state IN ('planned', 'failed', 'cancelled')"
+
 // CompressionAnalysisJobs reads only candidates that can be prepared or retried.
 func (s *Store) CompressionAnalysisJobs(ctx context.Context, run int64) iter.Seq2[core.CompressionJob, error] {
-	return s.compressionWork(ctx, run, "j.state IN ('planned', 'failed', 'cancelled')")
+	return s.compressionWork(ctx, run, compressionAnalysable)
+}
+
+// CompressionAnalysisCount is how many rows CompressionAnalysisJobs would read.
+func (s *Store) CompressionAnalysisCount(ctx context.Context, run int64) (n int, err error) {
+	err = s.r.QueryRowContext(ctx, "SELECT count(*) FROM compression_jobs j WHERE j.run_id = ? AND "+compressionAnalysable, run).Scan(&n)
+	return n, err
 }
 
 // CompressionCancellableJobs excludes settled outputs and in-doubt publications.

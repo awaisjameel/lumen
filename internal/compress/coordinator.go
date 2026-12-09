@@ -14,6 +14,7 @@ import (
 
 	"lumen/internal/core"
 	"lumen/internal/fileops"
+	"lumen/internal/parallel"
 	"lumen/internal/store"
 )
 
@@ -28,6 +29,8 @@ type Coordinator struct {
 	Acquire func(context.Context, int) (context.Context, func(), int, error)
 	// Admit takes the existing file-operation owner briefly for publication.
 	Admit func(context.Context) (context.Context, func(), error)
+
+	space fileops.SpaceReserve // the candidates being written under Root
 }
 
 // Plan resolves exactly the requested copies; absent paths choose one readable copy.
@@ -95,24 +98,44 @@ func (c *Coordinator) Plan(ctx context.Context, inputs []core.CompressionInput, 
 	return c.Store.SaveCompressionPlan(ctx, options, jobs)
 }
 
-// Analyse prepares candidates one file at a time. It never commits a result.
+// Analyse prepares candidates, several files at once when the run's threads
+// allow (see analysisShare). Each file keeps its own checkpoints, so files
+// finish in any order. It never commits a result.
 func (c *Coordinator) Analyse(ctx context.Context, runID int64) error {
 	run, err := c.Store.CompressionRun(ctx, runID)
 	if err != nil {
 		return err
 	}
-	for job, err := range c.Store.CompressionAnalysisJobs(ctx, runID) {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := c.analyseOne(ctx, job, run.Options); err != nil {
-			return err
-		}
+	pending, err := c.Store.CompressionAnalysisCount(ctx, runID)
+	if err != nil {
+		return err
+	}
+	options := run.Options
+	workers, threads := analysisShare(options.Threads, pending, core.PhysicalMemory())
+	options.Threads = threads
+	err = parallel.Each(ctx, c.Store.CompressionAnalysisJobs(ctx, runID), workers, func(ctx context.Context, j core.CompressionJob) error {
+		return c.analyseOne(ctx, j, options)
+	})
+	if err != nil {
+		return err
 	}
 	return c.Store.FinishCompressionAnalysis(ctx, runID)
+}
+
+// analysisMemory bounds what analysing one file may need at once: the source
+// and a candidate read whole to verify them, each decoded at up to maxPixels
+// of 16-bit RGBA, and an encoder working on an image as large.
+const analysisMemory = 2*maxInputBytes + 3*maxPixels*8
+
+// analysisShare divides a run's threads between files analysed at once and
+// each file's encoder. Whole files use threads best, since the JPEG tools and
+// the PNG verifier run on one, so a run takes a file per thread. It stops at
+// the files left, giving each one more threads instead, and at what a quarter
+// of the PC's memory allows the largest inputs. One file at a time is the
+// least, as the default single thread has always been.
+func analysisShare(threads, pending int, memory uint64) (workers, perFile int) {
+	workers = max(min(threads, pending, int(min(memory/4/analysisMemory, uint64(threads)))), 1)
+	return workers, max(threads/workers, 1)
 }
 
 func (c *Coordinator) analyseOne(ctx context.Context, j core.CompressionJob, options core.CompressionOptions) error {
@@ -195,9 +218,12 @@ func (c *Coordinator) encodeOne(ctx context.Context, j *core.CompressionJob, opt
 	if err := os.MkdirAll(c.Root, 0o750); err != nil {
 		return err
 	}
-	if err := fileops.CopySpace(ctx, c.Root, j.Size*8); err != nil {
+	// The snapshot, candidates and checks are written before the file ends.
+	unreserve, err := c.space.Reserve(ctx, c.Root, j.Size*8)
+	if err != nil {
 		return err
 	}
+	defer unreserve()
 	dir, err := os.MkdirTemp(c.Root, fmt.Sprintf("run-%d-job-%d-", j.RunID, j.ID))
 	if err != nil {
 		return err

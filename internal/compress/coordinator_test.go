@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -378,5 +380,135 @@ func TestRunsOlderThanHistoryReachesAreRemovedWithTheirCandidates(t *testing.T) 
 	}
 	if _, err := c.Store.CompressionRun(t.Context(), old); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("an unreachable run was kept: %v", err)
+	}
+}
+
+func TestAnalysisSharesARunsThreadsBetweenFilesAndTheirEncoders(t *testing.T) {
+	const gib = 1 << 30
+	for _, tc := range []struct {
+		threads, pending int
+		memory           uint64
+		workers, perFile int
+	}{
+		{1, 100, 32 * gib, 1, 1},
+		{8, 100, 32 * gib, 8, 1},
+		{8, 3, 32 * gib, 3, 2},
+		{8, 1, 32 * gib, 1, 8},
+		{8, 0, 32 * gib, 1, 8},
+		{8, 100, 8 * gib, 2, 4},
+		{8, 100, 2 * gib, 1, 8},
+		{8, 100, 0, 1, 8},
+	} {
+		workers, perFile := analysisShare(tc.threads, tc.pending, tc.memory)
+		if workers != tc.workers || perFile != tc.perFile {
+			t.Errorf("%d threads, %d files, %d GiB: %d files of %d threads, want %d of %d",
+				tc.threads, tc.pending, tc.memory/gib, workers, perFile, tc.workers, tc.perFile)
+		}
+	}
+}
+
+// batchFixture plans files PNG sources in one folder. They are never
+// encoded: the tests stop each file at its turn for the CPU budget.
+func batchFixture(t *testing.T, files, threads int) (c *Coordinator, runID int64) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(t.TempDir(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	source, err := st.AddSource(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := make([]store.IngestItem, files)
+	inputs := make([]core.CompressionInput, files)
+	for i := range files {
+		path := filepath.Join(dir, fmt.Sprintf("%d.png", i))
+		if err := os.WriteFile(path, []byte("source"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		items[i] = store.IngestItem{SourceID: source.ID, Path: path, Hash: []byte(path), Size: 6, Kind: core.KindPhoto, Ext: ".png", TakenAt: time.Now().Unix(), DateFrom: core.DateFromFile}
+		inputs[i].AssetID = int64(i + 1)
+	}
+	if _, err := st.Ingest(t.Context(), items); err != nil {
+		t.Fatal(err)
+	}
+	c = &Coordinator{Store: st, Root: filepath.Join(t.TempDir(), "candidates")}
+	options := core.DefaultCompressionOptions()
+	options.Threads = threads
+	if runID, err = c.Plan(t.Context(), inputs, "", options); err != nil {
+		t.Fatal(err)
+	}
+	return c, runID
+}
+
+// errTurn stops a file at its turn, after the test has seen it ask.
+var errTurn = errors.New("the test ended this file's turn")
+
+// The JPEG tools and the PNG verifier use one thread each, so a run given
+// several analyses several files at once instead of one file with them all.
+func TestAnalysisWorksOnSeveralFilesAtOnceWithinTheRunsThreads(t *testing.T) {
+	if workers, _ := analysisShare(2, 3, core.PhysicalMemory()); workers < 2 {
+		t.Skip("this PC's memory allows one file at a time")
+	}
+	for _, tc := range []struct{ files, threads, together, perFile int }{
+		{3, 2, 2, 1},
+		{1, 2, 1, 2},
+		{3, 1, 1, 1},
+	} {
+		t.Run(fmt.Sprintf("%d files, %d threads", tc.files, tc.threads), func(t *testing.T) {
+			c, run := batchFixture(t, tc.files, tc.threads)
+			var mu sync.Mutex
+			waiting, most := 0, 0
+			var granted []int
+			all := make(chan struct{})
+			var arrived sync.Once
+			c.Acquire = func(ctx context.Context, threads int) (context.Context, func(), int, error) {
+				mu.Lock()
+				waiting++
+				most = max(most, waiting)
+				granted = append(granted, threads)
+				if waiting == tc.together {
+					arrived.Do(func() { close(all) })
+				}
+				mu.Unlock()
+				select { // the turn ends once the expected files are all waiting, or never come
+				case <-all:
+				case <-time.After(300 * time.Millisecond):
+				}
+				mu.Lock()
+				waiting--
+				mu.Unlock()
+				return ctx, nil, 0, errTurn
+			}
+			if err := c.Analyse(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			if most != tc.together {
+				t.Errorf("%d files waited together, want %d", most, tc.together)
+			}
+			if len(granted) != tc.files {
+				t.Fatalf("%d files asked for threads, want %d", len(granted), tc.files)
+			}
+			for _, n := range granted {
+				if n != tc.perFile {
+					t.Errorf("a file asked for %d threads, want %d", n, tc.perFile)
+				}
+			}
+			jobs, err := c.Store.CompressionJobs(t.Context(), run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, j := range jobs {
+				if j.State != core.CompressionFailed || j.Temp != "" {
+					t.Errorf("a file whose turn failed was left %s with %q", j.State, j.Temp)
+				}
+			}
+		})
 	}
 }

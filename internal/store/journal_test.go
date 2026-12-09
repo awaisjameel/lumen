@@ -202,6 +202,11 @@ func TestCompressionAnalysisKeepsReviewedRowsAcrossPages(t *testing.T) {
 	jobs[0].State = core.CompressionReady
 	run, err := st.SaveCompressionPlan(ctx, core.DefaultCompressionOptions(), jobs)
 	check(t, err)
+	pending, err := st.CompressionAnalysisCount(ctx, run)
+	check(t, err)
+	if pending != len(jobs)-1 {
+		t.Fatalf("counted %d rows to analyse, want %d", pending, len(jobs)-1)
+	}
 	seen := 0
 	for job, err := range st.CompressionAnalysisJobs(ctx, run) {
 		check(t, err)
@@ -211,6 +216,11 @@ func TestCompressionAnalysisKeepsReviewedRowsAcrossPages(t *testing.T) {
 		seen++
 		job.State = core.CompressionSkipped
 		check(t, st.SetCompressionJob(ctx, job))
+	}
+	pending, err = st.CompressionAnalysisCount(ctx, run)
+	check(t, err)
+	if pending != 0 {
+		t.Fatalf("%d rows left to analyse after every row was settled", pending)
 	}
 	check(t, st.FinishCompressionAnalysis(ctx, run))
 	summary, err := st.CompressionRun(ctx, run)

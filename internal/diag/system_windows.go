@@ -9,9 +9,9 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
-)
 
-var procGlobalMemoryStatusEx = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
+	"lumen/internal/core"
+)
 
 // Version is Lumen.exe's own version, as Explorer shows it: the version
 // resource's ProductVersion, which the build sets from build/config.yml's
@@ -59,19 +59,6 @@ func windowsVersion() string {
 	return fmt.Sprintf("%d.%d.%d", v.MajorVersion, v.MinorVersion, v.BuildNumber)
 }
 
-// memoryStatusEx is Windows' MEMORYSTATUSEX.
-type memoryStatusEx struct {
-	length               uint32
-	memoryLoad           uint32
-	totalPhys            uint64
-	availPhys            uint64
-	totalPageFile        uint64
-	availPageFile        uint64
-	totalVirtual         uint64
-	availVirtual         uint64
-	availExtendedVirtual uint64
-}
-
 // System describes this PC. A part that can't be read is left empty.
 func System() PC {
 	pc := PC{Windows: windowsVersion(), Threads: runtime.NumCPU()}
@@ -81,10 +68,7 @@ func System() PC {
 		pc.CPU = strings.TrimSpace(name)
 		_ = k.Close()
 	}
-	m := memoryStatusEx{length: uint32(unsafe.Sizeof(memoryStatusEx{}))}
-	if ok, _, _ := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&m))); ok != 0 {
-		pc.MemoryBytes = m.totalPhys
-	}
+	pc.MemoryBytes = core.PhysicalMemory()
 	pc.Graphics = graphicsAdapters()
 	return pc
 }

@@ -235,6 +235,15 @@ Each page releases its read transaction before checking paths and reserving
 names. The existing runners revalidate visibility and source files before
 publishing output in journal order.
 
+**Compression analysis.** A run's CPU threads are shared between files
+analysed at once and each file's encoder. The JPEG tools and the PNG verifier
+use one thread, so a run takes a file per thread, up to the files left and
+what a quarter of the PC's memory allows the largest inputs; the default
+single thread analyses one file at a time. Each file still waits its turn
+for the indexer's CPU budget and politeness, keeps its own checkpoints and
+stops alone when a block covers it. Candidates written at once share one
+free-space reservation, so together they keep the margin a single file keeps.
+
 **Visibility.** One rule feeds grids, search, counts, covers, media URLs and the video server, so a blocked item disappears everywhere at once. Blocked media is served only while the PIN-protected Blocked settings are open.
 
 The timeline lays out every day from its count. The grid reads ordinary days
