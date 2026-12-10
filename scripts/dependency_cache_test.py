@@ -1,4 +1,4 @@
-"""Check warm dependency extraction without downloading or changing deps/."""
+"""Check dependency extraction without downloading or changing deps/."""
 
 import os
 import shutil
@@ -24,13 +24,10 @@ class DependencyCacheTests(unittest.TestCase):
             archive.writestr("upstream/bin/library.dll", version)
             archive.writestr("upstream/LICENSE", "licence " + version)
 
-    def unpack(self, fingerprint: str) -> subprocess.CompletedProcess[bytes]:
+    def helper(self, command: str, fingerprint: str = "") -> subprocess.CompletedProcess[bytes]:
+        """Run command in Git Bash with the helpers sourced and the scratch paths set."""
         return subprocess.run(  # noqa: S603 - Only the repository test script and scratch paths are passed to Git Bash.
-            [
-                shutil.which("bash") or "bash",
-                "-c",
-                'source "$CACHE_SCRIPT"; unpack_dependency_zip "$ARCHIVE" "$DESTINATION" upstream "$FINGERPRINT"',
-            ],
+            [shutil.which("bash") or "bash", "-c", 'source "$CACHE_SCRIPT"; ' + command],
             env={
                 **os.environ,
                 "CACHE_SCRIPT": SCRIPT,
@@ -41,6 +38,44 @@ class DependencyCacheTests(unittest.TestCase):
             capture_output=True,
             check=False,
         )
+
+    def unpack(self, fingerprint: str) -> subprocess.CompletedProcess[bytes]:
+        return self.helper('unpack_dependency_zip "$ARCHIVE" "$DESTINATION" upstream "$FINGERPRINT"', fingerprint)
+
+    def test_flat_extraction_takes_only_the_matching_members_without_their_folders(self) -> None:
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            archive.writestr("upstream/bin/first.dll", "first")
+            archive.writestr("upstream/bin/second.dll", "second")
+            archive.writestr("upstream/bin/tool.exe", "tool")
+            archive.writestr("upstream/LICENSE", "licence")
+        self.destination.mkdir()
+        (self.destination / "first.dll").write_bytes(b"stale")
+        done = self.helper("zip_flat \"$ARCHIVE\" \"$DESTINATION\" '*/bin/*.dll' '*/LICENSE'")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in self.destination.iterdir()},
+            {"first.dll": b"first", "second.dll": b"second", "LICENSE": b"licence"},
+        )
+
+    def test_printing_joins_the_matching_members_in_archive_order(self) -> None:
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            archive.writestr("upstream/licenses/LICENSE.b", "second ")
+            archive.writestr("upstream/licenses/LICENSE.a", "first ")
+            archive.writestr("upstream/README", "unwanted")
+        done = self.helper("zip_print \"$ARCHIVE\" '*/licenses/LICENSE.*'")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, b"second first ")
+
+    def test_a_pattern_naming_no_member_fails_instead_of_extracting_nothing(self) -> None:
+        self.archive_with("current")
+        self.destination.mkdir()
+        flat = self.helper("zip_flat \"$ARCHIVE\" \"$DESTINATION\" '*/bin/*.dll' '*/bin/missing.exe'")
+        self.assertNotEqual(flat.returncode, 0)
+        self.assertIn(b"missing.exe", flat.stderr)
+        self.assertEqual(list(self.destination.iterdir()), [])
+        printed = self.helper('zip_print "$ARCHIVE" missing.txt')
+        self.assertNotEqual(printed.returncode, 0)
+        self.assertEqual(printed.stdout, b"")
 
     def test_a_new_pin_replaces_an_existing_library_and_its_notices(self) -> None:
         self.archive_with("old")

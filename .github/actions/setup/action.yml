@@ -66,6 +66,12 @@ runs:
       with:
         python-version: "3.15.1"
 
+    # Archives are extracted with 7-Zip (scripts/dependency-cache.sh), which
+    # the runner image has but does not put on PATH.
+    - name: Put 7-Zip on PATH
+      shell: bash
+      run: echo 'C:\Program Files\7-Zip' >>"$GITHUB_PATH" # zizmor: ignore[github-env] a constant path, and no attacker-triggered workflow uses this action
+
     # The clang cgo, LibRaw and OxiPNG are built with, pinned with its hash.
     - id: llvm
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -80,7 +86,8 @@ runs:
         curl -fL --retry 3 -o "$tmp/llvm-mingw.zip" \
           https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-x86_64.zip
         echo "fd5462b7f5d93b2ff981fcd3f9c7e427e47f3203c64ea91c27bcc444eebd74cd *$tmp/llvm-mingw.zip" | sha256sum -c
-        unzip -q "$tmp/llvm-mingw.zip" -d "$tmp"
+        source scripts/dependency-cache.sh
+        zip_tree "$tmp/llvm-mingw.zip" "$tmp"
         mv "$tmp/llvm-mingw-20261020-ucrt-x86_64" "$tmp/llvm-mingw"
         rm "$tmp/llvm-mingw.zip"
     - if: steps.llvm.outputs.cache-hit != 'true'
@@ -98,7 +105,6 @@ runs:
       shell: bash
       run: | # zizmor: ignore[github-env] constant values, and no attacker-triggered workflow uses this action
         cygpath -w "$(cygpath -u "$RUNNER_TEMP")/llvm-mingw/bin" >>"$GITHUB_PATH"
-        echo 'C:\Program Files\7-Zip' >>"$GITHUB_PATH"
         { echo CGO_ENABLED=1; echo CC=clang; echo CXX=clang++; } >>"$GITHUB_ENV"
 
     # One cache per job purpose. A run restores the newest for its go.sum, or
