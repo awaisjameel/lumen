@@ -130,11 +130,10 @@ func (ix *Indexer) processVideos(ctx context.Context, items []store.JobItem, sam
 			return nil, storeError{fmt.Errorf("find unfinished video faces: %w", err)}
 		}
 	}
-	var enc *ai.ImageEncoder
-	var faces *ai.Faces
+	var batch *modelBatch // nil when the videos are not embedded
+	var findingFaces bool
 	var embedErr, faceErr error
-	// Registered before acquire's defers, so failed models are released
-	// only after this batch has stopped using them.
+	// A failed model is released once this batch has stopped using it.
 	defer func() {
 		finishVideoStage(ctx, core.StageEmbedding, &ix.videoEmbedRetry, ix.encoder, len(embed) > 0, embedErr)
 		finishVideoStage(ctx, core.StageFaces, &ix.videoFaceRetry, ix.faces, len(face) > 0, faceErr)
@@ -142,24 +141,23 @@ func (ix *Indexer) processVideos(ctx context.Context, items []store.JobItem, sam
 	if ix.search != nil && len(embed) > 0 {
 		embedErr = ix.search.Wait(ctx)
 		if embedErr == nil {
-			var done func()
-			enc, done, embedErr = ix.encoder.acquire(ctx)
-			defer done()
+			embedErr = ix.encoder.ready(ctx)
+		}
+		if embedErr == nil {
+			batch = ix.imageBatch()
 		}
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if ix.people != nil && len(face) > 0 {
-		var done func()
-		faces, done, faceErr = ix.faces.acquire(ctx)
-		defer done()
+		faceErr = ix.faces.ready(ctx)
+		findingFaces = faceErr == nil
 	}
 	var rs videoResults
-	batch := &modelBatch{enc: enc, cpu: ix.cpu}
 	var videos []*videoEmbedding
 	generation := uint64(0)
-	if enc != nil {
+	if batch != nil {
 		generation = ix.search.LabelsGeneration()
 	}
 	for _, j := range items {
@@ -168,17 +166,24 @@ func (ix *Indexer) processVideos(ctx context.Context, items []store.JobItem, sam
 		}
 		var v *videoEmbedding
 		var r *store.FaceResult
-		if enc != nil && embed[j.AssetID] {
+		if batch != nil && batch.err == nil && embed[j.AssetID] {
 			v = &videoEmbedding{r: &store.EmbedResult{AssetID: j.AssetID, LabelsGeneration: generation}, tags: ix.search.Tags, mean: make([]float32, ix.search.Model().Dim)}
 			videos = append(videos, v)
 		}
-		if faces != nil && face[j.AssetID] {
+		if findingFaces && faceErr == nil && face[j.AssetID] {
 			r = &store.FaceResult{AssetID: j.AssetID}
 		}
 		if v == nil && r == nil {
 			continue
 		}
-		faceErr = ix.analyseVideo(ctx, j, sample, batch, v, faces, r, faceErr)
+		if err := ix.analyseVideo(ctx, j, sample, batch, v, r); err != nil {
+			faceErr = err
+		}
+		if v != nil {
+			// The video's CPU threads are free again, so the model may run
+			// (see modelBatch); a failure stays in batch.err.
+			_ = batch.run(ctx)
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -186,7 +191,7 @@ func (ix *Indexer) processVideos(ctx context.Context, items []store.JobItem, sam
 			rs.faces = append(rs.faces, *r)
 		}
 	}
-	if enc != nil {
+	if batch != nil {
 		if err := batch.flush(ctx); err != nil {
 			embedErr = err
 		}
@@ -204,13 +209,15 @@ func (ix *Indexer) processVideos(ctx context.Context, items []store.JobItem, sam
 	ix.setAIState(func() {
 		if embedErr != nil {
 			ix.aiError = embedErr.Error()
-		} else if enc != nil {
+		} else if batch != nil {
 			ix.aiError = ""
-			ix.aiDevice = enc.Device()
+			if batch.device != "" {
+				ix.aiDevice = batch.device
+			}
 		}
 		if faceErr != nil {
 			ix.facesError = faceErr.Error()
-		} else if faces != nil {
+		} else if findingFaces {
 			ix.facesError = ""
 		}
 	})
@@ -220,8 +227,26 @@ func (ix *Indexer) processVideos(ctx context.Context, items []store.JobItem, sam
 	return []videoResults{rs}, errors.Join(embedErr, faceErr)
 }
 
-func (ix *Indexer) analyseVideo(ctx context.Context, j store.JobItem, sample frameSampler, batch *modelBatch, v *videoEmbedding, faces *ai.Faces, r *store.FaceResult, faceErr error) error {
-	ctx, release, err := ix.cpu.acquire(ctx, videoThreads(batch.enc, v != nil, r != nil))
+// analyseVideo samples one video's frames once for both of its stages: it
+// queues them in batch for the image model, which runs after it returns, and
+// finds their faces as they are decoded. The face models are this video's
+// for as long as it is decoded, so a photo batch waits for at most one video;
+// their turn is taken before the CPU threads, as modelBatch does. It returns
+// the face models' failure, which stops faces for the rest of the batch.
+func (ix *Indexer) analyseVideo(ctx context.Context, j store.JobItem, sample frameSampler, batch *modelBatch, v *videoEmbedding, r *store.FaceResult) (faceErr error) {
+	var faces *ai.Faces
+	if r != nil {
+		var done func()
+		faces, done, faceErr = ix.faces.acquire(ctx)
+		defer done()
+		if faceErr != nil {
+			if v == nil || ctx.Err() != nil {
+				return faceErr
+			}
+			r = nil // the frame vectors are still wanted
+		}
+	}
+	ctx, release, err := ix.cpu.acquire(ctx, videoThreads(r != nil))
 	if err != nil {
 		return faceErr // cancelled: the caller stops
 	}
@@ -285,18 +310,15 @@ func (ix *Indexer) analyseVideo(ctx context.Context, j store.JobItem, sample fra
 }
 
 // videoThreads is the CPU budget analysing one video takes: FFmpeg decodes
-// the next frames while a model reads the last one, the face models (on the
-// CPU whenever the image model has the GPU) or the image model on the CPU.
-// The models run on these threads, taking none of their own (see cpuBudget).
-func videoThreads(enc imageEncoder, embed, faces bool) int {
-	model := 0
+// the next frames while the face models (on the CPU whenever the image model
+// has the GPU) read the last one, on these threads (see cpuBudget). Sampled
+// frames only wait for the image model, which runs between videos and takes
+// its own threads when on the CPU.
+func videoThreads(faces bool) int {
 	if faces {
-		model = faceThreads
+		return media.DecodeThreads + faceThreads
 	}
-	if embed {
-		model = max(model, enc.CPUThreads())
-	}
-	return media.DecodeThreads + model
+	return media.DecodeThreads
 }
 
 func (ix *Indexer) saveVideos(ctx context.Context, batches []videoResults) error {

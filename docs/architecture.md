@@ -56,8 +56,12 @@ spikes/              Phase 0 experiments and later feasibility probes (own Go mo
 
 The scanner reuses each hash worker's buffer for whole files and sampled
 windows. The thumbnail stage reserves a bounded slot before decoding pixels
-for faces and offers them after the thumbnail write succeeds. Photo model
-inputs are prepared before taking the shared image encoder. New SigLIP
+for faces and offers them after the thumbnail write succeeds. Photos and
+video frames share the image encoder one batch run at a time: inputs are
+prepared and frames decoded without holding it, so the two stages' runs take
+turns. The video stage takes the face models for one video at a time, so a
+photo batch waits for at most one video. A model's turn is always taken
+before the CPU threads its work needs. New SigLIP
 bundles describe both towers' input and output names in their manifest,
 so the engine can open the actual session directly. Older bundles discover
 their names from the graph. The OCR stage checks eligible batches in the

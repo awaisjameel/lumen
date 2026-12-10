@@ -448,23 +448,16 @@ func (ix *Indexer) doEmbeddings(ctx context.Context, items []store.JobItem) ([]s
 		return nil, ctx.Err()
 	}
 
-	// Preparing the thumbnail inputs needs no model. Let the video stage
-	// keep using the shared encoder until this batch is ready to run.
-	enc, done, err := ix.encoder.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
+	// The generation is read before any tag is chosen, so a vocabulary that
+	// changes during the runs is caught when the batch is committed.
 	generation := ix.search.LabelsGeneration()
-	for i := range results {
-		results[i].LabelsGeneration = generation
-	}
-	b := &modelBatch{enc: enc, cpu: ix.cpu}
+	b := ix.imageBatch()
 	for i, in := range inputs {
+		r := &results[i]
+		r.LabelsGeneration = generation
 		if in == nil {
 			continue
 		}
-		r := &results[i]
 		if err := b.add(ctx, in, func(v []float32) {
 			if v == nil {
 				r.Err = errNoVector
@@ -479,7 +472,7 @@ func (ix *Indexer) doEmbeddings(ctx context.Context, items []store.JobItem) ([]s
 	if err := b.flush(ctx); err != nil {
 		return nil, err
 	}
-	ix.setAIState(func() { ix.aiDevice = enc.Device() }) // it may have moved to the CPU
+	ix.noteImageDevice(b)
 	return results, nil
 }
 
@@ -489,22 +482,47 @@ const errNoVector = "the image model gave no usable result"
 
 // imageEncoder is the model input contract, also implemented by batch test fakes.
 type imageEncoder interface {
-	BatchSize() int
 	CPUThreads() int // checked at each run: a model that fails on the GPU moves to the CPU
+	Device() ai.Device
 	Encode([][]byte) ([][]float32, error)
 }
 
 // modelBatch gathers image model inputs from any number of files and runs
-// the model whenever a full batch is waiting, handing each vector to the
-// input's owner. At most one batch of inputs is held at a time.
+// the model on them a full batch at a time, handing each vector to the
+// input's owner. A run takes the shared model's turn only while it runs, so a
+// stage preparing inputs (a video's frames, decoding) never keeps another
+// stage's ready batch from the model, and the two stages' runs take turns.
+//
+// A run takes the model's turn before any CPU threads it needs. Call run and
+// flush holding none: work holding threads that waited for the turn, while
+// the turn's holder waited for threads, would wait forever.
 type modelBatch struct {
-	enc    imageEncoder
+	size   int // images per run: the model's fixed batch (ai.Model.Batch)
+	turn   func(context.Context) (imageEncoder, func(), error)
 	cpu    *cpuBudget // where a run on the CPU takes its threads
 	inputs [][]byte
 	owners []func(vec []float32) // vec is nil where the model made no usable one
 	err    error                 // the model failed: the stage can't run
+	device ai.Device             // where the last run ran; empty before one
 }
 
+// imageBatch gathers inputs for the shared image model.
+func (ix *Indexer) imageBatch() *modelBatch {
+	return &modelBatch{size: ix.search.Model().Batch, cpu: ix.cpu, turn: func(ctx context.Context) (imageEncoder, func(), error) {
+		return ix.encoder.acquire(ctx)
+	}}
+}
+
+// noteImageDevice shows where the image model last ran: it may have moved to
+// the CPU.
+func (ix *Indexer) noteImageDevice(b *modelBatch) {
+	if b.device != "" {
+		ix.setAIState(func() { ix.aiDevice = b.device })
+	}
+}
+
+// add queues one input for owner. It never runs the model, so work holding
+// CPU threads may call it.
 func (b *modelBatch) add(ctx context.Context, px []byte, owner func(vec []float32)) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -513,39 +531,65 @@ func (b *modelBatch) add(ctx context.Context, px []byte, owner func(vec []float3
 		return b.err
 	}
 	b.inputs, b.owners = append(b.inputs, px), append(b.owners, owner)
-	if len(b.inputs) < b.enc.BatchSize() {
-		return nil
-	}
-	return b.flush(ctx)
-}
-
-func (b *modelBatch) flush(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if b.err != nil || len(b.inputs) == 0 {
-		return b.err
-	}
-	vecs, err := b.encode(ctx)
-	switch {
-	case ctx.Err() != nil:
-		return ctx.Err() // cancelled waiting for the CPU: the model is fine
-	case err != nil:
-		b.err = fmt.Errorf("embed image batch: %w", err)
-		return b.err
-	}
-	for k, owner := range b.owners {
-		owner(vecs[k])
-	}
-	b.inputs, b.owners = b.inputs[:0], b.owners[:0]
 	return nil
 }
 
-// encode runs the model on the batch. On the CPU the run takes its threads
-// from the budget, unless the work calling it holds some already (see
-// cpuBudget); on the GPU it takes none.
-func (b *modelBatch) encode(ctx context.Context) ([][]float32, error) {
-	if n := b.enc.CPUThreads(); n > 0 {
+// run runs the model on each full batch waiting.
+func (b *modelBatch) run(ctx context.Context) error {
+	for len(b.inputs) >= b.size {
+		if err := b.runFirst(ctx, b.size); err != nil {
+			return err
+		}
+	}
+	return b.err
+}
+
+// flush runs the model on every input waiting, a short batch last.
+func (b *modelBatch) flush(ctx context.Context) error {
+	if err := b.run(ctx); err != nil {
+		return err
+	}
+	if len(b.inputs) == 0 {
+		return ctx.Err()
+	}
+	return b.runFirst(ctx, len(b.inputs))
+}
+
+// runFirst runs the model on the first n inputs waiting.
+func (b *modelBatch) runFirst(ctx context.Context, n int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if b.err != nil {
+		return b.err
+	}
+	vecs, err := b.encode(ctx, b.inputs[:n])
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err() // cancelled waiting for the model or the CPU: the model is fine
+	case err != nil:
+		b.err = err
+		return err
+	}
+	for k, owner := range b.owners[:n] {
+		owner(vecs[k])
+	}
+	b.inputs = slices.Delete(b.inputs, 0, n)
+	b.owners = slices.Delete(b.owners, 0, n)
+	return nil
+}
+
+// encode runs the model once, in its turn. On the CPU the run takes its
+// threads from the budget, unless the work calling it holds some already (see
+// cpuBudget); on the GPU it takes none. A model that won't load fails as
+// itself; a failed run is the batch's.
+func (b *modelBatch) encode(ctx context.Context, inputs [][]byte) ([][]float32, error) {
+	enc, done, err := b.turn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if n := enc.CPUThreads(); n > 0 {
 		_, release, err := b.cpu.acquire(ctx, n)
 		if err != nil {
 			return nil, err
@@ -553,7 +597,12 @@ func (b *modelBatch) encode(ctx context.Context) ([][]float32, error) {
 		defer release()
 	}
 	defer trace.StartRegion(ctx, "index.encode_image_batch").End()
-	return b.enc.Encode(b.inputs)
+	vecs, err := enc.Encode(inputs)
+	b.device = enc.Device()
+	if err != nil {
+		return nil, fmt.Errorf("embed image batch: %w", err)
+	}
+	return vecs, nil
 }
 
 // videoEmbedding collects one video's frame vectors as the model makes them.

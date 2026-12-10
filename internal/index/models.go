@@ -66,6 +66,14 @@ func (m *model[T]) acquire(ctx context.Context) (value T, release func(), err er
 	}, nil
 }
 
+// ready loads the model, if it isn't loaded, and gives the turn straight
+// back: work that is wasted without the model checks first that it loads.
+func (m *model[T]) ready(ctx context.Context) error {
+	_, done, err := m.acquire(ctx)
+	done()
+	return err
+}
+
 // get returns the model, loading it if needed.
 func (m *model[T]) get() (T, error) {
 	m.mu.Lock()

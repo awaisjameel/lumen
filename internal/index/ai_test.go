@@ -169,19 +169,23 @@ func TestVideoAIUsesOnePassAndRetriesOnlyTheFailedStage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.Ingest(ctx, []store.IngestItem{{SourceID: src.ID, Path: `C:\Videos\clip.mp4`, Size: 1, Hash: []byte("clip"), Kind: core.KindVideo, Ext: ".mp4", TakenAt: 100}}); err != nil {
+			if _, err := st.Ingest(ctx, []store.IngestItem{
+				{SourceID: src.ID, Path: `C:\Videos\clip.mp4`, Size: 1, Hash: []byte("clip"), Kind: core.KindVideo, Ext: ".mp4", TakenAt: 100},
+				{SourceID: src.ID, Path: `C:\Videos\next.mp4`, Size: 1, Hash: []byte("next"), Kind: core.KindVideo, Ext: ".mp4", TakenAt: 200},
+			}); err != nil {
 				t.Fatal(err)
 			}
-			jobs, err := st.PendingJobs(ctx, core.StageMetadata, nil, 1)
-			if err != nil || len(jobs) != 1 {
+			jobs, err := st.PendingJobs(ctx, core.StageMetadata, nil, 2)
+			if err != nil || len(jobs) != 2 {
 				t.Fatalf("metadata = %v, %v", jobs, err)
 			}
-			id := jobs[0].AssetID
-			if err := st.SaveMetadata(ctx, "m", []store.MetadataResult{{AssetID: id, Duration: 10000, Orientation: 1}}); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.SaveThumbnails(ctx, "t", []store.ThumbResult{{AssetID: id}}); err != nil {
-				t.Fatal(err)
+			for _, j := range jobs {
+				if err := st.SaveMetadata(ctx, "m", []store.MetadataResult{{AssetID: j.AssetID, Duration: 10000, Orientation: 1}}); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SaveThumbnails(ctx, "t", []store.ThumbResult{{AssetID: j.AssetID}}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			engine := search.NewEngine(st, m)
 			engine.Start(ctx)
@@ -194,11 +198,31 @@ func TestVideoAIUsesOnePassAndRetriesOnlyTheFailedStage(t *testing.T) {
 				ix.faces.open = func() (*ai.Faces, error) { return nil, errors.New("face model unavailable") }
 			}
 			passes := 0
+			findingFaces := !failFaces
+			sampled := false // a video of this batch was decoded
 			sample := func(ctx context.Context, _ string, _, side int, consume func(media.Frame) error) error {
 				passes++
 				if side != faceSide {
 					t.Fatalf("sample side = %d", side)
 				}
+				// The photo stages' batches wait for at most one video: the
+				// image model is never held while frames are decoded, and the
+				// face models are taken afresh for each video.
+				select {
+				case ix.encoder.use <- struct{}{}:
+					<-ix.encoder.use
+				default:
+					t.Error("the image model is held while frames are decoded")
+				}
+				// Releasing and taking the models marks them used again.
+				ix.faces.mu.Lock()
+				retaken := !ix.faces.used.IsZero()
+				ix.faces.used = time.Time{}
+				ix.faces.mu.Unlock()
+				if findingFaces && sampled && !retaken {
+					t.Error("the face models were kept from one video to the next")
+				}
+				sampled = true
 				for _, at := range []int64{0, 0, 5000} {
 					if err := consume(media.Frame{At: at, Image: media.Image{Pix: make([]byte, 320*180*3), W: 320, H: 180}}); err != nil {
 						return err
@@ -207,14 +231,14 @@ func TestVideoAIUsesOnePassAndRetriesOnlyTheFailedStage(t *testing.T) {
 				return ctx.Err()
 			}
 			jobs, err = ix.fetchVideos(ctx, 4)
-			if err != nil || len(jobs) != 1 {
+			if err != nil || len(jobs) != 2 {
 				t.Fatalf("video jobs = %v, %v", jobs, err)
 			}
 			if photos, err := ix.fetch(ctx, core.StageEmbedding, 4); err != nil || len(photos) != 0 {
 				t.Fatalf("video in photo queue = %v, %v", photos, err)
 			}
 			rs, err := ix.processVideos(ctx, jobs, sample)
-			if (err != nil) != failFaces || passes != 1 || len(rs) != 1 || len(rs[0].embeddings) != 1 || len(rs[0].embeddings[0].Frames) != 2 {
+			if (err != nil) != failFaces || passes != 2 || len(rs) != 1 || len(rs[0].embeddings) != 2 || len(rs[0].embeddings[0].Frames) != 2 || len(rs[0].embeddings[1].Frames) != 2 {
 				t.Fatalf("results = %+v, %v; passes = %d", rs, err, passes)
 			}
 			if err := ix.saveVideos(ctx, rs); err != nil {
@@ -226,12 +250,13 @@ func TestVideoAIUsesOnePassAndRetriesOnlyTheFailedStage(t *testing.T) {
 			if failFaces {
 				ix.faces.open = openFaces
 				ix.videoFaceRetry.until = time.Time{}
+				findingFaces, sampled = true, false
 				jobs, err = ix.fetchVideos(ctx, 4)
-				if err != nil || len(jobs) != 1 {
+				if err != nil || len(jobs) != 2 {
 					t.Fatalf("face retry = %v, %v", jobs, err)
 				}
 				rs, err = ix.processVideos(ctx, jobs, sample)
-				if err != nil || len(rs) != 1 || len(rs[0].embeddings) != 0 || len(rs[0].faces) != 1 || passes != 2 {
+				if err != nil || len(rs) != 1 || len(rs[0].embeddings) != 0 || len(rs[0].faces) != 2 || passes != 4 {
 					t.Fatalf("retry = %+v, %v; passes = %d", rs, err, passes)
 				}
 				if err := ix.saveVideos(ctx, rs); err != nil {
