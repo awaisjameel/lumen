@@ -25,6 +25,17 @@ func For(ctx context.Context, n, workers int, fn func(i int)) {
 	})
 }
 
+// Values yields items in order, for Each to hand out a list already read.
+func Values[T any](items []T) iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
+		for _, item := range items {
+			if !yield(item, nil) {
+				return
+			}
+		}
+	}
+}
+
 // Each calls fn for every item seq yields, on up to workers goroutines,
 // handing items out in order as workers free up, and returns once every call
 // has. seq is read on the caller's goroutine, so it may page through a

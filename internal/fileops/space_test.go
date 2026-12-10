@@ -49,9 +49,27 @@ func TestASpaceReservationWaitsForAnotherBeforeItFits(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the waiting reservation was not admitted after the other was given back")
 	}
-	if s.held != 0 {
-		t.Fatalf("%d bytes still held", s.held)
+	if len(s.held) != 0 {
+		t.Fatalf("bytes still held: %v", s.held)
 	}
+}
+
+// Bytes held on one drive leave another drive's room as it is: publication
+// writes beside sources that may be on several drives.
+func TestASpaceReservationOnAnotherDriveDoesNotWait(t *testing.T) {
+	s := SpaceReserve{Check: roomFor(90)}
+	held, err := s.Reserve(t.Context(), `C:\photos`, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	other, err := s.Reserve(ctx, `Z:\photos`, 60)
+	if err != nil {
+		t.Fatalf("a reservation waited for bytes held on another drive: %v", err)
+	}
+	other()
 }
 
 func TestASpaceReservationThatCannotFitOnItsOwnFails(t *testing.T) {
@@ -74,7 +92,7 @@ func TestAWaitingSpaceReservationEndsWithItsContext(t *testing.T) {
 	if _, err := s.Reserve(ctx, "drive", 60); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("%v, want the context's deadline", err)
 	}
-	if s.held != 60 {
-		t.Fatalf("%d bytes held, want only the first reservation's", s.held)
+	if held := s.held[spaceDrive("drive")]; held != 60 || len(s.held) != 1 {
+		t.Fatalf("%v held, want only the first reservation's 60 bytes", s.held)
 	}
 }

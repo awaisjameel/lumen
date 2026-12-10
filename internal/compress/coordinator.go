@@ -27,10 +27,15 @@ type Coordinator struct {
 	Root    string
 	Codec   Codec
 	Acquire func(context.Context, int) (context.Context, func(), int, error)
-	// Admit takes the existing file-operation owner briefly for publication.
+	// Admit takes the existing file-operation owner for a commit's publication.
 	Admit func(context.Context) (context.Context, func(), error)
 
 	space fileops.SpaceReserve // the candidates being written under Root
+
+	// seekPenalty is the drive probe (see fileops.Drives), unless a test sets it.
+	seekPenalty func(context.Context, string) (bool, error)
+	// commit publishes one candidate: a publisher's Commit, unless a test sets it.
+	commit func(context.Context, core.CompressionJob) error
 }
 
 // Plan resolves exactly the requested copies; absent paths choose one readable copy.
@@ -379,7 +384,10 @@ func snapshot(ctx context.Context, in io.Reader, path string) (digest string, si
 	return digest, size, out.Close()
 }
 
-// Commit publishes only selected ready rows. Source changes require a new review.
+// Commit publishes only selected ready rows, several at once where no drive
+// seeks (see publishers). Each row keeps its own checkpoints, so rows settle
+// in any order. Source changes require a new review. A cancelled commit
+// leaves the rows it had not begun to write ready for another.
 func (c *Coordinator) Commit(ctx context.Context, runID int64, ids []int64) error {
 	if len(ids) == 0 || len(ids) > core.CompressionMaxInputs {
 		return ErrPlan
@@ -391,38 +399,83 @@ func (c *Coordinator) Commit(ctx context.Context, runID int64, ids []int64) erro
 	if len(jobs) != len(ids) {
 		return ErrPlan
 	}
-	publisher := fileops.CompressionPublisher{Store: c.Store}
-	for _, j := range jobs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		err := c.publish(ctx, &publisher, j)
+	// The owner is held for the whole commit, as an export holds it: rows
+	// publishing at once cannot each take it.
+	if c.Admit != nil {
+		workCtx, release, err := c.Admit(ctx)
 		if err != nil {
-			fresh, readErr := c.Store.CompressionJob(context.WithoutCancel(ctx), j.ID)
-			if readErr != nil {
-				return readErr
-			}
-			if fresh.State == core.CompressionCommitting {
-				if settleErr := c.recoverPublication(context.WithoutCancel(ctx), fresh, reason(err)); settleErr != nil {
-					return errors.Join(err, settleErr)
-				}
-				if err := c.cleanDone(context.WithoutCancel(ctx), runID, j.ID); err != nil {
-					return err
-				}
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				continue
-			}
-			j.State, j.Reason = core.CompressionFailed, reason(err)
-			if err := c.Store.SetCompressionJob(context.WithoutCancel(ctx), j); err != nil {
-				return err
-			}
-		} else if err := c.cleanDone(context.WithoutCancel(ctx), runID, j.ID); err != nil {
 			return err
 		}
+		defer release()
+		ctx = workCtx
+	}
+	workers, err := c.publishers(ctx, jobs)
+	if err != nil {
+		return err
+	}
+	commit := c.commit
+	if commit == nil {
+		commit = (&fileops.CompressionPublisher{Store: c.Store}).Commit
+	}
+	if err := parallel.Each(ctx, parallel.Values(jobs), workers, func(ctx context.Context, j core.CompressionJob) error {
+		return c.publish(ctx, commit, j)
+	}); err != nil {
+		return err
 	}
 	return c.Store.SetCompressionRun(context.WithoutCancel(ctx), runID, core.CompressionDone)
+}
+
+// publishers is how many rows a commit publishes at once. A row reads its
+// source and candidate whole, then writes, flushes and reads back its output,
+// so rows wait mostly on the drives and overlap well where none seeks, as an
+// export's files do: up to core.DriveWorkers of the CPU budget. A spinning
+// disk, or a drive that does not say, keeps a commit to one row at a time.
+func (c *Coordinator) publishers(ctx context.Context, jobs []core.CompressionJob) (int, error) {
+	drives := fileops.Drives{SeekPenalty: c.seekPenalty}
+	if quick, err := drives.Quick(ctx, c.Root); err != nil || !quick {
+		return 1, err
+	}
+	for _, j := range jobs {
+		if quick, err := drives.Quick(ctx, filepath.Dir(j.From), filepath.Dir(j.To)); err != nil || !quick {
+			return 1, err
+		}
+	}
+	threads, err := c.Store.CPUThreads(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return min(core.DriveWorkers(threads), len(jobs)), nil
+}
+
+// publish publishes one row and records its outcome. The error is only for
+// what stops the commit: a refused row is the row's outcome. A row whose
+// output a cancelled commit had begun to write is settled from the disk; one
+// it had not begun stays ready.
+func (c *Coordinator) publish(ctx context.Context, commit func(context.Context, core.CompressionJob) error, j core.CompressionJob) error {
+	settle := context.WithoutCancel(ctx)
+	err := commit(ctx, j)
+	if err == nil {
+		return c.cleanDone(settle, j.RunID, j.ID)
+	}
+	fresh, readErr := c.Store.CompressionJob(settle, j.ID)
+	if readErr != nil {
+		return errors.Join(err, readErr)
+	}
+	failure := reason(err)
+	if ctx.Err() != nil {
+		failure = "interrupted"
+	}
+	if fresh.State == core.CompressionCommitting {
+		if settleErr := c.recoverPublication(settle, fresh, failure); settleErr != nil {
+			return errors.Join(err, settleErr)
+		}
+		return c.cleanDone(settle, j.RunID, j.ID)
+	}
+	if err := ctx.Err(); err != nil {
+		return err // the row stays ready
+	}
+	j.State, j.Reason = core.CompressionFailed, failure
+	return c.Store.SetCompressionJob(settle, j)
 }
 
 func (c *Coordinator) cleanDone(ctx context.Context, runID, jobID int64) error {
@@ -441,18 +494,6 @@ func (c *Coordinator) cleanDone(ctx context.Context, runID, jobID int64) error {
 		return c.Store.SetCompressionJob(ctx, j)
 	}
 	return nil
-}
-
-func (c *Coordinator) publish(ctx context.Context, publisher *fileops.CompressionPublisher, j core.CompressionJob) error {
-	if c.Admit != nil {
-		workCtx, release, err := c.Admit(ctx)
-		if err != nil {
-			return err
-		}
-		defer release()
-		ctx = workCtx
-	}
-	return publisher.Commit(ctx, j)
 }
 
 // Recover makes interrupted encoding retryable and settles committed bytes.

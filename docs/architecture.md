@@ -237,11 +237,11 @@ counts, sizes and seek rules.
 source copies and blocked destination folders together in bounded SQLite pages.
 Each page releases its read transaction before checking paths and reserving
 names. The runners revalidate visibility and source files before publishing
-each output, and compression publishes in journal order.
+each output.
 
 **Export.** A run publishes several files at once when none of the drives it
-reads from or writes to seeks. `core.SeekPenalty` asks each drive once, and
-the scanner's hash readers use the same check. A run takes up to eight files
+reads from or writes to seeks. `fileops.Drives` asks each drive once through
+`core.SeekPenalty`, and the scanner's hash readers use the same check. A run takes up to eight files
 within the indexing CPU budget. Converted copies are also limited by what a
 quarter of the PC's memory allows at the chosen size. A spinning disk, or a
 drive that does not answer, keeps the run to one file at a time. Each file
@@ -256,6 +256,14 @@ single thread analyses one file at a time. Each file still waits its turn
 for the indexer's CPU budget and politeness, keeps its own checkpoints and
 stops alone when a block covers it. Candidates written at once share one
 free-space reservation, so together they keep the margin a single file keeps.
+
+**Compression publication.** A commit publishes several reviewed candidates
+at once by the export rule: up to eight within the indexing CPU budget when
+none of the drives holding the sources, candidates and destinations seeks,
+otherwise one at a time. It holds the file-operation owner for the whole
+commit, as an export does. Outputs written at once share a free-space
+reservation for each drive. A cancelled commit settles from the disk any row
+whose output it had begun to write and leaves the other rows ready.
 
 **Visibility.** One rule feeds grids, search, counts, covers, media URLs and the video server, so a blocked item disappears everywhere at once. Blocked media is served only while the PIN-protected Blocked settings are open.
 

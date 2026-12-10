@@ -280,6 +280,7 @@ when the review is satisfactory.
 | **Convert losslessly to JPEG XL** | A lossless JPEG XL copy of an eligible plain RGB/RGBA PNG without extra metadata. |
 
 More CPU threads under **Advanced options** analyse several files at once.
+Between solid-state drives, Lumen saves several reviewed copies at once.
 Pause/cancel and restart recovery are available. The source is not replaced;
 keeping both files consumes more disk space overall. Other programs may not
 open JPEG XL. Sources above 16 million pixels or 256 MiB, animations, unsupported
