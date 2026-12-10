@@ -5,7 +5,7 @@
 # checked against its SHA-256 (the two values model prep reads from the SigLIP
 # checkpoint are pinned in prepare_models.py; its Python packages are pinned in
 # model-requirements.txt). Run from Git Bash; safe to re-run (finished steps are
-# skipped). Needs curl, unzip, 7-Zip, Go and Python 3.15 (model prep only).
+# skipped). Needs curl, 7-Zip, Go and Python 3.15 (model prep only).
 #
 #   deps/cache/     downloads
 #   deps/vips/      libvips headers and import library (for cgo)
@@ -23,6 +23,7 @@ RT=$D/runtime
 mkdir -p "$D/cache" "$RT/ffmpeg" "$D/src/siglip2" "$D/src/faces" "$D/licenses"
 # shellcheck source=scripts/dependency-cache.sh
 source "$ROOT/scripts/dependency-cache.sh"
+command -v 7z >/dev/null || { echo '7-Zip is required to extract the pinned archives: put it on PATH' >&2; exit 1; }
 
 # get URL FILE SHA256: download to deps/cache/FILE unless it is already there
 # with the right hash.
@@ -52,12 +53,12 @@ get https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.2
   ort-dml.nupkg 57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681
 get https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg \
   directml.nupkg 4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9
-[ -f "$RT/onnxruntime.dll" ] || unzip -q -o -j "$D/cache/ort-dml.nupkg" 'runtimes/win-x64/native/*.dll' -d "$RT"
-[ -f "$RT/DirectML.dll" ] || unzip -q -o -j "$D/cache/directml.nupkg" 'bin/x64-win/DirectML.dll' -d "$RT"
-unzip -p "$D/cache/ort-dml.nupkg" LICENSE >"$D/licenses/onnxruntime.LICENSE.txt"
-unzip -p "$D/cache/ort-dml.nupkg" ThirdPartyNotices.txt >"$D/licenses/onnxruntime.ThirdPartyNotices.txt"
-unzip -p "$D/cache/directml.nupkg" LICENSE.txt >"$D/licenses/directml.LICENSE.txt"
-unzip -p "$D/cache/directml.nupkg" ThirdPartyNotices.txt >"$D/licenses/directml.ThirdPartyNotices.txt"
+[ -f "$RT/onnxruntime.dll" ] || zip_flat "$D/cache/ort-dml.nupkg" "$RT" 'runtimes/win-x64/native/*.dll'
+[ -f "$RT/DirectML.dll" ] || zip_flat "$D/cache/directml.nupkg" "$RT" 'bin/x64-win/DirectML.dll'
+zip_print "$D/cache/ort-dml.nupkg" LICENSE >"$D/licenses/onnxruntime.LICENSE.txt"
+zip_print "$D/cache/ort-dml.nupkg" ThirdPartyNotices.txt >"$D/licenses/onnxruntime.ThirdPartyNotices.txt"
+zip_print "$D/cache/directml.nupkg" LICENSE.txt >"$D/licenses/directml.LICENSE.txt"
+zip_print "$D/cache/directml.nupkg" ThirdPartyNotices.txt >"$D/licenses/directml.ThirdPartyNotices.txt"
 
 # The Visual C++ runtime ONNX Runtime links against. Windows does not include
 # it, and installing Microsoft's redistributable needs elevation, so its DLLs
@@ -73,7 +74,6 @@ VCRT_SUMS="7c26614e1d733892c2deac7e245ce115504b1d80592dd0a01b08e3e5a55f89ca *$RT
 d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7 *$RT/vcruntime140.dll
 a7146c08f89fe5b04541ab507cdb59ff7b44534d4ba3c668a426c6450a03434e *$RT/vcruntime140_1.dll"
 if ! sha256sum -c --quiet --status <<<"$VCRT_SUMS" 2>/dev/null; then
-  command -v 7z >/dev/null || { echo '7-Zip is required to extract the pinned Visual C++ runtime' >&2; exit 1; }
   rm -rf "$D/vcrt" && mkdir -p "$D/vcrt"
   tail -c +630001 "$D/cache/vc-redist-$VCRT-x64.exe" | head -c 18091661 >"$D/vcrt/payload.cab"
   7z e -y "-o$D/vcrt" "$D/vcrt/payload.cab" a4 >/dev/null
@@ -94,7 +94,7 @@ get https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-09-30
 # The archive's hash is noted outside the runtime, which ships as it is.
 if [ "$(cat "$D/ffmpeg.extracted" 2>/dev/null)" != "$FFMPEG_SHA" ]; then
   rm -rf "$RT/ffmpeg"
-  unzip -q -o -j "$D/cache/ffmpeg.zip" '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe' '*/bin/*.dll' '*/LICENSE.txt' -d "$RT/ffmpeg"
+  zip_flat "$D/cache/ffmpeg.zip" "$RT/ffmpeg" '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe' '*/bin/*.dll' '*/LICENSE.txt'
   echo "$FFMPEG_SHA" >"$D/ffmpeg.extracted"
 fi
 cp -u "$RT/ffmpeg/LICENSE.txt" "$D/licenses/ffmpeg.LICENSE.txt"
@@ -212,21 +212,21 @@ T=$D/tools
 mkdir -p "$T"
 get https://github.com/astral-sh/ruff/releases/download/0.17.2/ruff-x86_64-pc-windows-msvc.zip \
   ruff-0.17.2.zip 6f4de58abd7c8de2e8702a89fc0f221e6ca858ad23e25c658c707d83a48c79a0
-"$T/ruff.exe" --version 2>/dev/null | grep -q '^ruff 0.17.2$' || unzip -q -o -j "$D/cache/ruff-0.17.2.zip" ruff.exe -d "$T"
+"$T/ruff.exe" --version 2>/dev/null | grep -q '^ruff 0.17.2$' || zip_flat "$D/cache/ruff-0.17.2.zip" "$T" ruff.exe
 get https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.zip \
   shellcheck-v0.11.0.zip 8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e740e
 "$T/shellcheck.exe" --version 2>/dev/null | grep -q '^version: 0.11.0$' ||
-  unzip -q -o -j "$D/cache/shellcheck-v0.11.0.zip" shellcheck.exe -d "$T"
+  zip_flat "$D/cache/shellcheck-v0.11.0.zip" "$T" shellcheck.exe
 # The GitHub workflows' linters: actionlint (expressions, job graphs, run:
 # blocks through shellcheck) and zizmor (security).
 get https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_windows_amd64.zip \
   actionlint-1.7.12.zip 6e7241b51e6817ea6a047693d8e6fed13b31819c9a0dd6c5a726e1592d22f6e9
 "$T/actionlint.exe" --version 2>/dev/null | grep -q '^1\.7\.12$' ||
-  unzip -q -o -j "$D/cache/actionlint-1.7.12.zip" actionlint.exe -d "$T"
+  zip_flat "$D/cache/actionlint-1.7.12.zip" "$T" actionlint.exe
 get https://github.com/zizmorcore/zizmor/releases/download/v1.32.0/zizmor-x86_64-pc-windows-msvc.zip \
   zizmor-1.32.0.zip d284a16e09d9df4ce2c000357e7b59bd531be093bea5718a1ce225b449b59d49
 "$T/zizmor.exe" --version 2>/dev/null | grep -q '^zizmor 1\.32\.0$' ||
-  unzip -q -o -j "$D/cache/zizmor-1.32.0.zip" zizmor.exe -d "$T"
+  zip_flat "$D/cache/zizmor-1.32.0.zip" "$T" zizmor.exe
 # goinstall BIN MODULE@VERSION: build a Go tool into deps/tools unless that
 # version is already there.
 goinstall() {
@@ -260,7 +260,7 @@ get https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip \
   nsis-3.13.zip ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8
 if ! "$T/nsis/makensis.exe" -VERSION 2>/dev/null | grep -q '^v3.13$'; then
   rm -rf "$T/nsis" "$T/nsis-3.13"
-  unzip -q "$D/cache/nsis-3.13.zip" -d "$T" && mv "$T/nsis-3.13" "$T/nsis"
+  zip_tree "$D/cache/nsis-3.13.zip" "$T" && mv "$T/nsis-3.13" "$T/nsis"
 fi
 WV2=https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/35871e19-d11b-432d-9d1e-7be0ff286540
 get $WV2/MicrosoftEdgeWebView2RuntimeInstallerX64.exe \

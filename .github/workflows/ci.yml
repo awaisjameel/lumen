@@ -29,6 +29,7 @@ on:
       - go.sum
       - frontend/package-lock.json
       - scripts/deps.sh
+      - scripts/dependency-cache.sh
       - scripts/compression-deps.sh
       - scripts/oxipng-deps.sh
       - scripts/oxipng-notices.py
