@@ -118,9 +118,6 @@ func (e *ImageEncoder) CPUThreads() int {
 	return imageThreads()
 }
 
-// BatchSize is how many images Encode takes at most.
-func (e *ImageEncoder) BatchSize() int { return e.m.Batch }
-
 // pixelScale maps a byte to SigLIP's input range: (x/255 - 0.5) / 0.5.
 var pixelScale = func() (t [256]float32) {
 	for i := range t {
@@ -129,7 +126,7 @@ var pixelScale = func() (t [256]float32) {
 	return t
 }()
 
-// Encode embeds up to BatchSize images, each ImageSize x ImageSize 8-bit RGB
+// Encode embeds up to Model.Batch images, each ImageSize x ImageSize 8-bit RGB
 // (media.ModelInput), and returns one unit vector per image: nil for an
 // image the model made no usable vector of (see Normalise).
 func (e *ImageEncoder) Encode(images [][]byte) ([][]float32, error) {
