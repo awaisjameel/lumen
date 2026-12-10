@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"iter"
-	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -94,7 +93,7 @@ type ExportRunner struct {
 	// otherwise the drives and the memory decide (see workers).
 	Workers int
 
-	// seekPenalty is the drive probe, core.SeekPenalty unless a test sets it.
+	// seekPenalty is the drive probe (see Drives), unless a test sets it.
 	seekPenalty func(context.Context, string) (bool, error)
 }
 
@@ -399,10 +398,7 @@ func (r *ExportRunner) workers(ctx context.Context, batch int64) (int, error) {
 	if r.Workers > 0 {
 		return r.Workers, nil
 	}
-	drives := seekingDrives{probe: r.seekPenalty, folders: map[string]bool{}, quick: map[string]bool{}}
-	if drives.probe == nil {
-		drives.probe = core.SeekPenalty
-	}
+	drives := Drives{SeekPenalty: r.seekPenalty}
 	pending, side := 0, 0
 	for job, err := range r.Store.PendingExports(ctx, batch) {
 		if err != nil {
@@ -412,10 +408,8 @@ func (r *ExportRunner) workers(ctx context.Context, batch int64) (int, error) {
 		if job.Options.Format != core.ExportOriginal {
 			side = max(side, job.Options.Side)
 		}
-		for _, folder := range []string{filepath.Dir(job.From), filepath.Dir(job.To)} {
-			if seeks, err := drives.seeks(ctx, folder); err != nil || seeks {
-				return 1, err
-			}
+		if quick, err := drives.Quick(ctx, filepath.Dir(job.From), filepath.Dir(job.To)); err != nil || !quick {
+			return 1, err
 		}
 	}
 	threads, err := r.Store.CPUThreads(ctx)
@@ -440,33 +434,4 @@ func exportShare(threads, pending, side int, memory uint64) int {
 		workers = int(min(memory/4/exportMemory(side), uint64(workers)))
 	}
 	return max(workers, 1)
-}
-
-// seekingDrives asks each drive a run reads or writes once whether it seeks.
-// A drive that cannot say is taken to seek.
-type seekingDrives struct {
-	probe   func(context.Context, string) (bool, error)
-	folders map[string]bool // folded folders already found on a quick drive
-	quick   map[string]bool // folded drives found not to seek
-}
-
-func (d *seekingDrives) seeks(ctx context.Context, folder string) (bool, error) {
-	key := core.Fold(folder)
-	if d.folders[key] {
-		return false, nil
-	}
-	drive, err := core.Drive(folder)
-	seeks := false
-	if err == nil && !d.quick[core.Fold(drive)] {
-		seeks, err = d.probe(ctx, drive)
-	}
-	if ctx.Err() != nil {
-		return true, ctx.Err()
-	}
-	if err != nil || seeks {
-		slog.Debug("export: one file at a time", "seeks", seeks, "err", err)
-		return true, nil
-	}
-	d.folders[key], d.quick[core.Fold(drive)] = true, true
-	return false, nil
 }

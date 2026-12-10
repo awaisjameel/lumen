@@ -157,3 +157,18 @@ func TestEachReportsItsContextEnding(t *testing.T) {
 		}
 	}
 }
+
+func TestValuesYieldsAListInOrderAndStopsWhenAsked(t *testing.T) {
+	var got []string
+	for item, err := range Values([]string{"a", "b", "c"}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got = append(got, item); len(got) == 2 {
+			break
+		}
+	}
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("yielded %q, want a then b", got)
+	}
+}

@@ -24,8 +24,14 @@ func FileDigest(ctx context.Context, path string) (digest string, size int64, er
 }
 
 // CompressionPublisher publishes exactly a reviewed candidate, with a durable
-// same-volume temporary path and a non-overwriting rename. Source files never change.
-type CompressionPublisher struct{ Store *store.Store }
+// same-volume temporary path and a non-overwriting rename. Source files never
+// change. One publisher may publish several candidates at once: their outputs
+// share a free-space reservation for each drive.
+type CompressionPublisher struct {
+	Store *store.Store
+
+	space SpaceReserve // the outputs being written
+}
 
 // Commit validates identity and visibility again, keeping a lease until publication finishes.
 func (p *CompressionPublisher) Commit(ctx context.Context, j core.CompressionJob) (result error) {
@@ -88,9 +94,11 @@ func (p *CompressionPublisher) Commit(ctx context.Context, j core.CompressionJob
 	if known {
 		return ErrExists
 	}
-	if err := CopySpace(ctx, filepath.Dir(j.To), j.OutputSize+j.SidecarSize); err != nil {
+	unreserve, err := p.space.Reserve(ctx, filepath.Dir(j.To), j.OutputSize+j.SidecarSize)
+	if err != nil {
 		return err
 	}
+	defer unreserve()
 	if j.SidecarDigest != "" {
 		side, err := core.OpenStable(ctx, j.From+SidecarExt)
 		if err != nil {

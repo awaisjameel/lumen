@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -407,44 +408,81 @@ func TestAnalysisSharesARunsThreadsBetweenFilesAndTheirEncoders(t *testing.T) {
 	}
 }
 
-// batchFixture plans files PNG sources in one folder. They are never
-// encoded: the tests stop each file at its turn for the CPU budget.
-func batchFixture(t *testing.T, files, threads int) (c *Coordinator, runID int64) {
-	t.Helper()
-	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(t.TempDir(), "library.db"))
+// batchFixture plans files PNG sources holding data in one folder. They are
+// never encoded: the tests stop each file at its turn for the CPU budget, or
+// stand in for analysis with readyCandidates.
+func batchFixture(tb testing.TB, files, threads int, data []byte) (c *Coordinator, runID int64) {
+	tb.Helper()
+	dir := tb.TempDir()
+	st, err := store.Open(filepath.Join(tb.TempDir(), "library.db"))
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		if err := st.Close(); err != nil {
-			t.Error(err)
+			tb.Error(err)
 		}
 	})
-	source, err := st.AddSource(t.Context(), dir)
+	source, err := st.AddSource(tb.Context(), dir)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	items := make([]store.IngestItem, files)
 	inputs := make([]core.CompressionInput, files)
 	for i := range files {
 		path := filepath.Join(dir, fmt.Sprintf("%d.png", i))
-		if err := os.WriteFile(path, []byte("source"), 0o600); err != nil {
-			t.Fatal(err)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			tb.Fatal(err)
 		}
-		items[i] = store.IngestItem{SourceID: source.ID, Path: path, Hash: []byte(path), Size: 6, Kind: core.KindPhoto, Ext: ".png", TakenAt: time.Now().Unix(), DateFrom: core.DateFromFile}
+		items[i] = store.IngestItem{SourceID: source.ID, Path: path, Hash: []byte(path), Size: int64(len(data)), Kind: core.KindPhoto, Ext: ".png", TakenAt: time.Now().Unix(), DateFrom: core.DateFromFile}
 		inputs[i].AssetID = int64(i + 1)
 	}
-	if _, err := st.Ingest(t.Context(), items); err != nil {
-		t.Fatal(err)
+	if _, err := st.Ingest(tb.Context(), items); err != nil {
+		tb.Fatal(err)
 	}
-	c = &Coordinator{Store: st, Root: filepath.Join(t.TempDir(), "candidates")}
+	c = &Coordinator{Store: st, Root: filepath.Join(tb.TempDir(), "candidates")}
 	options := core.DefaultCompressionOptions()
 	options.Threads = threads
-	if runID, err = c.Plan(t.Context(), inputs, "", options); err != nil {
-		t.Fatal(err)
+	if runID, err = c.Plan(tb.Context(), inputs, "", options); err != nil {
+		tb.Fatal(err)
 	}
 	return c, runID
+}
+
+// readyCandidates stands in for analysis: each planned row gets a candidate
+// holding candidate, checkpointed ready as analysis leaves a reviewed row.
+func readyCandidates(tb testing.TB, c *Coordinator, run int64, candidate []byte) (ids []int64) {
+	tb.Helper()
+	ctx := tb.Context()
+	jobs, err := c.Store.CompressionJobs(ctx, run)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := os.MkdirAll(c.Root, 0o750); err != nil {
+		tb.Fatal(err)
+	}
+	for _, j := range jobs {
+		dir := filepath.Join(c.Root, fmt.Sprintf("run-%d-job-%d-ready", run, j.ID))
+		if err := os.Mkdir(dir, 0o750); err != nil {
+			tb.Fatal(err)
+		}
+		j.Temp = filepath.Join(dir, "candidate")
+		if err := os.WriteFile(j.Temp, candidate, 0o600); err != nil {
+			tb.Fatal(err)
+		}
+		if j.Digest, _, err = fileops.FileDigest(ctx, j.From); err != nil {
+			tb.Fatal(err)
+		}
+		if j.OutputDigest, j.OutputSize, err = fileops.FileDigest(ctx, j.Temp); err != nil {
+			tb.Fatal(err)
+		}
+		j.State = core.CompressionReady
+		if err := c.Store.SetCompressionJob(ctx, j); err != nil {
+			tb.Fatal(err)
+		}
+		ids = append(ids, j.ID)
+	}
+	return ids
 }
 
 // errTurn stops a file at its turn, after the test has seen it ask.
@@ -462,7 +500,7 @@ func TestAnalysisWorksOnSeveralFilesAtOnceWithinTheRunsThreads(t *testing.T) {
 		{3, 1, 1, 1},
 	} {
 		t.Run(fmt.Sprintf("%d files, %d threads", tc.files, tc.threads), func(t *testing.T) {
-			c, run := batchFixture(t, tc.files, tc.threads)
+			c, run := batchFixture(t, tc.files, tc.threads, []byte("source"))
 			var mu sync.Mutex
 			waiting, most := 0, 0
 			var granted []int
@@ -511,4 +549,215 @@ func TestAnalysisWorksOnSeveralFilesAtOnceWithinTheRunsThreads(t *testing.T) {
 			}
 		})
 	}
+}
+
+// quickDrives answers every drive probe with a drive that does not seek,
+// recording the drives asked.
+func quickDrives(c *Coordinator) (probed *[]string) {
+	probed = new([]string)
+	c.seekPenalty = func(_ context.Context, drive string) (bool, error) {
+		*probed = append(*probed, drive)
+		return false, nil
+	}
+	return probed
+}
+
+func TestACommitPublishesSeveralRowsAtOnceWhereNoDriveSeeks(t *testing.T) {
+	c, run := batchFixture(t, 3, 1, []byte("the original source"))
+	if _, err := c.Store.SetCPUThreads(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	ids := readyCandidates(t, c, run, []byte("smaller"))
+	probed := quickDrives(c)
+	// No row publishes until two are publishing together.
+	publisher := &fileops.CompressionPublisher{Store: c.Store}
+	var publishing atomic.Int32
+	together := make(chan struct{})
+	c.commit = func(ctx context.Context, j core.CompressionJob) error {
+		if publishing.Add(1) == 2 {
+			close(together)
+		}
+		select {
+		case <-together:
+		case <-time.After(5 * time.Second):
+			return errors.New("published alone")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return publisher.Commit(ctx, j)
+	}
+	if err := c.Commit(t.Context(), run, ids); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := c.Store.CompressionJobs(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range jobs {
+		if j.State != core.CompressionDone || j.Temp != "" {
+			t.Fatalf("%s = %s (%s), candidate %q", j.To, j.State, j.Reason, j.Temp)
+		}
+		if data, err := os.ReadFile(j.To); err != nil || string(data) != "smaller" {
+			t.Fatalf("%s holds %q, %v", j.To, data, err)
+		}
+		if data, err := os.ReadFile(j.From); err != nil || string(data) != "the original source" {
+			t.Fatalf("source %s changed to %q, %v", j.From, data, err)
+		}
+	}
+	if len(*probed) == 0 || len(slices.Compact(slices.Sorted(slices.Values(*probed)))) != len(*probed) {
+		t.Fatalf("each drive is asked once, asked %q", *probed)
+	}
+	if run, err := c.Store.CompressionRun(t.Context(), run); err != nil || run.State != core.CompressionDone {
+		t.Fatalf("run %+v, %v", run, err)
+	}
+}
+
+func TestACommitKeepsToOneRowAtATimeWhereADriveSeeksOrCannotSay(t *testing.T) {
+	c, run := batchFixture(t, 4, 1, []byte("source"))
+	readyCandidates(t, c, run, []byte("small"))
+	jobs, err := c.Store.CompressionJobs(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		seeks bool
+		err   error
+		want  int
+	}{
+		{name: "spinning", seeks: true, want: 1},
+		{name: "cannot say", err: errors.New("remote drive"), want: 1},
+		{name: "solid state", want: min(core.DriveWorkers(core.DefaultCPUThreads()), len(jobs))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.seekPenalty = func(context.Context, string) (bool, error) { return tc.seeks, tc.err }
+			if got, err := c.publishers(t.Context(), jobs); err != nil || got != tc.want {
+				t.Fatalf("publishers = %d, %v; want %d", got, err, tc.want)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	c.seekPenalty = func(context.Context, string) (bool, error) { return false, nil }
+	if got, err := c.publishers(ctx, jobs); !errors.Is(err, context.Canceled) || got > 1 {
+		t.Fatalf("cancelled choice = %d, %v", got, err)
+	}
+}
+
+// Rows publishing at once cannot each take the file-operation owner, which
+// refuses a second holder, so a commit takes it once for all its rows.
+func TestACommitTakesTheFileOperationOwnerOnceForAllItsRows(t *testing.T) {
+	c, run := batchFixture(t, 3, 1, []byte("source"))
+	if _, err := c.Store.SetCPUThreads(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	ids := readyCandidates(t, c, run, []byte("small"))
+	quickDrives(c)
+	errBusy := errors.New("another file operation is running")
+	var held, admitted atomic.Int32
+	c.Admit = func(ctx context.Context) (context.Context, func(), error) {
+		admitted.Add(1)
+		if !held.CompareAndSwap(0, 1) {
+			return ctx, nil, errBusy
+		}
+		return ctx, func() { held.Store(0) }, nil
+	}
+	held.Store(1) // another operation holds the owner
+	if err := c.Commit(t.Context(), run, ids); !errors.Is(err, errBusy) {
+		t.Fatalf("commit while the owner is held: %v", err)
+	}
+	for _, j := range runRows(t, c, run) {
+		if j.State != core.CompressionReady {
+			t.Fatalf("a refused commit left %s %s (%s)", j.To, j.State, j.Reason)
+		}
+	}
+	held.Store(0)
+	admitted.Store(0)
+	if err := c.Commit(t.Context(), run, ids); err != nil {
+		t.Fatal(err)
+	}
+	if n := admitted.Load(); n != 1 {
+		t.Fatalf("the owner was taken %d times for one commit", n)
+	}
+	for _, j := range runRows(t, c, run) {
+		if j.State != core.CompressionDone {
+			t.Fatalf("%s = %s (%s)", j.To, j.State, j.Reason)
+		}
+	}
+}
+
+func TestCancellingACommitLeavesTheRowsItHadNotPublishedReady(t *testing.T) {
+	c, run := batchFixture(t, 3, 1, []byte("source"))
+	if _, err := c.Store.SetCPUThreads(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	ids := readyCandidates(t, c, run, []byte("small"))
+	quickDrives(c)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	publisher := &fileops.CompressionPublisher{Store: c.Store}
+	c.commit = func(_ context.Context, j core.CompressionJob) error {
+		cancel() // the user cancels as the first rows begin
+		return publisher.Commit(ctx, j)
+	}
+	if err := c.Commit(ctx, run, ids); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled commit: %v", err)
+	}
+	for _, j := range runRows(t, c, run) {
+		if j.State != core.CompressionReady || j.Reason != "" {
+			t.Fatalf("a cancelled commit left %s %s (%s)", j.To, j.State, j.Reason)
+		}
+		if _, err := os.Lstat(j.To); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a cancelled commit published %s: %v", j.To, err)
+		}
+	}
+	c.commit = nil
+	if err := c.Commit(t.Context(), run, ids); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range runRows(t, c, run) {
+		if j.State != core.CompressionDone {
+			t.Fatalf("retry left %s %s (%s)", j.To, j.State, j.Reason)
+		}
+	}
+}
+
+// runRows is every row of the run, as its journal says.
+func runRows(t *testing.T, c *Coordinator, run int64) []core.CompressionJob {
+	t.Helper()
+	jobs, err := c.Store.CompressionJobs(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jobs
+}
+
+// BenchmarkCommit publishes 24 reviewed candidates of 12 MiB beside sources
+// of 16 MiB: each row reads its source and candidate whole, then writes,
+// flushes and reads back its output. TMP and TEMP choose the drive.
+func BenchmarkCommit(b *testing.B) {
+	const files = 24
+	source := bytes.Repeat([]byte("original"), 2<<20)
+	candidate := source[:12<<20]
+	for b.Loop() {
+		b.StopTimer()
+		c, run := batchFixture(b, files, 1, source)
+		ids := readyCandidates(b, c, run, candidate)
+		b.StartTimer()
+		if err := c.Commit(b.Context(), run, ids); err != nil {
+			b.Fatal(err)
+		}
+		b.StopTimer()
+		jobs, err := c.Store.CompressionJobs(b.Context(), run)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for _, j := range jobs {
+			if j.State != core.CompressionDone {
+				b.Fatalf("%s = %s (%s)", j.To, j.State, j.Reason)
+			}
+		}
+		b.StartTimer()
+	}
+	b.SetBytes(files * int64(len(source)+len(candidate)))
 }
