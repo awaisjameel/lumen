@@ -7,7 +7,7 @@ require (
 	github.com/evanoberholster/imagemeta v1.1.0
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/sigstore/sigstore v1.11.4
-	github.com/theupdateframework/go-tuf/v2 v2.4.2
+	github.com/theupdateframework/go-tuf/v2 v2.6.0
 	github.com/wailsapp/wails/v3 v3.0.0-beta.30
 	github.com/yalue/onnxruntime_go v1.27.0
 	github.com/zeebo/xxh3 v1.1.0
