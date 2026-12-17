@@ -7,6 +7,8 @@ import { delimiter, join } from 'node:path'
 import puppeteer, { ElementHandle } from 'puppeteer-core'
 import { waitForAppPage } from './webview.mjs'
 
+export { usableGrid } from './webview.mjs'
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** Starts exe on dataDir and connects to its WebView. */
@@ -207,17 +209,6 @@ export async function go(page, path, wait = 1000) {
     window.dispatchEvent(new PopStateEvent('popstate'))
   }, path)
   await sleep(wait)
-}
-
-/** Usable: the grid shows at least a screen's first thumbnails, decoded. */
-export function usableGrid(page, timeout = 30000) {
-  return page.waitForFunction(
-    () => {
-      const imgs = [...document.querySelectorAll('.scroller .cell img')]
-      return imgs.length >= 8 && imgs.slice(0, 8).every((i) => i.complete && i.naturalWidth > 0)
-    },
-    { timeout, polling: 16 },
-  )
 }
 
 /** Memory of the app and its WebView2 processes (the app's process tree). */
