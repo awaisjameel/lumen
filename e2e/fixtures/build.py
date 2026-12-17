@@ -1,6 +1,7 @@
 """Generates the files the end-to-end suites run on. No personal photo is involved.
 
     python build.py library <out> <count>   dated synthetic JPEGs, in year/month folders
+    python build.py mixed   <out> <count>   distinct photos, documents and clips for perf/index.mjs
     python build.py videos  <out>           one video WebView2 plays directly, two it cannot
     python build.py media   <out>           photos, a large TIFF, a HEIC, videos with tracks
     python build.py formats <out> <raw>     RAW, JPEG XL, APNG, paged TIFF, older video containers
@@ -16,6 +17,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -50,18 +52,16 @@ def ffmpeg(*args: str) -> None:
 
 # --- library ----------------------------------------------------------------
 
-W, H = 2048, 1536
 
-
-def picture(rng: random.Random, n: int) -> Image.Image:
+def picture(rng: random.Random, n: int, size: tuple[int, int] = (2048, 1536)) -> Image.Image:
     # A small random image scaled up gives smooth, photo-like gradients that
     # compress like a photo; shapes on top make every file's content distinct.
     small = Image.new("RGB", (8, 6))
     small.putdata([(rng.randrange(256), rng.randrange(256), rng.randrange(256)) for _ in range(48)])
-    img = small.resize((W, H), Image.Resampling.BICUBIC)
+    img = small.resize(size, Image.Resampling.BICUBIC)
     d = ImageDraw.Draw(img)
     for _ in range(rng.randrange(3, 9)):
-        x, y = rng.randrange(W), rng.randrange(H)
+        x, y = rng.randrange(size[0]), rng.randrange(size[1])
         r = rng.randrange(60, 420)
         colour = (rng.randrange(256), rng.randrange(256), rng.randrange(256))
         if rng.random() < 0.5:
@@ -92,6 +92,57 @@ def library(out: Path, count: int) -> None:
         exif.get_ifd(0x8769)[0x9003] = stamp
         img.save(folder / f"IMG_{n:05d}.jpg", "JPEG", quality=86, exif=exif)
     print(f"{count} photos in {out}")
+
+
+# --- mixed indexing workload ------------------------------------------------
+
+
+def mixed_day(out: Path, start: int, count: int) -> None:
+    day = start // 100
+    folder = out / f"{day:04d}"
+    folder.mkdir()
+    rng = random.Random(day)  # noqa: S311 - independent of the order in which workers finish
+    for n in range(start, min(start + 100, count)):
+        if n % 1000 == 0:
+            path = folder / "video.mp4"
+            ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10:duration=2",
+                   "-vf", f"hue=h={day / 3}", "-c:v", "libopenh264", "-b:v", "512k", str(path))  # fmt: skip
+        elif n % 100 == 1:
+            path = folder / "document.png"
+            page = Image.new("RGB", (768, 960), "white")
+            draw = ImageDraw.Draw(page)
+            lines = (
+                "Lumen Travel Report",
+                f"Order number {n}",
+                "Journey details",
+                "City centre to station",
+                "Departure 14 March 2026",
+                "Ticket includes breakfast",
+                "Please keep your receipt",
+            )
+            for i, line in enumerate(lines):
+                draw.text((36, 60 + i * 90), line, fill="black", font_size=32)
+            page.save(path)
+        else:
+            path = folder / f"IMG_{n:06d}.jpg"
+            picture(rng, n, (640, 480)).save(path, quality=86)
+        # Keep the timeline and job order independent of generation speed.
+        stamp = 1_609_459_200 + day * 86400 + (n - start) * 15
+        os.utime(path, (stamp, stamp))
+
+
+def mixed(out: Path, count: int) -> None:
+    if not 8 <= count <= 100_000:
+        sys.exit("mixed requires 8 to 100000 assets")
+    try:
+        out.mkdir(parents=True)
+    except FileExistsError:
+        sys.exit(f"{out} already exists, choose a new fixture folder")
+    with ProcessPoolExecutor(max_workers=min(5, os.process_cpu_count() or 1)) as workers:
+        jobs = [workers.submit(mixed_day, out, start, count) for start in range(0, count, 100)]
+        for job in jobs:
+            job.result()
+    print(f"{count} mixed assets in {out}")
 
 
 # --- videos -----------------------------------------------------------------
@@ -282,6 +333,11 @@ def main() -> None:
     if len(sys.argv) < 3 or not FFMPEG.exists():
         sys.exit(__doc__ if len(sys.argv) < 3 else f"{FFMPEG} is missing: run scripts/deps.sh")
     kind, out = sys.argv[1], Path(sys.argv[2])
+    if kind == "mixed":
+        if len(sys.argv) != 4 or not sys.argv[3].isdecimal():
+            sys.exit(__doc__)
+        mixed(out, int(sys.argv[3]))
+        return
     out.mkdir(parents=True, exist_ok=True)
     if kind == "library":
         library(out, int(sys.argv[3]))
