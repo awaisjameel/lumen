@@ -98,12 +98,13 @@ func TestResampleAverages(t *testing.T) {
 			pix[o], pix[o+1], pix[o+2] = 200, 200, 200
 		}
 	}
-	out := resample(pix, 4, 2, 2, 1)
-	if out[0] != 0 || out[3] != 200 {
-		t.Errorf("resampled %v, want [0 0 0 200 200 200]", out)
+	out := faceDetectorInput(pix, 4, 2, 2, 1, 2)
+	if !slices.Equal(out, []float32{0, 200, 0, 0, 0, 200, 0, 0, 0, 200, 0, 0}) {
+		t.Errorf("resampled %v, want three rows of [0 200] with black padding", out)
 	}
-	if up := resample(pix, 4, 2, 8, 4); len(up) != 8*4*3 {
-		t.Errorf("enlarged to %d bytes", len(up))
+	up := faceDetectorInput(pix, 4, 2, 8, 4, 8)
+	if len(up) != 8*8*3 || !slices.Equal(up[:8], []float32{0, 0, 0, 50, 150, 200, 200, 200}) {
+		t.Errorf("unexpected enlarged pixels: %v", up)
 	}
 }
 
