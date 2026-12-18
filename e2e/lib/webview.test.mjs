@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert'
 import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
-import { waitForAppPage } from './webview.mjs'
+import { usableGrid, waitForAppPage } from './webview.mjs'
 
 const appPage = { type: 'page', url: 'http://wails.localhost/' }
 const blank = { type: 'page', url: 'about:blank' }
@@ -100,4 +100,56 @@ test('stops at once, without waiting for the deadline, when Lumen cannot start',
   } finally {
     await port.close()
   }
+})
+
+test('a long grid wait covers the import deadline with short DevTools calls', async (t) => {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const waits = []
+  const page = {
+    async waitForFunction(check, options) {
+      waits.push(options.timeout)
+      if (now >= 180_000) return 'decoded'
+      now += options.timeout + 50
+      throw new DOMException('still waiting', 'TimeoutError')
+    },
+  }
+  assert.equal(await usableGrid(page, 185_000), 'decoded')
+  assert.deepEqual(waits, [30_000, 30_000, 30_000, 30_000, 30_000, 30_000, 4_700])
+})
+
+test('the grid wait stops at its deadline and propagates browser errors immediately', async (t) => {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  for (const error of [new DOMException('still waiting', 'TimeoutError'), new Error('detached')]) {
+    const waits = []
+    const page = {
+      async waitForFunction(check, options) {
+        waits.push(options.timeout)
+        now += options.timeout
+        throw error
+      },
+    }
+    await assert.rejects(usableGrid(page, 45_000), (actual) => actual === error)
+    assert.deepEqual(waits, error.name === 'TimeoutError' ? [30_000, 15_000] : [30_000])
+  }
+})
+
+test('the grid needs the first eight images to be decoded, even if later images are ready', async () => {
+  const images = Array.from({ length: 9 }, () => ({ complete: true, naturalWidth: 256 }))
+  const page = {
+    async waitForFunction(check, options) {
+      assert.deepEqual(options, { timeout: 30_000, polling: 16 })
+      const root = { querySelectorAll: () => images }
+      assert.equal(check(root), true)
+      images[0].complete = false
+      assert.equal(check(root), false)
+      images[0].complete = true
+      images[7].naturalWidth = 0
+      assert.equal(check(root), false)
+      images.length = 7
+      assert.equal(check(root), false)
+    },
+  }
+  await usableGrid(page)
 })
