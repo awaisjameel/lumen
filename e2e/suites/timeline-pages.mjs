@@ -30,15 +30,30 @@ s.watch(page, {
   expected: (row) => row.kind === 'response' && row.status === 404 && row.url.includes(`/media/thumb/${after}/`),
 })
 
+// The grid can change its column count as the route settles. A single
+// scroll based on the old layout can leave the target outside the virtual
+// rows forever. Recalculate from the live grid until the tile is in view.
 const scrollTo = (index) =>
-  page.$eval(
-    '.scroller',
-    (grid, index) => {
+  page.waitForFunction(
+    (index, selector) => {
+      const grid = document.querySelector('.scroller')
+      const tile = grid.querySelector(selector)
+      if (tile) {
+        const bounds = grid.getBoundingClientRect()
+        const rect = tile.getBoundingClientRect()
+        if (rect.height && rect.top >= bounds.top && rect.bottom <= bounds.bottom) return true
+      }
       const row = grid.querySelector('.row:has(.cells)')
+      if (!row) return false
       const columns = row.querySelectorAll('.cell').length
-      grid.scrollTop = 48 + Math.max(0, Math.floor(index / columns) - 1) * row.getBoundingClientRect().height
+      // The first day's heading leaves the target just below the top.
+      const top = Math.floor(index / columns) * row.offsetHeight
+      if (grid.scrollTop !== top) grid.scrollTop = top
+      return false
     },
+    {},
     index,
+    cell(newest - index),
   )
 
 try {
@@ -75,10 +90,7 @@ try {
 
   phase = 'grid anchor'
   await scrollTo(pageSize - 1)
-  // The scroller has already brought the row into view. Wait for that
-  // specific tile, then use the harness's native click on its handle.
-  const boundary = await page.waitForSelector(cell(before), { visible: true })
-  await boundary.click()
+  await page.click(cell(before))
   await page.waitForSelector(active(before))
 
   phase = 'grid next page'
@@ -122,7 +134,6 @@ try {
 
   phase = 'last page'
   await scrollTo(count - 1)
-  await page.waitForSelector(cell(newest - count + 1))
   s.check('the end of the day loads its own bounded page',
     [...requests.values()].some((row) => row.phase === phase && row.method === 'TimelinePage' &&
       row.args[2] === Math.floor((count - 1) / pageSize) * pageSize && row.bytes > 0))

@@ -146,16 +146,8 @@ func (o *OCR) detect(pix []byte, w, h int) ([]image.Rectangle, error) {
 	// Sides in multiples of 32, as the detector's strides need.
 	dw := max(32, int(math.Round(float64(w)*scale/32))*32)
 	dh := max(32, int(math.Round(float64(h)*scale/32))*32)
-	small := resample(pix, w, h, dw, dh)
 	plane := dw * dh
-	data := make([]float32, 3*plane)
-	mean := [3]float32{0.485, 0.456, 0.406}
-	std := [3]float32{0.229, 0.224, 0.225}
-	for i := range plane {
-		for c := range 3 { // BGR, as PaddleOCR reads images with OpenCV
-			data[c*plane+i] = (float32(small[3*i+2-c])/255 - mean[c]) / std[c]
-		}
-	}
+	data := textDetectorInput(pix, w, h, dw, dh)
 	in, err := ort.NewTensor(ort.NewShape(1, 3, int64(dh), int64(dw)), data)
 	if err != nil {
 		return nil, err
@@ -175,6 +167,12 @@ func (o *OCR) detect(pix []byte, w, h int) ([]image.Rectangle, error) {
 		}
 	}
 	return textBoxes(prob, dw, dh, w, h), nil
+}
+
+func textDetectorInput(pix []byte, w, h, dw, dh int) []float32 {
+	data := make([]float32, 3*dw*dh)
+	rgbImage{pix, w, h, w}.writeBGR(data, dw, dh, dw, dh, &textScale)
+	return data
 }
 
 // textBoxes finds the regions of a w x h probability map: the connected
@@ -236,21 +234,9 @@ func textBoxes(prob []float32, w, h, imgW, imgH int) []image.Rectangle {
 // rest of dst stays as it was (zero).
 func cropInto(dst []float32, width int, pix []byte, w int, box image.Rectangle) {
 	bw, bh := box.Dx(), box.Dy()
-	crop := make([]byte, bw*bh*3)
-	for y := range bh {
-		copy(crop[y*bw*3:(y+1)*bw*3], pix[((box.Min.Y+y)*w+box.Min.X)*3:])
-	}
+	crop := rgbImage{pix[(box.Min.Y*w+box.Min.X)*3:], bw, bh, w}
 	cw := max(1, min(width, int(math.Ceil(ocrRecHeight*float64(bw)/float64(bh)))))
-	scaled := resample(crop, bw, bh, cw, ocrRecHeight)
-	plane := ocrRecHeight * width
-	for y := range ocrRecHeight {
-		for x := range cw {
-			o := (y*cw + x) * 3
-			for c := range 3 { // BGR
-				dst[c*plane+y*width+x] = float32(scaled[o+2-c])/127.5 - 1
-			}
-		}
-	}
+	crop.writeBGR(dst, width, ocrRecHeight, cw, ocrRecHeight, &lineScale)
 }
 
 // recognise runs the recogniser on n crops of width pixels (data, planar BGR)
