@@ -1,6 +1,5 @@
-// Waits for a started Lumen's WebView to list its app page on the DevTools
-// port. Kept free of puppeteer so the harness checks in scripts/lint.sh can
-// test it without the e2e dependencies installed.
+// WebView readiness checks. Kept free of Puppeteer imports so scripts/lint.sh
+// can test them without the e2e dependencies installed.
 
 /**
  * The first launch on a fresh CI runner has taken anywhere from 3 s to over
@@ -53,5 +52,28 @@ export async function waitForAppPage(
     if (waited >= deadline)
       throw new Error(`the WebView did not open its app page within ${Math.round(waited / 1000)} s: ${seen}`)
     await sleep(POLL_MS)
+  }
+}
+
+/** Usable means the grid's first eight thumbnails have decoded. */
+export async function usableGrid(page, timeout = 30_000) {
+  const decoded = (root = document) => {
+    const imgs = [...root.querySelectorAll('.scroller .cell img')]
+    return imgs.length >= 8 && imgs.slice(0, 8).every((i) => i.complete && i.naturalWidth > 0)
+  }
+  // One wait holds a DevTools call open. On a large import the grid can
+  // take longer than the protocol's three-minute limit. Keep each call
+  // short without extending the original deadline or hiding browser errors.
+  const deadline = performance.now() + timeout
+  let remaining = timeout
+  for (;;) {
+    const interval = Math.min(remaining, 30_000)
+    try {
+      return await page.waitForFunction(decoded, { timeout: interval, polling: 16 })
+    } catch (error) {
+      if (error.name !== 'TimeoutError' || interval === remaining) throw error
+      remaining = Math.ceil(deadline - performance.now())
+      if (remaining <= 0) throw error
+    }
   }
 }

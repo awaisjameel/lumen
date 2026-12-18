@@ -95,7 +95,7 @@ try {
       report.firstUsableThumbnailsMs = elapsed(start)
     },
     (err) => {
-      report.thumbnailError = String(err)
+      report.thumbnailError = err.cause ? `${err} (${err.cause})` : String(err)
     },
   )
   let nextMemory = 0
@@ -114,10 +114,9 @@ try {
     return progress
   }, drained)
   report.importMs = elapsed(start)
-  await first
-  assert(!report.thumbnailError, report.thumbnailError)
   report.assetsPerSecond = expected / (report.importMs / 1000)
   report.frameGaps = await page.evaluate(() => window.indexFrameGaps())
+  await first
   const complete = await waitUntil(scans, (lines) => lines.length > earlier, Math.min(timeout, 60_000))
   report.importScan = complete.at(-1)
 
@@ -145,5 +144,7 @@ report.jobs = JSON.parse(
   execFileSync(process.env.PYTHON ?? 'python', [join(E2E, 'lib', 'index_jobs.py'), dataDir], { encoding: 'utf8' }),
 )
 writeFileSync(join(dataDir, 'index-report.json'), JSON.stringify(report, null, 2))
+// A failed thumbnail check still leaves frame, rescan and job evidence.
+assert(!report.thumbnailError, report.thumbnailError)
 assert(report.jobs.every(({ status }) => status !== 'pending' && status !== 'waiting'), 'durable jobs did not drain')
 console.log(JSON.stringify(report, null, 2))

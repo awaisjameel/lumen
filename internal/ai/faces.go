@@ -197,17 +197,7 @@ func (f *Faces) Detect(pix []byte, w, h int, minScore float32) ([]Face, error) {
 	side := f.m.DetectSize
 	scale := float64(side) / float64(max(w, h))
 	dw, dh := max(1, int(math.Round(float64(w)*scale))), max(1, int(math.Round(float64(h)*scale)))
-	small := resample(pix, w, h, dw, dh)
-	// Planar BGR, 0..255, the rest of the square zero (YuNet was trained on
-	// OpenCV's BGR images).
-	plane := side * side
-	data := make([]float32, 3*plane)
-	for y := range dh {
-		for x := range dw {
-			o, i := (y*dw+x)*3, y*side+x
-			data[i], data[plane+i], data[2*plane+i] = float32(small[o+2]), float32(small[o+1]), float32(small[o])
-		}
-	}
+	data := faceDetectorInput(pix, w, h, dw, dh, side)
 	in, err := ort.NewTensor(ort.NewShape(1, 3, int64(side), int64(side)), data)
 	if err != nil {
 		return nil, err
@@ -218,6 +208,13 @@ func (f *Faces) Detect(pix []byte, w, h int, minScore float32) ([]Face, error) {
 		return nil, fmt.Errorf("run face detector: %w", err)
 	}
 	return detectFaces(outs, side, w, h, minScore)
+}
+
+// YuNet takes a square of OpenCV BGR values, with the unused area black.
+func faceDetectorInput(pix []byte, w, h, dw, dh, side int) []float32 {
+	data := make([]float32, 3*side*side)
+	rgbImage{pix, w, h, w}.writeBGR(data, side, side, dw, dh, &faceScale)
+	return data
 }
 
 // detectFaces validates the detector's outputs before decoding image-space faces.
@@ -396,6 +393,7 @@ func align(pix []byte, w, h int, lm [5][2]float64, side int) (crop []byte, insid
 	// crop = [a -b; b a] * (image - m) + t, so image = inverse applied to crop.
 	a, b := num1/den, num2/den
 	inv := 1 / (a*a + b*b)
+	src := rgbImage{pix, w, h, w}
 	srcPerPixel := math.Sqrt(inv) // image pixels per crop pixel
 	n := min(4, max(1, int(math.Ceil(srcPerPixel))))
 	for v := range side {
@@ -408,7 +406,7 @@ func align(pix []byte, w, h int, lm [5][2]float64, side int) (crop []byte, insid
 					dv := float64(v) + (float64(sv)+0.5)/float64(n) - 0.5 - ty
 					x, y := inv*(a*du+b*dv)+mx, inv*(-b*du+a*dv)+my
 					in = in && x >= 0 && y >= 0 && x <= float64(w-1) && y <= float64(h-1)
-					c := bilinear(pix, w, h, x, y)
+					c := src.bilinear(x, y)
 					acc[0], acc[1], acc[2] = acc[0]+c[0], acc[1]+c[1], acc[2]+c[2]
 				}
 			}
@@ -420,67 +418,6 @@ func align(pix []byte, w, h int, lm [5][2]float64, side int) (crop []byte, insid
 		}
 	}
 	return crop, inside
-}
-
-// bilinear samples an RGB image at (x, y); outside it is black.
-func bilinear(pix []byte, w, h int, x, y float64) [3]float64 {
-	if x < 0 || y < 0 || x > float64(w-1) || y > float64(h-1) {
-		return [3]float64{}
-	}
-	x0, y0 := int(x), int(y)
-	fx, fy := x-float64(x0), y-float64(y0)
-	// The four neighbours (repeating the last row or column at the edge),
-	// and their weights.
-	dx, dy := 3, 3*w
-	if x0 == w-1 {
-		dx = 0
-	}
-	if y0 == h-1 {
-		dy = 0
-	}
-	i := (y0*w + x0) * 3
-	w00, w10, w01, w11 := (1-fx)*(1-fy), fx*(1-fy), (1-fx)*fy, fx*fy
-	var c [3]float64
-	for ch := range 3 {
-		c[ch] = float64(pix[i+ch])*w00 + float64(pix[i+dx+ch])*w10 + float64(pix[i+dy+ch])*w01 + float64(pix[i+dy+dx+ch])*w11
-	}
-	return c
-}
-
-// resample scales an RGB image to dw x dh: averaging the covered pixels when
-// shrinking (so small faces survive), bilinear when enlarging.
-func resample(pix []byte, w, h, dw, dh int) []byte {
-	out := make([]byte, dw*dh*3)
-	sx, sy := float64(w)/float64(dw), float64(h)/float64(dh)
-	if sx <= 1 && sy <= 1 {
-		for y := range dh {
-			for x := range dw {
-				c := bilinear(pix, w, h, max(0, min(float64(w-1), (float64(x)+0.5)*sx-0.5)), max(0, min(float64(h-1), (float64(y)+0.5)*sy-0.5)))
-				o := (y*dw + x) * 3
-				out[o], out[o+1], out[o+2] = uint8(c[0]+0.5), uint8(c[1]+0.5), uint8(c[2]+0.5)
-			}
-		}
-		return out
-	}
-	for y := range dh {
-		y0 := int(float64(y) * sy)
-		y1 := max(y0+1, min(h, int(float64(y+1)*sy)))
-		for x := range dw {
-			x0 := int(float64(x) * sx)
-			x1 := max(x0+1, min(w, int(float64(x+1)*sx)))
-			var r, g, b, n int
-			for yy := y0; yy < y1; yy++ {
-				row := pix[(yy*w+x0)*3 : (yy*w+x1)*3]
-				for i := 0; i+2 < len(row); i += 3 {
-					r, g, b = r+int(row[i]), g+int(row[i+1]), b+int(row[i+2])
-				}
-				n += x1 - x0
-			}
-			o := (y*dw + x) * 3
-			out[o], out[o+1], out[o+2] = uint8((r+n/2)/n), uint8((g+n/2)/n), uint8((b+n/2)/n)
-		}
-	}
-	return out
 }
 
 // nonMaxSuppress keeps the surest of any faces overlapping by more than

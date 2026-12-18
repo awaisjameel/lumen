@@ -64,7 +64,13 @@ photo batch waits for at most one video. A model's turn is always taken
 before the CPU threads its work needs. New SigLIP
 bundles describe both towers' input and output names in their manifest,
 so the engine can open the actual session directly. Older bundles discover
-their names from the graph. The OCR stage checks eligible batches in the
+their names from the graph.
+
+Face detection and OCR resize RGB pixels directly into the models' planar
+BGR inputs. They round to bytes before converting to each model's scale.
+Text lines use the original image's row stride and the line's own edges,
+so neither cropping nor resizing needs a temporary image.
+The OCR stage checks eligible batches in the
 reader pool and uses the writer to recheck and remove stale jobs.
 
 **Misnamed photos.** The extension says whether a file is media, and the first bytes say which decoder reads a photo (`contentFamily` in `internal/media`): a JPEG saved as `.heic` or a JPEG XL named `.jpg` is read as what it is. Camera RAW is believed by name, because it is a TIFF inside. Photos indexed before this are read again only where the name had chosen the wrong decoder.

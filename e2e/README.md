@@ -152,6 +152,26 @@ samples reduced to a peak, and durable job outcomes by stage and format. Use
 the scanner's logged duration for short rescans, since the harness observes
 completion at 500 ms intervals.
 
+The grid has up to ten minutes (or the shorter phase timeout) to show
+eight decoded thumbnails. A scan that adds newer days faster than it can
+prepare their thumbnails can keep changing the first screen. The harness
+checks that same screen across short DevTools waits. A missed deadline
+still fails the run after saving frame gaps, rescan and durable job outcomes.
+
+To run a reproducible mixed import from this directory, choose a new
+fixture folder and a new library folder. Keep the fixture for all builds:
+
+```bash
+python fixtures/build.py mixed .work/mixed-100k 100000
+LUMEN_PERF_OCR=on node perf/index.mjs ../bin/Lumen.exe .work/import-1 .work/mixed-100k 100000
+```
+
+The generator accepts 8 to 100,000 assets. At full size it writes 98,900
+synthetic JPEGs (640 by 480 or portrait), 1,000 PNG documents and 100 short
+H.264 clips across 1,000 days. The small images exercise the detector at
+its input size. Include larger photos and real faces in separate comparisons.
+As in a real library, only eligible images get OCR jobs.
+
 Use the same contents and run settings on both drives for a storage
 comparison. Record whether each run uses warm filesystem caches, the AI
 device, and the corpus's format mix. A large library can take hours.
@@ -168,11 +188,13 @@ can overlap across goroutines. Compare their durations alongside wall-clock
 throughput. Use untraced runs for frame and memory comparisons.
 `LUMEN_PERF_MEMORY=0` omits process-tree sampling when isolating its overhead.
 
-To isolate per-file metadata work on warm filesystem caches:
+To isolate metadata reads on warm filesystem caches and pixel preparation
+for the face and text models, run from the repository root:
 
 ```bash
 source scripts/env.sh
 go test -run '^$' -bench '^BenchmarkPhotoMetadata$' -benchmem -count=6 -timeout 120s ./internal/media
+go test -run '^$' -bench '^BenchmarkModelPixels$' -benchmem -count=5 -timeout 120s ./internal/ai
 ```
 
 The `favourite-undo` suite records forward capture and inverse call counts,
