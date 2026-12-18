@@ -1,6 +1,6 @@
 module lumen
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/bep/imagemeta v1.2.1
