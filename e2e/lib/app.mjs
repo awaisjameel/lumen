@@ -55,6 +55,14 @@ export async function launch({ exe, dataDir, port, env = {}, args = [] }) {
     kill(proc)
     throw new Error('no app page')
   }
+  // The user may be working in another application while a run goes on,
+  // and a window Windows does not put in front receives no focus events: a
+  // control that opens on focus, such as the search history, stays shut.
+  // Focus emulation makes the page behave as the focused window does for as
+  // long as the session stays attached. Fullscreen also needs the native
+  // window in front, which only foreground() can give it.
+  const focus = await page.createCDPSession()
+  await focus.send('Emulation.setFocusEmulationEnabled', { enabled: true })
   // A control can be drawn again between being found and being clicked (a
   // notice updating its actions). A locator finds it again; a handle fails.
   page.click = (selector, options) => page.locator(selector).click(options)
@@ -200,6 +208,46 @@ export async function resize(page, width, height) {
   if (Math.abs(size[0] - width) > 2 || Math.abs(size[1] - height) > 2)
     console.warn(`resize: asked for ${width}x${height}, the window stayed ${size.join('x')}`)
   await sleep(300)
+}
+
+/**
+ * Brings the app's own window to the front. WebView2 refuses fullscreen to a
+ * window that is not in the foreground, and the user may be working in
+ * another application while a run goes on, so a step that enters fullscreen
+ * calls this first. Windows lets only the foreground thread hand the
+ * foreground on: the script joins that thread's input queue for the call
+ * instead of sending keystrokes another window would receive.
+ */
+export function foreground(app) {
+  const script = `
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class LumenForeground {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+}
+'@
+$window = (Get-Process -Id ${app.proc.pid}).MainWindowHandle
+if ($window -eq [IntPtr]::Zero) { 'no-window'; exit }
+if ([LumenForeground]::GetForegroundWindow() -ne $window) {
+  $self = [LumenForeground]::GetCurrentThreadId()
+  $front = [LumenForeground]::GetWindowThreadProcessId([LumenForeground]::GetForegroundWindow(), [IntPtr]::Zero)
+  $joined = $front -ne 0 -and $front -ne $self -and [LumenForeground]::AttachThreadInput($self, $front, $true)
+  if ([LumenForeground]::IsIconic($window)) { [void][LumenForeground]::ShowWindow($window, 9) }
+  [void][LumenForeground]::BringWindowToTop($window)
+  [void][LumenForeground]::SetForegroundWindow($window)
+  if ($joined) { [void][LumenForeground]::AttachThreadInput($self, $front, $false) }
+}
+if ([LumenForeground]::GetForegroundWindow() -eq $window) { 'front' } else { 'behind' }`
+  const state = execFileSync('powershell', ['-NoProfile', '-Command', script]).toString().trim()
+  if (state !== 'front') throw new Error(`the Lumen window could not be brought to the front (${state})`)
 }
 
 /** Moves the app's router to path, as a link would, without reloading the page. */
