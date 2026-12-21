@@ -245,6 +245,13 @@ Each page releases its read transaction before checking paths and reserving
 names. The runners revalidate visibility and source files before publishing
 each output.
 
+**File history.** Export, Organise and compression check each journal row's
+source by asset ID against the current visibility rules. Compression also
+checks the registered output, when present, and the destination folder.
+The checks apply before counting or paging, so reading a short history
+does not require a list of every visible asset. Recovery still reads the
+private journal, including entries hidden from the user.
+
 **Export.** A run publishes several files at once when none of the drives it
 reads from or writes to seeks. `fileops.Drives` asks each drive once through
 `core.SeekPenalty`, and the scanner's hash readers use the same check. A run takes up to eight files

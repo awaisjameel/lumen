@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// Public journal reads check the assets of each row by primary key. Building
+// a list of every visible asset would scan the library even for one outcome.
+var journalSourceVisible = visibleAssetID("j.asset_id")
+
 // Journal readers release their SQLite snapshot before the caller handles a
 // row, since the filesystem work can take a while and writes its own checkpoints.
 const journalPageSize = 128

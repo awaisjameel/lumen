@@ -438,7 +438,7 @@ func (s *Store) AssetTags(ctx context.Context, assetID int64, minScore float64) 
 		return t, err
 	}, `SELECT t.id, t.name, t.kind, x.source, COALESCE(x.score, 0)
 		FROM asset_tags x JOIN tags t ON t.id = x.tag_id
-		WHERE x.asset_id = ? AND EXISTS (SELECT 1 FROM assets WHERE id = x.asset_id AND `+visible+`)
+		WHERE x.asset_id = ? AND `+visibleAssetID("x.asset_id")+`
 		AND `+tagApplies+` AND NOT `+labelBlocked(core.BlockTag, "t.id")+`
 		ORDER BY x.source = 'user' DESC, x.score DESC, `+byName("t.name"), assetID, minScore)
 }

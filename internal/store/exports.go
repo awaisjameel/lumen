@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"iter"
-	"strconv"
 
 	"lumen/internal/core"
 )
@@ -59,31 +58,27 @@ func (s *Store) HasInterruptedExports(ctx context.Context) (bool, error) {
 
 // ExportJobs reads journal entries, including those needed for recovery.
 func (s *Store) ExportJobs(ctx context.Context, batch int64) ([]core.ExportJob, error) {
-	return s.exportJobs(ctx, batch, false)
+	if batch == 0 {
+		return queryAll(ctx, s.r, scanExportJob, exportSelect+" ORDER BY id")
+	}
+	return queryAll(ctx, s.r, scanExportJob, exportBatchSelect+" ORDER BY id", batch)
 }
 
 // VisibleExportJobs leaves covered and trashed paths out of public history.
 func (s *Store) VisibleExportJobs(ctx context.Context, batch int64) ([]core.ExportJob, error) {
-	return s.exportJobs(ctx, batch, true)
-}
-
-func (s *Store) exportJobs(ctx context.Context, batch int64, visibleOnly bool) ([]core.ExportJob, error) {
-	where := " WHERE batch = ?"
-	args := []any{batch}
 	if batch == 0 {
-		where, args = " WHERE 1", nil
+		return queryAll(ctx, s.r, scanExportJob, recentExports, exportHistory)
 	}
-	order := " ORDER BY id"
-	if visibleOnly {
-		where += " AND asset_id IN (SELECT id FROM assets WHERE " + visible + ")"
-	}
-	if visibleOnly && batch == 0 {
-		order = " ORDER BY id DESC LIMIT " + strconv.Itoa(exportHistory)
-	}
-	return queryAll(ctx, s.r, scanExportJob, exportSelect+where+order, args...)
+	return queryAll(ctx, s.r, scanExportJob, visibleExportBatch, batch)
 }
 
-const exportSelect = "SELECT id, batch, asset_id, from_path, to_path, size, mtime, state, error, temp, digest, options FROM export_jobs"
+const exportSelect = "SELECT id, batch, asset_id, from_path, to_path, size, mtime, state, error, temp, digest, options FROM export_jobs j"
+const exportBatchSelect = exportSelect + " WHERE batch = ?"
+
+var (
+	recentExports      = exportSelect + " WHERE " + journalSourceVisible + " ORDER BY id DESC LIMIT ?"
+	visibleExportBatch = exportBatchSelect + " AND " + journalSourceVisible + " ORDER BY id"
+)
 
 func scanExportJob(r *sql.Rows) (j core.ExportJob, err error) {
 	var options string
@@ -109,7 +104,7 @@ func (s *Store) RequireExportBatch(ctx context.Context, batch int64) error {
 // PendingExports reads the rows a run or retry can still act on.
 func (s *Store) PendingExports(ctx context.Context, batch int64) iter.Seq2[core.ExportJob, error] {
 	return journalEntries(int64(0), func(j core.ExportJob) int64 { return j.ID }, func(after int64) ([]core.ExportJob, error) {
-		return queryAll(ctx, s.r, scanExportJob, exportSelect+" WHERE batch = ? AND id > ? AND state IN (?, ?, ?) ORDER BY id LIMIT ?",
+		return queryAll(ctx, s.r, scanExportJob, exportBatchSelect+" AND id > ? AND state IN (?, ?, ?) ORDER BY id LIMIT ?",
 			batch, after, core.ExportPlanned, core.ExportFailed, core.ExportCancelled, journalPageSize)
 	})
 }
@@ -147,7 +142,7 @@ func (s *Store) CancelRemainingExports(ctx context.Context, batch int64, unstart
 func (s *Store) ExportAllowed(ctx context.Context, id int64, destination string) error {
 	return s.read(ctx, func(tx *sql.Tx) error {
 		var ok bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM assets WHERE id = ? AND "+visible+")", id).Scan(&ok); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT "+visibleAssetID("?"), id).Scan(&ok); err != nil {
 			return err
 		}
 		if !ok {

@@ -276,7 +276,7 @@ func (s *Store) OrganiseMoves(ctx context.Context, runID int64, descending bool,
 }
 
 const organiseMoveSelect = `SELECT seq, COALESCE(file_id, 0), asset_id, root, from_path, to_path, size, mtime,
-	renamed, sidecar, state, COALESCE(error, '') FROM organise_moves`
+	renamed, sidecar, state, COALESCE(error, '') FROM organise_moves j`
 
 // OrganiseWork visits eligible moves in execution or Undo order, closing each
 // page before the runner writes any checkpoints.
@@ -303,10 +303,11 @@ func scanOrganiseMove(r *sql.Rows) (m OrganiseMove, err error) {
 	return m, err
 }
 
+var visibleOrganiseMoves = organiseMoveSelect + " WHERE run_id = ? AND " + journalSourceVisible + " ORDER BY seq"
+
 // VisibleOrganiseMoves is the public file-operation outcome list.
 func (s *Store) VisibleOrganiseMoves(ctx context.Context, runID int64) ([]OrganiseMove, error) {
-	return queryAll(ctx, s.r, scanOrganiseMove, organiseMoveSelect+` WHERE run_id = ?
-		AND asset_id IN (SELECT id FROM assets WHERE `+visible+`) ORDER BY seq`, runID)
+	return queryAll(ctx, s.r, scanOrganiseMove, visibleOrganiseMoves, runID)
 }
 
 // SetOrganiseRunState records where a run stands.
@@ -430,7 +431,7 @@ func (s *Store) OrganiseMovable(ctx context.Context, m OrganiseMove) (refusal st
 			return nil
 		}
 		var ok bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM assets WHERE id = ? AND "+visible+")", m.AssetID).Scan(&ok); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT "+visibleAssetID("?"), m.AssetID).Scan(&ok); err != nil {
 			return err
 		}
 		if !ok {

@@ -90,6 +90,7 @@ go test -timeout 900s -run '^$' -bench '^BenchmarkFileBatches$' -benchtime=1x -c
 go test -timeout 900s -run '^$' -bench '^BenchmarkOrganiseCollisions$' -benchtime=1x -count=5 -benchmem ./services
 go test -timeout 900s -run '^$' -bench '^BenchmarkOrganiseSelectedSource$' -benchtime=5x -count=3 -benchmem ./services
 go test -timeout 900s -run '^$' -bench '^BenchmarkCopyPlanningReads$' -benchtime=4x -count=5 -benchmem ./internal/store
+go test -timeout 900s -run '^$' -bench '^BenchmarkFileHistoryReads$' -benchtime=5x -count=4 -benchmem ./internal/store
 ```
 
 The file batch benchmark reports export planning and publication, organise
@@ -97,6 +98,9 @@ planning, moves and Undo, compression planning and publication, PNG encoding
 and verification, settlement of a 32 MiB published output, and the cost of
 resuming a settled 10,000-row journal. The copy-planning read benchmark isolates
 SQLite from file checks and journal writes.
+The history benchmark reads 128-row and 10,000-row journals in a library
+of 100,000 photos. It loads a whole export batch and Organise run, then
+counts compression outcomes and reads the last 100 of each run.
 The collision benchmark measures preview and journal writes for 1,024 photos
 with the same destination name and an existing sidecar at the first name.
 The selected-source benchmark previews a 128-file folder in a 100,128-photo
