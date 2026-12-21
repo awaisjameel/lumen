@@ -10,9 +10,9 @@ require (
 	github.com/theupdateframework/go-tuf/v2 v2.6.0
 	github.com/wailsapp/wails/v3 v3.0.0-beta.30
 	github.com/yalue/onnxruntime_go v1.27.0
-	github.com/zeebo/xxh3 v1.1.0
+	github.com/zeebo/xxh3 v1.2.0
 	golang.org/x/image v0.48.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.44.0
 )
 
