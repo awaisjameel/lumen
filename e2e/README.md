@@ -193,6 +193,67 @@ can overlap across goroutines. Compare their durations alongside wall-clock
 throughput. Use untraced runs for frame and memory comparisons.
 `LUMEN_PERF_MEMORY=0` omits process-tree sampling when isolating its overhead.
 
+### Foreground frame and input measurements
+
+Use a quiet Windows desktop. Leave the window in front for the whole
+measurement. The probe turns off focus emulation, brings its own window
+forward and rejects a window that loses focus or visibility. Both indexing
+probes allow AI on battery in the scratch library. Record the power source,
+power plan, display refresh rate, hardware, other work and filesystem cache
+state alongside the results. Keep the same source folders and alternate
+production builds A/B then B/A, always with a new data directory.
+
+```bash
+python fixtures/build.py mixed .work/small 300
+python fixtures/build.py mixed .work/large 100000
+node perf/stalls.mjs ../bin/Lumen.exe .work/scan-a .work/large 100000 scan
+node perf/stalls.mjs ../bin/Lumen.exe .work/import-a .work/small 300 import
+LUMEN_PERF_TRACE=0 node perf/stalls.mjs ../bin/Lumen.exe .work/light-a .work/small 300 browse
+node --test perf/indexing.test.mjs perf/stalls-metrics.test.mjs
+```
+
+Each window lasts ten seconds. The first starts at navigation after adding
+the folder. `scan` stops after passive viewing and reports the rate of
+ingestion to the last progress sample. The scan must still be running.
+`browse` adds a second window with eight Page Downs, eight Page Ups,
+selection, opening the photo and closing it. Use a fixture tall enough to
+scroll with a photo first. `import` also waits for every stage to drain,
+reports full throughput and repeats both windows on the indexed library.
+The second load has warm caches. Check the stage samples before comparing
+windows. A small import can finish scanning before the first frame.
+
+For a competing workload, start this command in a second Git Bash before
+repeating the same comparisons. It keeps four CPU threads busy until you
+press Ctrl+C in that terminal. Record the number of logical processors.
+
+```bash
+node -e 'const {Worker}=require("node:worker_threads"); for(let i=0;i<4;i++) new Worker("let x=0;for(;;) x=Math.sin(x+1)",{eval:true})'
+```
+
+Read `stalls.json` only when `complete` is true. Times are milliseconds.
+Frame gaps belong to the window where they end. Rates per minute count
+strictly over 50, 100 and 250 ms, in that order. The first eight decoded
+thumbnails are timed from adding the source or reloading the control.
+A null first-thumbnail time means the scan wait expired. Key timestamps and Event Timing
+durations use the document clock. WebView2 rounds durations in 8 ms steps
+and omits short events below the 16 ms reporting threshold. The Enter to
+decoded original time includes the driver and is separate from next paint.
+
+By default the probe records long tasks, virtual grid height changes and
+DevTools layout and paint slices in addition to progress. Match each
+`lumen-start` in `timeline.json` to the corresponding document's `mark`.
+Trace rows contain name, start and duration in microseconds, process ID
+and thread ID. Each long gap's `context` reports the overlap in milliseconds
+by slice type on that document's main thread. Nested slices can overlap.
+Add the document's `origin` to renderer milliseconds to
+compare with wall-clock host samples. These cover CPU, disk queue length,
+the busiest available GPU engine instance and private MiB of the process
+tree identified at startup. Short peaks and later child processes may be
+missed. Use English Windows counter names. Repeat with
+`LUMEN_PERF_TRACE=0` to omit those diagnostics and memory sampling.
+
+### Focused benchmarks
+
 To isolate metadata reads on warm filesystem caches and pixel preparation
 for the face and text models, run from the repository root:
 

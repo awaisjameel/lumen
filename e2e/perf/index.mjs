@@ -48,7 +48,7 @@ function sampleMemory() {
 }
 
 try {
-  await prepareImport(page, Boolean(source), ocr === 'on')
+  await prepareImport(page, { videos: Boolean(source), ocr: ocr === 'on' })
   await page.evaluateOnNewDocument(() => {
     // Bounded even when a slow disk or CPU needs many hours to finish.
     const bins = new Uint32Array(1001)

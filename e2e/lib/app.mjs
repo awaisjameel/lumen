@@ -25,7 +25,8 @@ export async function launch({ exe, dataDir, port, env = {}, args = [], emulateF
     inherited.PATH = [join(windows, 'System32'), windows].join(delimiter)
   }
   const proc = spawn(exe, args, {
-    // The AI stages run on battery too: a laptop's tests must not wait for mains.
+    // Keep the launch flag for older builds. Current indexing probes also
+    // set the scratch preference through the library service.
     env: {
       ...inherited,
       LUMEN_AI_ON_BATTERY: '1',

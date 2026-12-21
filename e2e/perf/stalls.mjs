@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { close, foreground, launch, lib, processTree, sleep, usableGrid } from '../lib/app.mjs'
 import { PERF_PORT } from '../lib/suite.mjs'
 import { drained, prepareImport } from './indexing.mjs'
-import { frameWindow } from './stalls-metrics.mjs'
+import { frameWindow, gapContext, keyTimings, rendererSlices } from './stalls-metrics.mjs'
 
 const [exe, data, source, count, mode] = process.argv.slice(2)
 const expected = Number(count)
@@ -27,6 +27,7 @@ const save = () => writeFileSync(join(dataDir, 'stalls.json'), JSON.stringify(re
 function observe(trace) {
   const data = { origin: performance.timeOrigin, frames: [], keys: [], paints: [], tasks: [], refresh: [], lost: [] }
   window.stalls = data
+  if (!PerformanceObserver.supportedEntryTypes.includes('event')) throw new Error('Event Timing unavailable')
   const tick = (now) => {
     data.frames.push(now)
     requestAnimationFrame(tick)
@@ -112,10 +113,16 @@ async function observeLibrary(name) {
   const { frames, ...events } = observed
   result.events = events
   result.passive = frameWindow(frames, 0, windowMs)
-  if (!scan) result.active = frameWindow(frames, windowMs, windowMs)
+  if (!scan) {
+    result.active = frameWindow(frames, windowMs, windowMs)
+    result.keyMs = keyTimings(events)
+  }
   assert(events.focused && !events.lost.length, 'window lost focus or visibility')
   assert(frames.at(-1) >= (scan ? 1 : 2) * windowMs, 'incomplete window')
-  if (!scan) assert(events.keys.length === 19 && events.keys.at(-1) < 2 * windowMs, 'incomplete script')
+  assert(result.passive.count && (scan || result.active.count), 'no frames in a window')
+  if (!scan) {
+    assert(events.keys.length === 19 && events.keys[0] >= windowMs && events.keys.at(-1) < 2 * windowMs, 'incomplete script')
+  }
   save()
 }
 
@@ -152,17 +159,19 @@ Get-Counter -Counter $counters -Continuous -ErrorAction SilentlyContinue | ForEa
   lines.on('line', (line) => report.host.push(JSON.parse(line)))
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('host counters timed out')), 30_000)
-    lines.once('line', resolve)
-    lines.once('close', resolve)
+    const ready = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    lines.once('line', ready)
+    lines.once('close', ready)
     sampler.once('error', reject)
-    lines.once('line', () => clearTimeout(timer))
-    lines.once('close', () => clearTimeout(timer))
   })
   assert(report.host.length, 'host counters unavailable')
 }
 
 try {
-  await prepareImport(page, true, true)
+  await prepareImport(page, { videos: true, ocr: true })
   if (trace) await sampleHost()
   foreground(app)
   report.browser = await app.browser.version()
@@ -204,6 +213,13 @@ try {
     writeFileSync(join(dataDir, 'timeline.json'), JSON.stringify(timeline))
     assert(timeline.filter(([name]) => name === 'lumen-start').length === (report.indexed ? 2 : 1), 'missing trace marker')
     assert(report.host.at(-1).at >= Date.now() - 5000, 'host sampling stopped')
+    for (const [i, result] of [report.fresh, report.indexed].entries()) {
+      if (!result) continue
+      const slices = rendererSlices(timeline, result.events, i)
+      for (const gap of [...result.passive.long, ...(result.active?.long ?? [])]) {
+        gap.context = gapContext(gap, result.events, slices)
+      }
+    }
   }
   report.complete = true
 } finally {

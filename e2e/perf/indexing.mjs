@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { lib, unthrottle } from '../lib/app.mjs'
 
-export async function prepareImport(page, videos, ocr) {
+export async function prepareImport(page, { videos = false, ocr = false } = {}) {
   await unthrottle(page)
   await lib(page, 'SetAIOnBattery', true)
   await lib(page, 'SetPauseFullScreen', false)
