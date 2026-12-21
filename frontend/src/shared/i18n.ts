@@ -1151,6 +1151,7 @@ const en = {
   'undo.state.cancelled': 'Cancelled',
   'undo.state.superseded': 'Newer edit kept',
   'library.sidebar': 'Show or hide sidebar',
+  'library.jumpNewest': 'Jump to newest',
   'library.jump': 'Jump to {year}',
   'library.timeline': 'Jump through the timeline',
   'library.modelLoading': 'The first search loads the on-device text model. This may take a moment.',
