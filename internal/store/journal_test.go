@@ -1,26 +1,116 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"lumen/internal/core"
 )
 
+func TestFileHistoryLooksUpOnlyTheAssetsOfEachRow(t *testing.T) {
+	st := openTest(t)
+	for _, c := range []struct {
+		query  string
+		probes int
+	}{
+		{visibleExportBatch, 1},
+		{recentExports, 1},
+		{visibleOrganiseMoves, 1},
+		{"SELECT count(*)" + visibleCompressionJobs, 2},
+	} {
+		plan := queryPlan(t, st, c.query, 1)
+		// SQLite labels a flattened subquery "SEARCH assets EXISTS".
+		plan = strings.ReplaceAll(plan, "SEARCH assets EXISTS", "SEARCH assets")
+		if strings.Contains(plan, "SCAN assets") || strings.Count(plan, "SEARCH assets USING INTEGER PRIMARY KEY") != c.probes {
+			t.Errorf("expected %d asset lookups for %s, got:\n%s", c.probes, c.query, plan)
+		}
+	}
+}
+
+func TestFileHistoryFiltersSourcesAndRelatedOutputsBeforePaging(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	seedThumbed(t, st, 4)
+	organise, batch, run := saveFileHistory(t, st, 3)
+	check(t, errOf(st.w.ExecContext(ctx, "UPDATE compression_jobs SET output_asset_id = 4 WHERE asset_id = 1")))
+	check(t, errOf(st.SetBlock(ctx, core.BlockAsset, 2, "", core.BlockPhotos)))
+	check(t, st.TrashAssets(ctx, []int64{4}))
+
+	publicMoves, err := st.VisibleOrganiseMoves(ctx, organise)
+	check(t, err)
+	if len(publicMoves) != 2 || publicMoves[0].Seq != 1 || publicMoves[1].Seq != 3 {
+		t.Fatalf("visible moves = %+v", publicMoves)
+	}
+	copies, err := st.VisibleExportJobs(ctx, batch)
+	check(t, err)
+	recent, err := st.VisibleExportJobs(ctx, 0)
+	check(t, err)
+	if len(copies) != 2 || copies[0].AssetID != 1 || copies[1].AssetID != 3 || !slices.Equal(recent, []core.ExportJob{copies[1], copies[0]}) {
+		t.Fatalf("export batch = %+v, recent = %+v", copies, recent)
+	}
+	page, err := st.CompressionPage(ctx, run, 0)
+	check(t, err)
+	runs, err := st.CompressionRuns(ctx)
+	check(t, err)
+	if page.Total != 1 || len(page.Jobs) != 1 || page.Jobs[0].AssetID != 3 || len(runs) != 1 || runs[0].Total != 1 {
+		t.Fatalf("compression page = %+v, runs = %+v", page, runs)
+	}
+	all, err := st.CompressionJobs(ctx, run)
+	check(t, err)
+	if len(all) != 3 {
+		t.Fatalf("recovery lost jobs: %+v", all)
+	}
+	for _, job := range all[:2] {
+		if _, err := st.VisibleCompressionJob(ctx, run, job.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("covered job %d returned %v", job.ID, err)
+		}
+	}
+}
+
+func saveFileHistory(tb testing.TB, st *Store, n int) (organise, batch, run int64) {
+	tb.Helper()
+	ctx := tb.Context()
+	var err error
+	moves, exports, jobs := filePlans(n)
+	for i := range jobs {
+		id := int64(i + 1)
+		moves[i].AssetID, exports[i].AssetID, jobs[i].AssetID = id, id, id
+	}
+	organise, err = st.SaveOrganisePlan(ctx, "{Year}/{Name}", moves)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	batch, err = st.SaveExportPlan(ctx, exports)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	run, err = st.SaveCompressionPlan(ctx, core.DefaultCompressionOptions(), jobs)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return organise, batch, run
+}
+
+func filePlans(n int) (moves []OrganiseMove, exports []core.ExportJob, compressions []core.CompressionJob) {
+	moves = make([]OrganiseMove, n)
+	exports = make([]core.ExportJob, n)
+	compressions = make([]core.CompressionJob, n)
+	for i := range n {
+		from := fmt.Sprintf(`C:\Photos\Originals\%05d.jpg`, i)
+		to := fmt.Sprintf(`C:\Photos\Copies\%05d.jpg`, i)
+		mtime := int64(1_730_000_000_000_000_000) + int64(i)
+		moves[i] = OrganiseMove{FileID: 1, AssetID: 1, Root: `C:\Photos`, From: from, To: to, Size: 64 << 10, MTime: mtime, State: core.MovePlanned}
+		exports[i] = core.ExportJob{AssetID: 1, From: from, To: to, Size: 64 << 10, MTime: mtime, Options: core.ExportOptions{Format: core.ExportOriginal}}
+		compressions[i] = core.CompressionJob{AssetID: 1, From: from, To: to, Size: 64 << 10, MTime: mtime, State: core.CompressionPlanned}
+	}
+	return moves, exports, compressions
+}
+
 func BenchmarkSaveFilePlans(b *testing.B) {
 	for _, n := range []int{1, 10_000} {
-		moves := make([]OrganiseMove, n)
-		exports := make([]core.ExportJob, n)
-		compressions := make([]core.CompressionJob, n)
-		for i := range n {
-			from := fmt.Sprintf(`C:\Photos\Originals\%05d.jpg`, i)
-			to := fmt.Sprintf(`C:\Photos\Copies\%05d.jpg`, i)
-			mtime := int64(1_730_000_000_000_000_000) + int64(i)
-			moves[i] = OrganiseMove{FileID: 1, AssetID: 1, Root: `C:\Photos`, From: from, To: to, Size: 64 << 10, MTime: mtime, State: core.MovePlanned}
-			exports[i] = core.ExportJob{AssetID: 1, From: from, To: to, Size: 64 << 10, MTime: mtime, Options: core.ExportOptions{Format: core.ExportOriginal}}
-			compressions[i] = core.CompressionJob{AssetID: 1, From: from, To: to, Size: 64 << 10, MTime: mtime, State: core.CompressionPlanned}
-		}
+		moves, exports, compressions := filePlans(n)
 		b.Run(fmt.Sprintf("organise/%d", n), func(b *testing.B) {
 			st := openBench(b)
 			for b.Loop() {
@@ -227,5 +317,45 @@ func TestCompressionAnalysisKeepsReviewedRowsAcrossPages(t *testing.T) {
 	check(t, err)
 	if seen != len(jobs)-1 || summary.State != core.CompressionReady {
 		t.Fatalf("analysed %d of %d and finished %s", seen, len(jobs)-1, summary.State)
+	}
+}
+
+// BenchmarkFileHistoryReads isolates the public journal reads from planning
+// and filesystem work. The compression timing includes counting visible
+// outcomes and reading the last full page.
+func BenchmarkFileHistoryReads(b *testing.B) {
+	ctx := b.Context()
+	st := thumbBenchStore(b)
+	for _, n := range []int{journalPageSize, core.CompressionMaxInputs} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			organise, batch, run := saveFileHistory(b, st, n)
+			b.Run("organise", func(b *testing.B) {
+				for b.Loop() {
+					rows, err := st.VisibleOrganiseMoves(ctx, organise)
+					mustBench(b, err)
+					if len(rows) != n {
+						b.Fatalf("got %d moves, want %d", len(rows), n)
+					}
+				}
+			})
+			b.Run("export", func(b *testing.B) {
+				for b.Loop() {
+					rows, err := st.VisibleExportJobs(ctx, batch)
+					mustBench(b, err)
+					if len(rows) != n {
+						b.Fatalf("got %d exports, want %d", len(rows), n)
+					}
+				}
+			})
+			b.Run("compression", func(b *testing.B) {
+				for b.Loop() {
+					page, err := st.CompressionPage(ctx, run, n-core.CompressionPageSize)
+					mustBench(b, err)
+					if page.Total != n || len(page.Jobs) != core.CompressionPageSize {
+						b.Fatalf("got %d jobs of %d", len(page.Jobs), page.Total)
+					}
+				}
+			})
+		})
 	}
 }

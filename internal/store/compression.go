@@ -131,8 +131,8 @@ func public(j core.CompressionJob) core.CompressionJob {
 // compressionVisible extends the canonical asset predicate to both sides of
 // a related output and its destination folder. Folder paths are normalised
 // before storage, so this is core.IsWithin expressed with the same fold key.
-var compressionVisible = `j.asset_id IN (SELECT id FROM assets WHERE ` + visible + `)
-	AND (j.output_asset_id IS NULL OR j.output_asset_id IN (SELECT id FROM assets WHERE ` + visible + `))
+var compressionVisible = journalSourceVisible + `
+	AND (j.output_asset_id IS NULL OR ` + visibleAssetID("j.output_asset_id") + `)
 	AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.kind = 'folder' AND (
 	` + foldKey("j.to_path") + ` = ` + foldKey("b.path") + ` OR substr(` + foldKey("j.to_path") + `, 1, length(rtrim(` + foldKey("b.path") + `, char(92)))+1) = rtrim(` + foldKey("b.path") + `, char(92))||char(92)))`
 
@@ -162,15 +162,17 @@ func readCompressionJob(r *sql.Rows) (j core.CompressionJob, err error) {
 	return j, err
 }
 
+var visibleCompressionJobs = " FROM compression_jobs j WHERE j.run_id = ? AND " + compressionVisible
+
 // CompressionPage returns at most core.CompressionPageSize visible outcomes
 // from a consistent snapshot.
 func (s *Store) CompressionPage(ctx context.Context, runID int64, offset int) (core.CompressionPage, error) {
 	page := core.CompressionPage{Offset: max(offset, 0)}
 	err := s.read(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM compression_jobs j WHERE j.run_id = ? AND "+compressionVisible, runID).Scan(&page.Total); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT count(*)"+visibleCompressionJobs, runID).Scan(&page.Total); err != nil {
 			return err
 		}
-		jobs, err := queryAll(ctx, tx, readCompressionJob, "SELECT "+compressionColumns+" FROM compression_jobs j WHERE j.run_id = ? AND "+compressionVisible+" ORDER BY j.id LIMIT ? OFFSET ?", runID, core.CompressionPageSize, page.Offset)
+		jobs, err := queryAll(ctx, tx, readCompressionJob, "SELECT "+compressionColumns+visibleCompressionJobs+" ORDER BY j.id LIMIT ? OFFSET ?", runID, core.CompressionPageSize, page.Offset)
 		if err != nil {
 			return err
 		}

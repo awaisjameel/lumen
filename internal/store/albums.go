@@ -393,7 +393,7 @@ func albumFilter(a core.Album) assetFilter {
 // are computed from their rule and shown in the album browser.
 func (s *Store) AssetAlbums(ctx context.Context, assetID int64) ([]int64, error) {
 	return queryAll(ctx, s.r, scanID, `SELECT i.album_id FROM album_items i WHERE i.asset_id = ?
-		AND EXISTS (SELECT 1 FROM assets WHERE id = i.asset_id AND `+visible+`)
+		AND `+visibleAssetID("i.asset_id")+`
 		AND NOT `+labelBlocked(core.BlockAlbum, "i.album_id"), assetID)
 }
 

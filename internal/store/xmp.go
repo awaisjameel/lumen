@@ -474,6 +474,6 @@ func (s *Store) xmpOrphans(ctx context.Context, after int64, limit int, marks []
 		WHERE e.rowid > ?1`+filter+`
 		AND NOT EXISTS (SELECT 1 FROM files f
 			WHERE `+foldKey("f.path")+` = `+foldKey("substr(e.path, 1, length(e.path) - "+strconv.Itoa(len(XMPSidecarSuffix))+")")+`)
-		AND NOT EXISTS (SELECT 1 FROM assets WHERE id = e.asset_id AND `+visible+`)
+		AND NOT `+visibleAssetID("e.asset_id")+`
 		ORDER BY e.rowid LIMIT ?2`, args...)
 }

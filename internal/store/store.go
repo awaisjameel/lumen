@@ -399,6 +399,12 @@ var (
 	baseVisibleA = baseVisibleOf("a")
 )
 
+// visibleAssetID checks a single asset named by a bound parameter or a
+// column of the outer query.
+func visibleAssetID(id string) string {
+	return "EXISTS (SELECT 1 FROM assets WHERE id = " + id + " AND " + visible + ")"
+}
+
 // baseVisibleOf is the index's visibility clause for the assets row alias
 // ("" for the bare table).
 func baseVisibleOf(alias string) string {
