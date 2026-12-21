@@ -10,9 +10,9 @@ import UModal from '@nuxt/ui/components/Modal.vue'
 import USelect from '@nuxt/ui/components/Select.vue'
 import USlider from '@nuxt/ui/components/Slider.vue'
 import UContextMenu from '../shared/navigation/NavContextMenu.vue'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useLocation, useNavigation, useDestination } from '../shared/navigation/router'
-import { useVirtualizer } from '@tanstack/vue-virtual'
+import { elementScroll, useVirtualizer } from '@tanstack/vue-virtual'
 import {
   AlbumKind,
   BatchAction,
@@ -383,19 +383,47 @@ const layout = computed(() =>
   }),
 )
 
-const virtualizer = useVirtualizer(
-  computed(() => ({
-    count: layout.value.rows.length,
-    getScrollElement: () => scroller.value,
-    estimateSize: (i: number) => {
-      const row = layout.value.rows[i]
-      return row ? rowHeight(row, layout.value) : layout.value.cell
-    },
-    overscan: 2,
-    useAnimationFrameWithResizeObserver: true,
-  })),
+// The last batch can arrive after the scan reports completion. Keep the
+// reading position until the user returns to the top or changes the view.
+const newerDays = ref(false)
+const scanning = computed(() => !!lib.progress?.scanning && !lib.isSearch && !lib.inTrash)
+watch(
+  () => lib.buckets[0]?.day,
+  (day, previous) => {
+    if (!day || !previous) newerDays.value = false
+    else if (scanning.value && day > previous) newerDays.value = true
+  },
 )
-watch(layout, () => virtualizer.value.measure())
+
+// Vue updates the virtualizer before rendering the taller list. An immediate
+// scroll would stop at the old bottom if a batch added more than a screen.
+const scrollAfterRender: typeof elementScroll<HTMLElement> = (...args) => {
+  void nextTick(() => elementScroll(...args))
+}
+
+const virtualizer = useVirtualizer(
+  computed(() => {
+    // The virtualizer needs both layouts to find the previous top row by key.
+    const grid = layout.value
+    const anchor = scanning.value || newerDays.value
+    return {
+      count: grid.rows.length,
+      getScrollElement: () => scroller.value,
+      anchorTo: anchor ? 'end' : 'start',
+      scrollToFn: anchor ? scrollAfterRender : elementScroll<HTMLElement>,
+      getItemKey: (i: number) => {
+        const row = grid.rows[i]
+        return row ? `${row.day}:${row.kind === 'cells' ? row.start : 'h'}` : i
+      },
+      estimateSize: (i: number) => {
+        const row = grid.rows[i]
+        return row ? rowHeight(row, grid) : grid.cell
+      },
+      overscan: 2,
+      useAnimationFrameWithResizeObserver: true,
+    } as const
+  }),
+)
 
 interface VirtualRow {
   key: string
@@ -408,7 +436,7 @@ const virtualRows = computed<VirtualRow[]>(() =>
   virtualizer.value.getVirtualItems().flatMap((v) => {
     const row = layout.value.rows[v.index]
     if (!row) return [] // the layout shrank; the virtualizer catches up next tick
-    return [{ key: `${row.day}:${row.kind === 'cells' ? row.start : 'h'}`, top: v.start, height: v.size, row }]
+    return [{ key: String(v.key), top: v.start, height: v.size, row }]
   }),
 )
 const visible = computed(() =>
@@ -435,7 +463,7 @@ function daysOfRows(from: number, to: number): string[] {
 // Oversized days fetch only the pages intersecting their virtual rows.
 const viewportDays = computed(() => {
   const range = virtualizer.value.range
-  if (lib.total > PREFETCH_ITEMS_PER_SIDE && range) return daysOfRows(range.startIndex, range.endIndex)
+  if (range) return daysOfRows(range.startIndex, range.endIndex)
   return [...new Set(virtualRows.value.map(({ row }) => row.day))]
 })
 watch(
@@ -482,6 +510,12 @@ watch(
 
 function onScroll() {
   scrollTop.value = scroller.value?.scrollTop ?? 0
+  if (!scrollTop.value) newerDays.value = false
+}
+
+function jumpToNewest() {
+  scroller.value?.focus({ preventScroll: true })
+  seek(0)
 }
 
 function seek(y: number) {
@@ -1022,6 +1056,13 @@ function resultsHead(day: string): [string, string] {
             <span v-if="lib.isSearch" class="order" :title="t('search.relevanceHint')"
               ><Icon name="sliders" :size="14" />{{ t('search.relevance') }}</span
             >
+            <IconButton
+              v-if="newerDays && scrollTop > 0"
+              :icon="icons['chevron-up']"
+              :label="t('library.jumpNewest')"
+              variant="soft"
+              @click="jumpToNewest"
+            />
             <div class="zoom" role="group" :aria-label="t('library.zoom')">
               <IconButton
                 :icon="icons['zoom-out']"

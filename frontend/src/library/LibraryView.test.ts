@@ -238,12 +238,62 @@ class SizedResizeObserver implements ResizeObserver {
   disconnect = vi.fn()
 }
 
-it('groups the Trash by the day items were moved there and names each by its file', async () => {
+function sizeGrid() {
   vi.stubGlobal('ResizeObserver', SizedResizeObserver)
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900)
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(900)
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(600)
+}
+
+it('keeps the visible day in place as a scan prepends days and lets the user jump to the newest', async () => {
+  sizeGrid()
+  const first = { day: '2026-10-01', count: 100 }
+  const newer = { day: '2026-10-02', count: 100 }
+  const newest = { day: '2026-10-03', count: 100 }
+  vi.mocked(engine.timeline).mockResolvedValueOnce([first])
+  const { wrapper, lib } = await mountedLibrary()
+  await vi.advanceTimersByTimeAsync(50)
+  const grid = wrapper.get<HTMLElement>('[role="listbox"]')
+  const rows = wrapper.get<HTMLElement>('.rows').element
+  Object.defineProperty(grid.element, 'scrollHeight', { get: () => Number.parseFloat(rows.style.height) })
+  const height = grid.element.scrollHeight
+  expect(height).toBeGreaterThan(600)
+  // A browser clamps a scroll request to the height already rendered.
+  Object.defineProperty(grid.element, 'scrollTo', {
+    value: ({ top = 0 }: ScrollToOptions) => {
+      grid.element.scrollTop = Math.min(top, grid.element.scrollHeight - grid.element.clientHeight)
+      grid.element.dispatchEvent(new Event('scroll'))
+    },
+  })
+  lib.progress = { ...progressIdle, scanning: true }
+  vi.mocked(engine.timeline).mockResolvedValueOnce([newer, first])
+  await lib.refresh()
+  await flushPromises()
+  expect(grid.element.scrollTop).toBe(height)
+  await vi.advanceTimersByTimeAsync(350)
+  expect(engine.focus).toHaveBeenLastCalledWith(first.day, first.day)
+  // A manual scroll into the day changes the offset to keep on the next refresh.
+  grid.element.scrollTop += 375
+  await grid.trigger('scroll')
+  lib.progress = progressIdle
+  vi.mocked(engine.timeline).mockResolvedValueOnce([newest, newer, first])
+  await lib.refresh()
+  await flushPromises()
+  expect(grid.element.scrollTop).toBe(2 * height + 375)
+  const jump = '[aria-label="Jump to newest"]'
+  await wrapper.get(jump).trigger('click')
+  expect(grid.element.scrollTop).toBe(0)
+  expect(wrapper.find(jump).exists()).toBe(false)
+  vi.mocked(engine.timeline).mockResolvedValueOnce([{ day: '2026-10-04', count: 100 }, newest, newer, first])
+  await lib.refresh()
+  await flushPromises()
+  expect(grid.element.scrollTop).toBe(0)
+  wrapper.unmount()
+})
+
+it('groups the Trash by the day items were moved there and names each by its file', async () => {
+  sizeGrid()
   vi.mocked(engine.timeline).mockResolvedValueOnce([{ day: '2026-10-15', count: 2 }])
   vi.mocked(engine.days).mockResolvedValueOnce([
     {
@@ -289,11 +339,7 @@ it('groups the Trash by the day items were moved there and names each by its fil
 })
 
 it('rings the one of several selected items that the details panel shows', async () => {
-  vi.stubGlobal('ResizeObserver', SizedResizeObserver)
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900)
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(900)
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(600)
+  sizeGrid()
   vi.mocked(engine.timeline).mockResolvedValueOnce([{ day: '2026-10-03', count: 3 }])
   vi.mocked(engine.days).mockResolvedValueOnce([
     { day: '2026-10-03', items: [1, 2, 3].map((id) => ({ id, w: 4, h: 3, t: 1 })) },

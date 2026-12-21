@@ -157,10 +157,11 @@ the scanner's logged duration for short rescans, since the harness observes
 completion at 500 ms intervals.
 
 The grid has up to ten minutes (or the shorter phase timeout) to show
-eight decoded thumbnails. A scan that adds newer days faster than it can
-prepare their thumbnails can keep changing the first screen. The harness
-checks that same screen across short DevTools waits. A missed deadline
-still fails the run after saving frame gaps, rescan and durable job outcomes.
+eight decoded thumbnails. The mixed fixture adds successively newer days,
+so it exercises the grid's ability to keep the first screen in view while
+indexing catches up. The harness checks the grid across short DevTools
+waits. A missed deadline still fails the run after saving frame gaps,
+rescan and durable job outcomes.
 
 To run a reproducible mixed import from this directory, choose a new
 fixture folder and a new library folder. Keep the fixture for all builds:

@@ -283,6 +283,10 @@ whose output it had begun to write and leaves the other rows ready.
 The timeline lays out every day from its count. The grid reads ordinary days
 together and asks for aligned pages when a large day reaches the viewport.
 Both use the same visible ordering, including the Trash's local calendar.
+During a scan the virtualizer tracks the top row by day and position within
+that day. When newer days arrive, Vue renders the new grid height before
+the scroll adjustment. Only days in the viewport get indexing priority,
+even when the grid reads extra rows ahead of a scroll.
 One bounded cache retains recent rows and the current selection and viewer
 positions. The viewer can locate a photo by ID when a revision changes its
 page. Selecting a large day asks for the visible IDs without loading its grid

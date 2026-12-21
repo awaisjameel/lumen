@@ -19,6 +19,11 @@ files that could not be read and a pause button. On battery, while the PC is
 busy or behind a full-screen app, indexing may wait. Check
 **Settings → Indexing and performance** if progress seems paused.
 
+During a scan, newer days can appear above the day you are browsing.
+The grid keeps your place so you can open photos as their thumbnails arrive.
+Select **Jump to newest** (the up arrow beside the zoom controls) to go
+straight to the top.
+
 New files and changes are watched, and sources are checked at startup. Removing
 a source does not delete its originals. Byte-identical copies normally share
 one library item with several paths; large files use sampled hashes, so this is
