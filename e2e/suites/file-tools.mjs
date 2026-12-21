@@ -3,7 +3,7 @@
 // inside a full-screen video too (the frame export).
 //   node suites/file-tools.mjs
 import { join } from 'node:path'
-import { close, launch, lib, resize, sleep } from '../lib/app.mjs'
+import { close, foreground, launch, lib, resize, sleep } from '../lib/app.mjs'
 import { fixture } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
 
@@ -157,6 +157,7 @@ try {
     () => document.querySelector('.video-player video')?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
     { timeout: 30000 },
   )
+  foreground(app)
   await page.click('.video-player button[aria-label="Fullscreen"]')
   await page.waitForFunction(() => !!document.fullscreenElement)
   await page.click('.video-player button[aria-label="Save current frame"]')

@@ -19,7 +19,7 @@ SECTIONS=themes,video node suites/interface.mjs
 
 From the repository root, `wails3 task e2e` runs them all and `wails3 task e2e SUITES="viewer formats"` runs those two.
 
-A suite prints `PASS`/`FAIL` for each check with what it observed, writes `report.json` and its screenshots to `.work/results/<suite>/`, and exits non-zero if a check failed. Suites run one after another: they share the GPU, and timing checks need a quiet PC. Leave the window alone while one runs; a click in it is a click in the test.
+A suite prints `PASS`/`FAIL` for each check with what it observed, writes `report.json` and its screenshots to `.work/results/<suite>/`, and exits non-zero if a check failed. Suites run one after another: they share the GPU, and timing checks need a quiet PC. Leave the window alone while one runs; a click in it is a click in the test. Working in another window is fine: the page behaves as the focused window, and a step that enters fullscreen brings Lumen to the front first.
 
 Needs: Node (as `package.json` says), Python with Pillow, and `deps/` from `scripts/deps.sh` (the fixtures are made with its FFmpeg). `PYTHON` names another interpreter, `LUMEN_EXE` another build.
 Install the pinned fixture tooling with `python -m pip install -r e2e/requirements.txt` from the repository root.
@@ -337,4 +337,5 @@ s.finish()                              // report.json and the exit code
 - `fixture(name)` returns a generated folder to read; `fixtureCopy` one to change; `libraryCopy(dir)` a copy of the base library.
 - Reload off the Welcome screen as soon as a source is added, so nothing on it can be clicked.
 - A new library has videos off and waits for an idle PC: call `SetVideos(true)` and `unthrottle(page)` before expecting an index.
+- Call `foreground(app)` just before a step that enters fullscreen: WebView2 refuses fullscreen to a window that is not in front.
 - Say what was observed in a check's third argument: a failure should explain itself from the log.

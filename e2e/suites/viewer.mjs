@@ -5,7 +5,7 @@
 //   node suites/viewer.mjs
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { call, close, launch, lib, resize, sleep } from '../lib/app.mjs'
+import { call, close, foreground, launch, lib, resize, sleep } from '../lib/app.mjs'
 import { fixtureCopy } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
 
@@ -181,6 +181,7 @@ try {
     adjusted.adjustment.rotation === 1 && adjusted.width === 1800 && adjusted.height === 1200,
     adjusted.adjustment,
   )
+  foreground(app)
   await clickLabel('Fullscreen')
   await page.waitForFunction(() => !!document.fullscreenElement)
   check('image viewer native fullscreen enters', true)
@@ -389,6 +390,7 @@ try {
     await clickLabel('Pause')
     await page.screenshot({ path: join(root, `video-${d.ext.slice(1)}.png`) })
     if (d === direct) {
+      foreground(app)
       await page.click('.video-player button[aria-label="Fullscreen"]')
       await page.waitForFunction(() => document.fullscreenElement?.classList.contains('video-player'))
       check('video native fullscreen enters before frame saving', true)
