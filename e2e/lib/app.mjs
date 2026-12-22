@@ -38,7 +38,9 @@ export async function launch({ exe, dataDir, port, env = {}, args = [], emulateF
     detached: false,
   })
   // A suite that throws must not leave its Lumen running.
-  process.once('exit', () => proc.exitCode === null && kill(proc))
+  const reap = () => kill(proc)
+  process.once('exit', reap)
+  proc.once('exit', () => process.off('exit', reap))
   let browser
   try {
     await waitForAppPage(proc, port)
