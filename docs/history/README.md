@@ -42,6 +42,7 @@ Phases 0 to 4 have no records of their own: Phase 0's measurements are in [the s
 - 25 November 2026: [People: Me and relationships](people-relationships-2026-11-25.md): the Google Photos parity checklist, model, search rules and acceptance evidence for issue #30
 - 1 December 2026: [Windows application stability audit](stability-audit-2026-12-01.md), covering native media, library workflows and installer acceptance.
 - 2 December 2026: [end-to-end audit](end-to-end-audit-2026-12-02.md) of misnamed and damaged media, the viewer and player during indexing, live file changes and crash recovery. The [follow-up](end-to-end-audit-2026-12-02.md#follow-up-on-the-merged-application) covers EXIF calendar dates and recognition against labelled photographs.
+- 22 December 2026: [core workflow performance](performance-2026-12-22.md): the November baseline and the current build compared on the same photos, with scale, CPU-only and USB runs and the outcome of each part of issue #75
 
 ## Acceptance logs
 
