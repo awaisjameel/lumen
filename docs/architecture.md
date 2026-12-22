@@ -264,7 +264,11 @@ reads from or writes to seeks. `fileops.Drives` asks each drive once through
 `core.SeekPenalty`, and the scanner's hash readers use the same check. A run takes up to eight files
 within the indexing CPU budget. Converted copies are also limited by what a
 quarter of the PC's memory allows at the chosen size. A spinning disk, or a
-drive that does not answer, keeps the run to one file at a time. Each file
+drive that does not answer (many USB sticks and network folders), takes one
+file at a time. Holding the photos, or receiving originals, it keeps the
+whole run to that. Receiving converted copies, it only sets the pace of
+writing: the run converts several files at once in memory, and each is
+journaled, written, flushed and renamed in its turn. Each file
 keeps its own checkpoints, so files settle in any order. A cancelled run
 cancels the files it never began and keeps the outcomes it recorded.
 
