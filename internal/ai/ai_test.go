@@ -240,3 +240,33 @@ func TestClosedSessionErrors(t *testing.T) {
 		t.Errorf("closed session: %v", err)
 	}
 }
+
+// Without the DirectML shipped with Lumen, models must run on the CPU as the
+// log says, and never on the older DirectML.dll Windows keeps in System32.
+func TestModelsRunOnTheCPUWithoutTheShippedDirectML(t *testing.T) {
+	m := model(t)
+	faces, err := LoadFaceModel(filepath.Join(testenv.Runtime(t), "models", "faces"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := errDirectML
+	t.Cleanup(func() { errDirectML = shipped })
+	loadDirectML(t.TempDir())
+
+	enc, err := OpenImageEncoder(m, GPU)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	if got := enc.Device(); got != CPU {
+		t.Errorf("image model runs on %q, want the CPU", got)
+	}
+	f, err := OpenFaces(faces, GPU, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if got := f.Device(); got != CPU {
+		t.Errorf("face models run on %q, want the CPU", got)
+	}
+}

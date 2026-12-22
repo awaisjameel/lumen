@@ -29,6 +29,11 @@ var (
 	initMu  sync.Mutex
 	initDir string
 	errInit error // Init's result, returned again by later calls
+
+	// errDirectML is why the DirectML shipped with Lumen could not be loaded.
+	// The GPU is then refused: ONNX Runtime would otherwise find the older
+	// DirectML.dll in System32, which Lumen's models are never tested on.
+	errDirectML error
 )
 
 // Init loads ONNX Runtime from dir. Later calls return the first result.
@@ -39,10 +44,7 @@ func Init(dir string) error {
 		return errInit
 	}
 	initDir = dir
-	// Without DirectML only the CPU is available, which still works.
-	if err := preloadDirectML(dir); err != nil {
-		slog.Warn("DirectML unavailable; models will run on the CPU", "err", err)
-	}
+	loadDirectML(dir)
 	ort.SetSharedLibraryPath(filepath.Join(dir, "onnxruntime.dll"))
 	if err := ort.InitializeEnvironment(ort.WithLogLevelError()); err != nil {
 		errInit = fmt.Errorf("start ONNX Runtime: %w", err)
@@ -50,6 +52,14 @@ func Init(dir string) error {
 	}
 	slog.Info("ONNX Runtime ready", "version", ort.GetVersion())
 	return nil
+}
+
+// loadDirectML loads the DirectML in dir. Without it only the CPU is
+// available, which still works.
+func loadDirectML(dir string) {
+	if errDirectML = preloadDirectML(dir); errDirectML != nil {
+		slog.Warn("DirectML unavailable; models will run on the CPU", "err", errDirectML)
+	}
 }
 
 // Shutdown releases ONNX Runtime. Every session must be closed first.
@@ -91,6 +101,9 @@ func openSession(path string, device Device, threads int, outputs ...string) (*s
 // session just to discover them. An empty input keeps the discovery path.
 func openSessionWithInput(path string, device Device, threads int, input string, outputs ...string) (*session, error) {
 	defer trace.StartRegion(context.Background(), "ai.session_open").End()
+	if device == GPU && errDirectML != nil {
+		return nil, fmt.Errorf("DirectML: %w", errDirectML)
+	}
 	opts, err := ort.NewSessionOptions()
 	if err != nil {
 		return nil, err
