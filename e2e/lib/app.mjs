@@ -12,7 +12,7 @@ export { usableGrid } from './webview.mjs'
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** Starts exe on dataDir and connects to its WebView. */
-export async function launch({ exe, dataDir, port, env = {}, args = [] }) {
+export async function launch({ exe, dataDir, port, env = {}, args = [], emulateFocus = true }) {
   if (!dataDir) throw new Error('launch needs a scratch dataDir: the real library is never used')
   mkdirSync(dataDir, { recursive: true })
   const started = Date.now()
@@ -25,7 +25,8 @@ export async function launch({ exe, dataDir, port, env = {}, args = [] }) {
     inherited.PATH = [join(windows, 'System32'), windows].join(delimiter)
   }
   const proc = spawn(exe, args, {
-    // The AI stages run on battery too: a laptop's tests must not wait for mains.
+    // Keep the launch flag for older builds. Current indexing probes also
+    // set the scratch preference through the library service.
     env: {
       ...inherited,
       LUMEN_AI_ON_BATTERY: '1',
@@ -61,8 +62,10 @@ export async function launch({ exe, dataDir, port, env = {}, args = [] }) {
   // Focus emulation makes the page behave as the focused window does for as
   // long as the session stays attached. Fullscreen also needs the native
   // window in front, which only foreground() can give it.
-  const focus = await page.createCDPSession()
-  await focus.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  if (emulateFocus) {
+    const focus = await page.createCDPSession()
+    await focus.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  }
   // A control can be drawn again between being found and being clicked (a
   // notice updating its actions). A locator finds it again; a handle fails.
   page.click = (selector, options) => page.locator(selector).click(options)
@@ -262,10 +265,7 @@ export async function go(page, path, wait = 1000) {
 /** Memory of the app and its WebView2 processes (the app's process tree). */
 export function memoryMB(pid) {
   const script = `
-$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
-$ids = New-Object System.Collections.Generic.List[int]
-$ids.Add(${pid})
-for ($i = 0; $i -lt $ids.Count; $i++) { foreach ($p in $all) { if ($p.ParentProcessId -eq $ids[$i] -and -not $ids.Contains([int]$p.ProcessId)) { $ids.Add([int]$p.ProcessId) } } }
+${processTree(pid)}
 $sum = 0; $priv = 0
 foreach ($id in $ids) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { $sum += $p.WorkingSet64; $priv += $p.PrivateMemorySize64 } }
 "$([math]::Round($sum/1MB)) $([math]::Round($priv/1MB)) $($ids.Count)"`
@@ -275,4 +275,14 @@ foreach ($id in $ids) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; 
     .split(' ')
     .map(Number)
   return { workingSetMB: ws, privateMB: priv, processes: n }
+}
+
+/** PowerShell shared by point samples and continuous performance counters. */
+export function processTree(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('invalid scratch process id')
+  return `
+$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
+$ids = New-Object System.Collections.Generic.List[int]
+$ids.Add(${pid})
+for ($i = 0; $i -lt $ids.Count; $i++) { foreach ($p in $all) { if ($p.ParentProcessId -eq $ids[$i] -and -not $ids.Contains([int]$p.ProcessId)) { $ids.Add([int]$p.ProcessId) } } }`
 }

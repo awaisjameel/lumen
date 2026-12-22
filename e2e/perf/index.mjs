@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { close, launch, lib, memoryMB, sleep, unthrottle, usableGrid } from '../lib/app.mjs'
+import { drained, prepareImport } from './indexing.mjs'
+import { close, launch, lib, memoryMB, sleep, usableGrid } from '../lib/app.mjs'
 import { fixture, PHOTOS } from '../lib/fixtures.mjs'
 import { E2E, PERF_PORT } from '../lib/suite.mjs'
 
@@ -39,14 +40,6 @@ async function waitUntil(read, done, limit = timeout) {
   }
 }
 
-function drained(p) {
-  assert(p.total <= expected, `found ${p.total} assets, expected ${expected}`)
-  return (
-    !p.scanning && p.total === expected && !p.ocrQueueRetry &&
-    [p.metadata, p.thumbnail, p.embedding, p.faces, p.videos, p.ocr].every((n) => n === 0)
-  )
-}
-
 function sampleMemory() {
   if (process.env.LUMEN_PERF_MEMORY === '0') return
   const { workingSetMB, privateMB } = memoryMB(app.proc.pid)
@@ -55,10 +48,7 @@ function sampleMemory() {
 }
 
 try {
-  await unthrottle(page)
-  await lib(page, 'SetPauseFullScreen', false)
-  if (source) await lib(page, 'SetVideos', true)
-  if (ocr === 'on') await lib(page, 'SetOCR', true)
+  await prepareImport(page, { videos: Boolean(source), ocr: ocr === 'on' })
   await page.evaluateOnNewDocument(() => {
     // Bounded even when a slow disk or CPU needs many hours to finish.
     const bins = new Uint32Array(1001)
@@ -112,7 +102,7 @@ try {
       nextLog = ms + 60_000
     }
     return progress
-  }, drained)
+  }, (p) => drained(p, expected))
   report.importMs = elapsed(start)
   report.assetsPerSecond = expected / (report.importMs / 1000)
   report.frameGaps = await page.evaluate(() => window.indexFrameGaps())
@@ -130,7 +120,7 @@ try {
     const enable = performance.now()
     await lib(page, 'SetOCR', true)
     report.enableOcrMs = elapsed(enable)
-    report.ocrProgress = await waitUntil(() => lib(page, 'Progress'), drained)
+    report.ocrProgress = await waitUntil(() => lib(page, 'Progress'), (p) => drained(p, expected))
     report.drainOcrMs = elapsed(enable)
   }
   report.failures = await lib(page, 'Failures')

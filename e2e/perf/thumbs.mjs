@@ -8,9 +8,10 @@ import { cpus, release } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import puppeteer from 'puppeteer-core'
-import { go, lib, sleep, unthrottle, usableGrid, waitIndexed } from '../lib/app.mjs'
+import { go, lib, sleep, usableGrid, waitIndexed } from '../lib/app.mjs'
 import { E2E, EXE, ROOT } from '../lib/suite.mjs'
 import { waitForAppPage } from '../lib/webview.mjs'
+import { prepareImport } from './indexing.mjs'
 import { finaliseRequest, quantile } from './thumbs-metrics.mjs'
 import { sampleWebviewMemory } from './thumbs-memory.mjs'
 import { checkBlockedThumbnail } from './thumbs-privacy.mjs'
@@ -520,9 +521,7 @@ try {
       { cwd: ROOT },
     )
   await start()
-  await unthrottle(page)
-  await lib(page, 'SetPauseFullScreen', false)
-  await lib(page, 'SetAIOnBattery', true)
+  await prepareImport(page)
   await lib(page, 'AddSources', [corpus])
   await page.reload()
   out.idle = await waitIndexed(page, { ai: true, atLeast: photos, log: console.log })
