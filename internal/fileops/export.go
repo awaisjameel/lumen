@@ -1,6 +1,7 @@
 package fileops
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -90,11 +91,10 @@ type ExportRunner struct {
 	Store  *store.Store
 	Render func(context.Context, core.ExportJob, io.Writer) error
 	// Workers, when positive, is how many files a run publishes at once;
-	// otherwise the drives and the memory decide (see workers).
+	// otherwise the drives and the memory decide (see pace).
 	Workers int
 
-	// seekPenalty is the drive probe (see Drives), unless a test sets it.
-	seekPenalty func(context.Context, string) (bool, error)
+	drives Drives // what each run starts from: the zero value, unless a test sets it
 }
 
 // Run publishes the pending items, several at once where the drives allow,
@@ -105,15 +105,15 @@ func (r *ExportRunner) Run(ctx context.Context, batch int64) error {
 		return err
 	}
 	// A run cancelled while choosing still settles its items below.
-	workers, err := r.workers(ctx, batch)
+	pace, err := r.pace(ctx, batch)
 	if err != nil && ctx.Err() == nil {
 		return err
 	}
 	left := unstarted{ids: map[int64]bool{}}
-	err = parallel.Each(ctx, left.read(r.Store.PendingExports(context.WithoutCancel(ctx), batch)), workers,
+	err = parallel.Each(ctx, left.read(r.Store.PendingExports(context.WithoutCancel(ctx), batch)), pace.workers,
 		func(work context.Context, job core.ExportJob) error {
 			left.start(job.ID)
-			return r.settle(work, job)
+			return r.settle(work, job, pace.writing)
 		})
 	if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
 		return err
@@ -125,8 +125,8 @@ func (r *ExportRunner) Run(ctx context.Context, batch int64) error {
 
 // settle publishes one item and records its outcome. The error is only for
 // what stops the run: a failed copy is the item's outcome.
-func (r *ExportRunner) settle(ctx context.Context, job core.ExportJob) error {
-	err := r.one(ctx, job)
+func (r *ExportRunner) settle(ctx context.Context, job core.ExportJob, writing writeTurn) error {
+	err := r.one(ctx, job, writing)
 	if err == nil {
 		return nil // one settles published copies itself
 	}
@@ -178,7 +178,7 @@ func (u *unstarted) list() []int64 {
 	return slices.Sorted(maps.Keys(u.ids))
 }
 
-func (r *ExportRunner) one(ctx context.Context, j core.ExportJob) (result error) {
+func (r *ExportRunner) one(ctx context.Context, j core.ExportJob, writing writeTurn) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -202,6 +202,24 @@ func (r *ExportRunner) one(ctx context.Context, j core.ExportJob) (result error)
 	if err := exportFolder(ctx, filepath.Dir(j.To)); err != nil {
 		return err
 	}
+	// Where files are written one at a time, a converted copy is made in
+	// memory first, so that others are converted while the drive is busy. Its
+	// row is journaled only in its turn: until then nothing is on the drive.
+	var converted *bytes.Buffer
+	if writing != nil {
+		converted = new(bytes.Buffer)
+		if err := r.Render(ctx, j, &checkedWriter{ctx: ctx, out: converted}); err != nil {
+			return err
+		}
+		if err := writing.take(ctx); err != nil {
+			return err
+		}
+		defer writing.release()
+		// The drive may have gone while the copy waited.
+		if err := exportFolder(ctx, filepath.Dir(j.To)); err != nil {
+			return err
+		}
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(j.To), ".lumen-export-*")
 	if err != nil {
 		return err
@@ -217,7 +235,7 @@ func (r *ExportRunner) one(ctx context.Context, j core.ExportJob) (result error)
 	if err := r.Store.SetExportJob(ctx, j.ID, core.ExportWriting, "", tmp.Name(), ""); err != nil {
 		return err
 	}
-	digest, err := r.write(ctx, j, tmp)
+	digest, err := r.write(ctx, j, converted, tmp)
 	if err != nil {
 		return err
 	}
@@ -252,19 +270,24 @@ func (r *ExportRunner) one(ctx context.Context, j core.ExportJob) (result error)
 	return nil
 }
 
-func (r *ExportRunner) write(ctx context.Context, j core.ExportJob, out io.Writer) (string, error) {
-	hash := sha256.New()
-	writer := &checkedWriter{ctx: ctx, out: io.MultiWriter(out, hash)}
+// write writes the copy and returns its digest: the converted bytes when they
+// are already made, else the original's bytes or the render as it is encoded.
+func (r *ExportRunner) write(ctx context.Context, j core.ExportJob, converted *bytes.Buffer, out io.Writer) (string, error) {
+	if converted != nil {
+		digest, _, err := core.CopyDigest(ctx, out, converted)
+		return digest, err
+	}
 	if j.Options.Format == core.ExportOriginal {
 		in, err := core.OpenShared(j.From)
 		if err != nil {
 			return "", err
 		}
 		defer func() { _ = in.Close() }()
-		if _, err := io.Copy(writer, in); err != nil {
-			return "", err
-		}
-	} else if err := r.Render(ctx, j, writer); err != nil {
+		digest, _, err := core.CopyDigest(ctx, out, in)
+		return digest, err
+	}
+	hash := sha256.New()
+	if err := r.Render(ctx, j, &checkedWriter{ctx: ctx, out: io.MultiWriter(out, hash)}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
@@ -389,49 +412,97 @@ func exportDigest(ctx context.Context, path string) (string, error) {
 	return digest, err
 }
 
-// workers is how many files a run publishes at once. A copy waits on reading,
-// hashing and flushing its bytes and on the antivirus scan, and a converted
-// one on its encoder, so files overlap well where no drive seeks (see
-// exportShare). A spinning disk, or a drive that does not say, keeps a run to
-// one file at a time.
-func (r *ExportRunner) workers(ctx context.Context, batch int64) (int, error) {
-	if r.Workers > 0 {
-		return r.Workers, nil
+// writeTurn admits one file at a time to a run's destination. A nil turn
+// means files may be written at once.
+type writeTurn chan struct{}
+
+func (w writeTurn) take(ctx context.Context) error {
+	select {
+	case w <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	drives := Drives{SeekPenalty: r.seekPenalty}
+}
+
+func (w writeTurn) release() { <-w }
+
+// exportPace is how many files a run works on at once, and the turn they take
+// to be written where the destination takes one at a time.
+type exportPace struct {
+	workers int
+	writing writeTurn
+}
+
+// pace suits a run to its drives. A copy waits on reading, hashing and
+// flushing its bytes and on the antivirus scan, and a converted one on its
+// encoder, so files overlap well where no drive seeks (see exportShare). A
+// spinning disk, or a drive that does not say, takes one file at a time: as a
+// source it keeps the whole run to that, and as a destination it does so for
+// originals, which have nothing to prepare, while converted copies are
+// prepared at once and written in turn.
+func (r *ExportRunner) pace(ctx context.Context, batch int64) (exportPace, error) {
+	if r.Workers > 0 {
+		return exportPace{workers: r.Workers}, nil
+	}
+	one := exportPace{workers: 1}
+	drives := r.drives
 	pending, side := 0, 0
+	originals, inTurn := false, false
 	for job, err := range r.Store.PendingExports(ctx, batch) {
 		if err != nil {
-			return 0, err
+			return one, err
 		}
 		pending++
-		if job.Options.Format != core.ExportOriginal {
+		if job.Options.Format == core.ExportOriginal {
+			originals = true
+		} else {
 			side = max(side, job.Options.Side)
 		}
-		if quick, err := drives.Quick(ctx, filepath.Dir(job.From), filepath.Dir(job.To)); err != nil || !quick {
-			return 1, err
+		if quick, err := drives.Quick(ctx, filepath.Dir(job.From)); err != nil || !quick {
+			return one, err
+		}
+		quick, err := drives.Quick(ctx, filepath.Dir(job.To))
+		if err != nil {
+			return one, err
+		}
+		inTurn = inTurn || !quick
+		if inTurn && originals {
+			return one, nil
 		}
 	}
 	threads, err := r.Store.CPUThreads(ctx)
 	if err != nil {
-		return 0, err
+		return one, err
 	}
-	return exportShare(threads, pending, side, core.PhysicalMemory()), nil
+	pace := exportPace{workers: exportShare(threads, pending, exportMemory(side, inTurn), core.PhysicalMemory())}
+	if inTurn && pace.workers > 1 {
+		pace.writing = make(writeTurn, 1)
+	}
+	return pace, nil
 }
 
 // exportMemory bounds what converting one file at side may hold at once: the
 // decoded pixels, an adjusted copy and a video frame's conversion, each of
-// four bytes a pixel.
-func exportMemory(side int) uint64 { return 3 * 4 * uint64(side) * uint64(side) }
+// four bytes a pixel. A copy made in memory to await its turn adds its
+// encoded bytes, at most as many as its pixels, in a buffer that doubles as
+// it grows. Originals (a zero side) need none.
+func exportMemory(side int, inTurn bool) uint64 {
+	images := uint64(3)
+	if inTurn {
+		images += 2
+	}
+	return images * 4 * uint64(side) * uint64(side)
+}
 
-// exportShare is how many of the pending files publish at once on drives that
-// do not seek: as many as core.DriveWorkers gives the CPU budget, and for
-// converted copies at side (zero for originals only) what a quarter of the
-// PC's memory allows. One file at a time is the least.
-func exportShare(threads, pending, side int, memory uint64) int {
+// exportShare is how many of the pending files a run works on at once: as
+// many as core.DriveWorkers gives the CPU budget, and for files that each
+// need memory, what a quarter of the PC's allows. One file at a time is the
+// least.
+func exportShare(threads, pending int, each, memory uint64) int {
 	workers := min(core.DriveWorkers(threads), pending)
-	if side > 0 {
-		workers = int(min(memory/4/exportMemory(side), uint64(workers)))
+	if each > 0 {
+		workers = int(min(memory/4/each, uint64(workers)))
 	}
 	return max(workers, 1)
 }

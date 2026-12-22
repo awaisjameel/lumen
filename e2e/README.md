@@ -107,6 +107,11 @@ The selected-source benchmark previews a 128-file folder in a 100,128-photo
 library with date and event schemes, with and without a warm Events cache.
 Set `TMP` and `TEMP` to an empty scratch folder on the physical drive under
 test. Two partitions on the same drive use the same storage hardware.
+For the file batch benchmark, `LUMEN_BATCH_BENCH_PHOTOS` and
+`LUMEN_BATCH_BENCH_EXPORTS` name existing folders on the drives that hold the
+photos and receive the exports, while the library stays with `TMP`. Each run
+makes its own folder there and removes only that. A USB stick can pause for
+seconds to tidy its flash, so alternate the builds over several runs.
 
 Three Go benchmarks measure what chose the scanner's worker count and the search index's loading, and run only when named. Scans read a folder of real photos; use your own, never one holding documents:
 

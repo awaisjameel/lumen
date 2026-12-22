@@ -381,22 +381,12 @@ func convertedExports(t *testing.T, l library, first core.ExportJob, n int) (int
 	return batch, jobs
 }
 
-func TestAnExportPublishesSeveralFilesAtOnceWhereNoDriveSeeks(t *testing.T) {
-	l, first, runner := exportFixture(t)
-	if _, err := l.st.SetCPUThreads(l.ctx, 2); err != nil {
-		t.Fatal(err)
-	}
-	batch, jobs := convertedExports(t, l, first, 3)
-	var probed []string
-	runner.seekPenalty = func(_ context.Context, drive string) (bool, error) {
-		probed = append(probed, drive)
-		return false, nil
-	}
-	// No file finishes rendering until two are rendering together.
+// renderTogether is a render no file finishes until n are rendering together.
+func renderTogether(n int32) func(context.Context, core.ExportJob, io.Writer) error {
 	var rendering atomic.Int32
 	together := make(chan struct{})
-	runner.Render = func(ctx context.Context, _ core.ExportJob, out io.Writer) error {
-		if rendering.Add(1) == 2 {
+	return func(ctx context.Context, _ core.ExportJob, out io.Writer) error {
+		if rendering.Add(1) == n {
 			close(together)
 		}
 		select {
@@ -409,6 +399,20 @@ func TestAnExportPublishesSeveralFilesAtOnceWhereNoDriveSeeks(t *testing.T) {
 		_, err := io.WriteString(out, "rendered output")
 		return err
 	}
+}
+
+func TestAnExportPublishesSeveralFilesAtOnceWhereNoDriveSeeks(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	if _, err := l.st.SetCPUThreads(l.ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	batch, jobs := convertedExports(t, l, first, 3)
+	var probed []string
+	runner.drives.SeekPenalty = func(_ context.Context, drive string) (bool, error) {
+		probed = append(probed, drive)
+		return false, nil
+	}
+	runner.Render = renderTogether(2)
 	if err := runner.Run(l.ctx, batch); err != nil {
 		t.Fatal(err)
 	}
@@ -426,60 +430,224 @@ func TestAnExportPublishesSeveralFilesAtOnceWhereNoDriveSeeks(t *testing.T) {
 	}
 }
 
-func TestAnExportKeepsToOneFileAtATimeWhereADriveSeeksOrCannotSay(t *testing.T) {
-	l, first, runner := exportFixture(t)
-	batch, _ := convertedExports(t, l, first, 4)
-	for _, tc := range []struct {
-		name  string
-		seeks bool
-		err   error
-		want  int
-	}{
-		{name: "spinning", seeks: true, want: 1},
-		{name: "cannot say", err: errors.New("remote drive"), want: 1},
-		{name: "solid state", want: exportShare(core.DefaultCPUThreads(), 4, media.RenderSideMin, core.PhysicalMemory())},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			runner.seekPenalty = func(context.Context, string) (bool, error) { return tc.seeks, tc.err }
-			if got, err := runner.workers(l.ctx, batch); err != nil || got != tc.want {
-				t.Fatalf("workers = %d, %v; want %d", got, err, tc.want)
+// splitDrives puts the photos on one drive and the copies on another, each
+// quick or not, and counts how often each is asked.
+func splitDrives(runner *ExportRunner, photos string, quickPhotos, quickCopies bool) map[string]int {
+	asked := map[string]int{}
+	runner.drives = Drives{
+		mount: func(folder string) (string, error) {
+			if core.IsWithin(folder, photos) {
+				return "photos", nil
 			}
-		})
+			return "copies", nil
+		},
+		SeekPenalty: func(_ context.Context, drive string) (bool, error) {
+			asked[drive]++
+			if drive == "photos" {
+				return !quickPhotos, nil
+			}
+			return !quickCopies, nil
+		},
+	}
+	return asked
+}
+
+func TestAnExportTakesThePaceOfItsDrives(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	photos := filepath.Dir(first.From)
+	several := func(side int, inTurn bool) int {
+		return exportShare(core.DefaultCPUThreads(), 4, exportMemory(side, inTurn), core.PhysicalMemory())
+	}
+	check := func(t *testing.T, batch int64, quickPhotos, quickCopies bool, want int, inTurn bool) {
+		t.Helper()
+		asked := splitDrives(runner, photos, quickPhotos, quickCopies)
+		got, err := runner.pace(l.ctx, batch)
+		if err != nil || got.workers != want || (got.writing != nil) != inTurn || cap(got.writing) > 1 {
+			t.Fatalf("pace = %d files, %d written in turn, %v; want %d, in turn %v", got.workers, cap(got.writing), err, want, inTurn)
+		}
+		for drive, times := range asked {
+			if times != 1 {
+				t.Errorf("the %s drive was asked %d times", drive, times)
+			}
+		}
+	}
+
+	originals := make([]core.ExportJob, 4)
+	for i := range originals {
+		originals[i] = first
+		originals[i].To = filepath.Join(filepath.Dir(first.To), fmt.Sprintf("original-%d.jpg", i))
+	}
+	batch, err := l.st.SaveExportPlan(l.ctx, originals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("originals", func(t *testing.T) {
+		check(t, batch, true, true, several(0, false), false)
+		check(t, batch, true, false, 1, false)
+		check(t, batch, false, true, 1, false)
+	})
+
+	batch, _ = convertedExports(t, l, first, 4)
+	t.Run("converted copies", func(t *testing.T) {
+		check(t, batch, true, true, several(media.RenderSideMin, false), false)
+		inTurn := several(media.RenderSideMin, true)
+		check(t, batch, true, false, inTurn, inTurn > 1)
+		check(t, batch, false, true, 1, false)
+		check(t, batch, false, false, 1, false)
+	})
+
+	runner.drives = Drives{SeekPenalty: func(context.Context, string) (bool, error) { return false, errors.New("remote drive") }}
+	if got, err := runner.pace(l.ctx, batch); err != nil || got.workers != 1 {
+		t.Fatalf("a drive that cannot say = %d files, %v", got.workers, err)
 	}
 	ctx, cancel := context.WithCancel(l.ctx)
 	cancel()
-	runner.seekPenalty = func(context.Context, string) (bool, error) { return false, nil }
-	if got, err := runner.workers(ctx, batch); !errors.Is(err, context.Canceled) || got > 1 {
-		t.Fatalf("cancelled choice = %d, %v", got, err)
+	runner.drives.SeekPenalty = func(context.Context, string) (bool, error) { return false, nil }
+	if got, err := runner.pace(ctx, batch); !errors.Is(err, context.Canceled) || got.workers > 1 {
+		t.Fatalf("cancelled choice = %d, %v", got.workers, err)
 	}
 	runner.Workers = 6
-	runner.seekPenalty = func(context.Context, string) (bool, error) {
+	runner.drives.SeekPenalty = func(context.Context, string) (bool, error) {
 		t.Fatal("an explicit worker count asked the drives")
 		return false, nil
 	}
-	if got, err := runner.workers(l.ctx, batch); err != nil || got != 6 {
-		t.Fatalf("explicit workers = %d, %v", got, err)
+	if got, err := runner.pace(l.ctx, batch); err != nil || got.workers != 6 || got.writing != nil {
+		t.Fatalf("explicit workers = %+v, %v", got, err)
 	}
 }
 
 func TestAnExportShareFollowsTheCPUBudgetTheFilesLeftAndTheMemory(t *testing.T) {
 	quick := min(8, core.MaxCPUThreads())
+	each := exportMemory(4096, false)
 	for _, tc := range []struct {
-		name                   string
-		threads, pending, side int
-		memory                 uint64
-		want                   int
+		name             string
+		threads, pending int
+		each, memory     uint64
+		want             int
 	}{
-		{"originals need no memory", 2, 10, 0, 0, min(2, quick)},
+		{"originals need no memory", 2, 10, exportMemory(0, true), 0, min(2, quick)},
 		{"no more than the files left", 32, 3, 0, 0, min(3, quick)},
 		{"nothing left", 4, 0, 0, 0, 1},
 		{"at most eight", 64, 100, 0, 0, quick},
-		{"converted copies within a quarter of memory", 8, 100, 4096, 4 * 2 * exportMemory(4096), min(2, quick)},
-		{"memory unknown", 8, 100, 4096, 0, 1},
+		{"converted copies within a quarter of memory", 8, 100, each, 4 * 2 * each, min(2, quick)},
+		{"copies awaiting their turn need more", 8, 100, exportMemory(4096, true), 4 * 2 * each, 1},
+		{"memory unknown", 8, 100, each, 0, 1},
 	} {
-		if got := exportShare(tc.threads, tc.pending, tc.side, tc.memory); got != tc.want {
+		if got := exportShare(tc.threads, tc.pending, tc.each, tc.memory); got != tc.want {
 			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestConvertedCopiesArePreparedAtOnceForADriveWrittenInTurn(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	if _, err := l.st.SetCPUThreads(l.ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	batch, jobs := convertedExports(t, l, first, 5)
+	splitDrives(runner, filepath.Dir(first.From), true, false)
+	runner.Render = renderTogether(2)
+	if err := runner.Run(l.ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := l.st.ExportJobs(l.ctx, batch)
+	if err != nil || len(rows) != len(jobs) {
+		t.Fatalf("outcomes: %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		digest, _, err := FileDigest(l.ctx, row.To)
+		if row.State != core.ExportDone || row.Temp != "" || err != nil || digest != row.Digest {
+			t.Errorf("%s = %s (%s), its bytes match the journal: %v, %v", row.To, row.State, row.Error, digest == row.Digest, err)
+		}
+	}
+}
+
+func TestACopyAwaitingItsTurnTouchesNeitherTheDriveNorItsRow(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	batch, _ := convertedExports(t, l, first, 2)
+	jobs, err := l.st.ExportJobs(l.ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := make(chan struct{}, len(jobs))
+	runner.Render = func(_ context.Context, _ core.ExportJob, out io.Writer) error {
+		_, err := io.WriteString(out, "rendered output")
+		rendered <- struct{}{}
+		return err
+	}
+	check := func(i int, want core.ExportState, copies int) {
+		t.Helper()
+		rows, err := l.st.ExportJobs(l.ctx, batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row := rows[i]; row.State != want || row.Temp != "" {
+			t.Fatalf("row %d = %s with copy %q, want %s", i, row.State, row.Temp, want)
+		}
+		if entries, err := os.ReadDir(filepath.Dir(first.To)); err != nil || len(entries) != copies {
+			t.Fatalf("the destination holds %d files, want %d: %v", len(entries), copies, err)
+		}
+	}
+	writing := make(writeTurn, 1)
+	if err := writing.take(l.ctx); err != nil { // another file is being written
+		t.Fatal(err)
+	}
+	settled := make(chan error, 1)
+	waits := func() {
+		t.Helper()
+		<-rendered
+		select {
+		case err := <-settled:
+			t.Fatalf("a copy settled while another file was being written: %v", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+
+	// Cancelled while it waits, it leaves nothing behind.
+	ctx, cancel := context.WithCancel(l.ctx)
+	defer cancel()
+	go func() { settled <- runner.settle(ctx, jobs[0], writing) }()
+	waits()
+	check(0, core.ExportPlanned, 0)
+	cancel()
+	if err := <-settled; err != nil {
+		t.Fatal(err)
+	}
+	check(0, core.ExportCancelled, 0)
+
+	// Given its turn, it publishes and passes the turn on.
+	go func() { settled <- runner.settle(l.ctx, jobs[1], writing) }()
+	waits()
+	check(1, core.ExportPlanned, 0)
+	writing.release()
+	if err := <-settled; err != nil {
+		t.Fatal(err)
+	}
+	check(1, core.ExportDone, 1)
+	if len(writing) != 0 {
+		t.Fatal("a published copy kept the turn")
+	}
+}
+
+func TestAConvertedCopyIsNotRenderedForAFolderThatIsAway(t *testing.T) {
+	l, first, runner := exportFixture(t)
+	batch, _ := convertedExports(t, l, first, 1)
+	jobs, err := l.st.ExportJobs(l.ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Dir(first.To)); err != nil {
+		t.Fatal(err)
+	}
+	runner.Render = func(context.Context, core.ExportJob, io.Writer) error {
+		t.Error("rendered with nowhere to write")
+		return nil
+	}
+	if err := runner.settle(l.ctx, jobs[0], make(writeTurn, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := l.st.ExportJobs(l.ctx, batch); err != nil || rows[0].State != core.ExportFailed || rows[0].Error != ReasonMissing {
+		t.Fatalf("outcome: %+v, %v", rows, err)
 	}
 }
 

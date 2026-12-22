@@ -256,7 +256,9 @@ applying it. Journalled moves recover after interruption and can be undone;
 name collisions receive a numbered name instead of overwriting another file.
 An export writes originals or converted JPEG/PNG copies to a chosen folder,
 reporting each outcome. Between solid-state drives it copies several files at
-once. Display rotation does not edit the original.
+once. To a USB stick or a hard disk it writes one file at a time, but still
+converts several at once when the photos are on a solid-state drive. Display
+rotation does not edit the original.
 
 For a whole-library move, open **Settings → Files and organisation → Organise
 files on disk…**. Try this folder scheme in the preview:

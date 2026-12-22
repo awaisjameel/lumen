@@ -22,8 +22,31 @@ import (
 	"lumen/internal/store"
 )
 
+// These name an existing folder on the drive that holds a batch's photos and
+// the one its exports go to. The library stays with TMP and TEMP, as a real
+// library stays on the PC while photos and copies are on other drives.
+const (
+	batchPhotosEnv  = "LUMEN_BATCH_BENCH_PHOTOS"
+	batchExportsEnv = "LUMEN_BATCH_BENCH_EXPORTS"
+)
+
+// batchFolder makes a scratch folder in the one env names, and removes only
+// that. Without env it is an ordinary temporary folder.
+func batchFolder(b *testing.B, env string) string {
+	b.Helper()
+	root := os.Getenv(env)
+	if root == "" {
+		return b.TempDir()
+	}
+	dir, err := os.MkdirTemp(root, "lumen-batch-bench-") //nolint:usetesting // b.TempDir cannot choose the drive
+	benchCheck(b, err)
+	b.Cleanup(func() { benchCheck(b, os.RemoveAll(dir)) })
+	return dir
+}
+
 // BenchmarkFileBatches measures the real planners, journals and filesystem
-// runners on scratch files. TMP and TEMP choose the drive for the fixture.
+// runners on scratch files. TMP and TEMP choose the drive for the fixture,
+// and batchPhotosEnv and batchExportsEnv other drives for its files.
 func BenchmarkFileBatches(b *testing.B) {
 	// Small copies wait mostly on each new file's flush; photo-sized ones
 	// also on reading and hashing their bytes.
@@ -36,11 +59,10 @@ func BenchmarkFileBatches(b *testing.B) {
 			var planning, running time.Duration
 			for b.Loop() {
 				b.StopTimer()
-				st, source, ids := fileBatchFixture(b, c.files, ".jpg", data, true)
+				st, _, ids := fileBatchFixture(b, c.files, ".jpg", data, true)
 				service := NewLibraryService(st, nil, nil, nil)
 				b.Cleanup(func() { benchCheck(b, service.ServiceShutdown()) })
-				destination := filepath.Join(filepath.Dir(source), "exports")
-				benchCheck(b, os.Mkdir(destination, 0o700))
+				destination := batchFolder(b, batchExportsEnv)
 				b.StartTimer()
 				start := time.Now()
 				plan, err := service.PlanExport(b.Context(), ids, destination, core.ExportOptions{Format: core.ExportOriginal})
@@ -182,7 +204,8 @@ func BenchmarkFileBatches(b *testing.B) {
 // empty in-memory cache; the database stays on the same drive.
 func BenchmarkOrganiseSelectedSource(b *testing.B) {
 	const files = 128
-	st, photos, _ := fileBatchFixture(b, files, ".jpg", []byte("original media"), false)
+	library := filepath.Join(b.TempDir(), "library.db")
+	st, photos, _ := fileBatchLibrary(b, library, files, ".jpg", []byte("original media"), false)
 	ctx := b.Context()
 	sources, err := st.ListSources(ctx)
 	benchCheck(b, err)
@@ -215,7 +238,7 @@ func BenchmarkOrganiseSelectedSource(b *testing.B) {
 			b.Run("cold", func(b *testing.B) {
 				for b.Loop() {
 					b.StopTimer()
-					reopened, err := store.Open(filepath.Join(filepath.Dir(photos), "library.db"))
+					reopened, err := store.Open(library)
 					benchCheck(b, err)
 					service := NewLibraryService(reopened, nil, nil, nil)
 					b.StartTimer()
@@ -278,10 +301,9 @@ func benchmarkConvertedExport(b *testing.B) {
 	var running time.Duration
 	for b.Loop() {
 		b.StopTimer()
-		st, source, ids := fileBatchFixture(b, files, ".jpg", rendered.Bytes(), true)
+		st, _, ids := fileBatchFixture(b, files, ".jpg", rendered.Bytes(), true)
 		service := NewLibraryService(st, nil, nil, nil)
-		destination := filepath.Join(filepath.Dir(source), "exports")
-		benchCheck(b, os.Mkdir(destination, 0o700))
+		destination := batchFolder(b, batchExportsEnv)
 		plan, err := service.PlanExport(b.Context(), ids, destination, core.ExportOptions{Format: core.ExportJPEG, Side: 4096, Quality: 90, Frame: -1})
 		benchCheck(b, err)
 		runner := fileops.ExportRunner{Store: st, Render: render}
@@ -315,8 +337,8 @@ func benchmarkCompressionBatch(b *testing.B, format string, threads int) {
 	var candidates int64
 	for b.Loop() {
 		b.StopTimer()
-		st, source, ids := fileBatchFixture(b, files, format, raw, false)
-		coordinator := compress.Coordinator{Store: st, Root: filepath.Join(filepath.Dir(source), "candidates"), Codec: codec}
+		st, _, ids := fileBatchFixture(b, files, format, raw, false)
+		coordinator := compress.Coordinator{Store: st, Root: filepath.Join(b.TempDir(), "candidates"), Codec: codec}
 		input := make([]core.CompressionInput, len(ids))
 		for i, id := range ids {
 			input[i].AssetID = id
@@ -391,10 +413,15 @@ func compressionBatchFixture(b *testing.B, format string) (codec compress.Codec,
 
 func fileBatchFixture(b *testing.B, n int, extension string, data []byte, repeatedName bool) (st *store.Store, photos string, ids []int64) {
 	b.Helper()
-	dir := b.TempDir()
-	photos = filepath.Join(dir, "photos")
+	return fileBatchLibrary(b, filepath.Join(b.TempDir(), "library.db"), n, extension, data, repeatedName)
+}
+
+// fileBatchLibrary writes n photos and opens a library of them at database.
+func fileBatchLibrary(b *testing.B, database string, n int, extension string, data []byte, repeatedName bool) (st *store.Store, photos string, ids []int64) {
+	b.Helper()
+	photos = filepath.Join(batchFolder(b, batchPhotosEnv), "photos")
 	benchCheck(b, os.Mkdir(photos, 0o700))
-	st, err := store.Open(filepath.Join(dir, "library.db"))
+	st, err := store.Open(database)
 	benchCheck(b, err)
 	b.Cleanup(func() { benchCheck(b, st.Close()) })
 	source, err := st.AddSource(b.Context(), photos)
