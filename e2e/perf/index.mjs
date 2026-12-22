@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { drained, prepareImport } from './indexing.mjs'
+import { drained, prepareImport, sourceScans } from './indexing.mjs'
 import { close, launch, lib, memoryMB, sleep, usableGrid } from '../lib/app.mjs'
 import { fixture, PHOTOS } from '../lib/fixtures.mjs'
 import { E2E, PERF_PORT } from '../lib/suite.mjs'
@@ -26,7 +26,7 @@ assert(statSync(corpus).isDirectory(), 'the corpus must be a directory')
 const app = await launch({ exe: resolve(exe), dataDir, port: PERF_PORT })
 const { page } = app
 const logFile = join(dataDir, 'lumen.log')
-const scans = () => readFileSync(logFile, 'utf8').split(/\r?\n/).filter((line) => line.includes('msg="scan done"'))
+const scans = () => sourceScans(readFileSync(logFile, 'utf8'))
 const elapsed = (start) => Math.round(performance.now() - start)
 const report = { exe: resolve(exe), corpus, expected, ocr }
 
@@ -108,13 +108,13 @@ try {
   report.frameGaps = await page.evaluate(() => window.indexFrameGaps())
   await first
   const complete = await waitUntil(scans, (lines) => lines.length > earlier, Math.min(timeout, 60_000))
-  report.importScan = complete.at(-1)
+  report.importScan = complete[earlier]
 
   const rescan = performance.now()
   await lib(page, 'Rescan')
   const rescanned = await waitUntil(scans, (lines) => lines.length > complete.length)
   report.rescanObservedMs = elapsed(rescan)
-  report.noChangeScan = rescanned.at(-1)
+  report.noChangeScan = rescanned[complete.length]
   assert(report.noChangeScan.includes('changed=0 new=0 removed=0'), report.noChangeScan)
   if (ocr === 'after') {
     const enable = performance.now()

@@ -20,8 +20,8 @@ func TestHashWorkersUseOneReaderOnASeekingDrive(t *testing.T) {
 	}{
 		{name: "spinning", seeks: true, want: 1},
 		{name: "solid state", want: min(8, core.DefaultCPUThreads())},
-		{name: "unknown", err: errors.New("unknown"), want: 4},
-		{name: "untrusted answer", seeks: true, err: errors.New("failed"), want: 4},
+		{name: "unknown", err: errors.New("unknown"), want: min(4, core.DefaultCPUThreads())},
+		{name: "untrusted answer", seeks: true, err: errors.New("failed"), want: min(4, core.DefaultCPUThreads())},
 		{name: "explicit override", seeks: true, override: 8, want: 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,7 +75,7 @@ func TestScanProbesItsFolderBeforeHashing(t *testing.T) {
 	}
 }
 
-func TestSolidStateHashingHonoursTheCPUThreadBudget(t *testing.T) {
+func TestHashingHonoursTheCPUThreadBudgetEvenWhenTheDriveCannotAnswer(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "library.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -85,14 +85,34 @@ func TestSolidStateHashingHonoursTheCPUThreadBudget(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	s := Scanner{Store: st, seekPenalty: func(context.Context, string) (bool, error) { return false, nil }}
+	quick := Scanner{Store: st, seekPenalty: func(context.Context, string) (bool, error) { return false, nil }}
+	unknown := Scanner{Store: st, seekPenalty: func(context.Context, string) (bool, error) {
+		return false, errors.New("drive does not report a seek penalty")
+	}}
 	for _, n := range []int{1, 2, 8, core.MaxCPUThreads()} {
 		stored, err := st.SetCPUThreads(t.Context(), n)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := s.hashWorkers(t.Context(), "root"); got != min(8, stored) {
+		if got := quick.hashWorkers(t.Context(), "root"); got != min(8, stored) {
 			t.Fatalf("budget=%d workers=%d", stored, got)
 		}
+		if got := unknown.hashWorkers(t.Context(), "root"); got != min(4, stored) {
+			t.Fatalf("budget=%d fallback workers=%d", stored, got)
+		}
+	}
+}
+
+func TestHashingUsesOneReaderIfTheBudgetCannotBeRead(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := Scanner{Store: st, seekPenalty: func(context.Context, string) (bool, error) { return false, nil }}
+	if got := s.hashWorkers(t.Context(), "root"); got != 1 {
+		t.Fatalf("workers=%d without a readable budget", got)
 	}
 }

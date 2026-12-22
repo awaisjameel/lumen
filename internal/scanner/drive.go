@@ -8,7 +8,7 @@ import (
 )
 
 // hashWorkers keeps explicit overrides for callers measuring scan throughput.
-// Unknown drives retain the existing concurrency rather than guessing their type.
+// Unknown drives keep the four-reader ceiling within the user's budget.
 func (s *Scanner) hashWorkers(ctx context.Context, root string) int {
 	if s.HashWorkers > 0 {
 		return s.HashWorkers
@@ -17,14 +17,12 @@ func (s *Scanner) hashWorkers(ctx context.Context, root string) int {
 	if probe == nil {
 		probe = core.SeekPenalty
 	}
-	seeks, err := probe(ctx, root)
-	if err != nil {
+	seeks, probeErr := probe(ctx, root)
+	if probeErr != nil {
 		if ctx.Err() == nil {
-			slog.Debug("query drive seek penalty", "path", root, "err", err)
+			slog.Debug("query drive seek penalty", "path", root, "err", probeErr)
 		}
-		return 4
-	}
-	if seeks {
+	} else if seeks {
 		return 1
 	}
 	threads := core.DefaultCPUThreads()
@@ -34,9 +32,13 @@ func (s *Scanner) hashWorkers(ctx context.Context, root string) int {
 			if ctx.Err() == nil {
 				slog.Debug("read fingerprint thread budget", "err", err)
 			}
-			return 4
+			return 1
 		}
 		threads = n
 	}
-	return core.DriveWorkers(threads)
+	workers := core.DriveWorkers(threads)
+	if probeErr != nil {
+		return min(4, workers)
+	}
+	return workers
 }

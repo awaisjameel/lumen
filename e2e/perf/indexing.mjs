@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { lib, unthrottle } from '../lib/app.mjs'
 
+// Watcher notifications can finish a folder scan while inference is running.
+// Only whole-source scans measure the import and its requested rescan.
+export function sourceScans(log) {
+  return log.split(/\r?\n/).filter((line) => line.includes('msg="scan done"') && line.includes(' under="" '))
+}
+
 export async function prepareImport(page, { videos = false, ocr = false } = {}) {
   await unthrottle(page)
   await lib(page, 'SetAIOnBattery', true)

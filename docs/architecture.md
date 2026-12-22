@@ -54,8 +54,15 @@ spikes/              Phase 0 experiments and later feasibility probes (own Go mo
 
 **Indexing.** Files are identified by an xxh3-128 hash of their contents (files over 64 MB hash their size and three 4 MB windows). Each asset goes through metadata, thumbnails (256 and 1024 px, plus a 64-bit perceptual hash), the image embedding, faces, text recognition and XMP export, through a durable job queue in SQLite: newest first, on-screen days first, resumed after a crash. Changing what a stage produces bumps its version, which re-runs only that stage. Indexing runs below normal priority on half the processor's threads by default, rests the GPU a third of the time, and waits on battery, behind a game or full-screen video, and while other programs keep the processor busy.
 
+For a watched folder change the scanner looks up the folder's descendants
+in the folded path index. This keeps the lookup local to the folder even
+when its name contains non-ASCII letters. Full scans read by source.
 The scanner reuses each hash worker's buffer for whole files and sampled
-windows. The thumbnail stage reserves a bounded slot before decoding pixels
+windows. Within the CPU budget it uses up to eight readers on a drive
+without a seek penalty and up to four if the drive cannot say. A drive
+that seeks or an unreadable budget leaves it with one reader.
+
+The thumbnail stage reserves a bounded slot before decoding pixels
 for faces and offers them after the thumbnail write succeeds. Photos and
 video frames share the image encoder one batch run at a time: inputs are
 prepared and frames decoded without holding it, so the two stages' runs take
