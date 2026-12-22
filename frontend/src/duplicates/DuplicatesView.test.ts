@@ -245,6 +245,9 @@ it('retains unequal measured heights and the deep scroll position on an unchange
   scroller.element.scrollTop = 120000
   await scroller.trigger('scroll')
   await flushPromises()
+  // The virtualiser measures the rows it has just drawn in the next frame.
+  await new Promise(requestAnimationFrame)
+  await flushPromises()
   const measured = wrapper.findAll('.virtual-row').map((row) => height(row.element))
   expect(new Set(measured).size).toBeGreaterThan(1)
   const total = wrapper.get<HTMLElement>('.virtual-list').element.style.height
