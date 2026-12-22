@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"lumen/internal/core"
 )
@@ -21,25 +20,22 @@ type FileStat struct {
 	MTime int64
 }
 
+const fileStats = "SELECT id, path, size, mtime FROM files WHERE "
+
+// The separator and its successor bound exactly the descendants in the
+// folded index. Unary + keeps SQLite from walking the whole source instead.
+var folderFileStats = fileStats + "+source_id = ? AND " + foldPath + " >= ? AND " + foldPath + " < ?"
+
 // KnownFiles returns the files recorded for a source, keyed by core.Fold of
 // their path (one row per file in any case: files_path_fold). If under is not
 // empty, only files inside that folder are returned.
 func (s *Store) KnownFiles(ctx context.Context, sourceID int64, under string) (known map[string]FileStat, err error) {
-	q := "SELECT id, path, size, mtime FROM files WHERE source_id = ?"
+	q := fileStats + "source_id = ?"
 	args := []any{sourceID}
-	var prefix string
 	if under != "" {
-		dir := strings.TrimRight(filepath.Clean(under), `\/`)
-		prefix = core.Fold(dir + `\`)
-		// A range scan instead of LIKE: every path inside dir sorts between
-		// dir+`\` and dir+`]` (']' is the character after '\'). NOCASE folds
-		// only A-Z, so a folder named in other letters is filtered in Go.
-		// +source_id keeps SQLite on the path range rather than reading every
-		// file of the source through files_source.
-		if isASCII(dir) {
-			q = "SELECT id, path, size, mtime FROM files WHERE +source_id = ? AND path >= ? AND path < ?"
-			args = append(args, dir+`\`, dir+`]`)
-		}
+		dir := core.Fold(strings.TrimRight(filepath.Clean(under), `\/`))
+		q = folderFileStats
+		args = append(args, dir+`\`, dir+`]`)
 	}
 	rows, err := s.r.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -52,20 +48,9 @@ func (s *Store) KnownFiles(ctx context.Context, sourceID int64, under string) (k
 		if err := rows.Scan(&st.ID, &st.Path, &st.Size, &st.MTime); err != nil {
 			return nil, err
 		}
-		if key := core.Fold(st.Path); strings.HasPrefix(key, prefix) {
-			known[key] = st
-		}
+		known[core.Fold(st.Path)] = st
 	}
 	return known, rows.Err()
-}
-
-func isASCII(s string) bool {
-	for i := range len(s) {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
 }
 
 // IngestItem is one new or changed file, already hashed by the scanner.

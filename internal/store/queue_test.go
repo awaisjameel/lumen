@@ -391,6 +391,67 @@ func TestClosingJobsReleasesLaterStagesByKey(t *testing.T) {
 	}
 }
 
+func TestKnownFilesSeeksTheFoldedFolderRange(t *testing.T) {
+	plan := queryPlan(t, openTest(t), folderFileStats, 1, `c:\photos\ÉTÉ\`, `c:\photos\ÉTÉ]`)
+	if !strings.Contains(plan, "SEARCH files USING INDEX files_path_fold") ||
+		!strings.Contains(plan, ">?") || !strings.Contains(plan, "<?") {
+		t.Fatalf("expected a bounded path lookup, got:\n%s", plan)
+	}
+}
+
+func TestKnownFilesMatchesOnlyTheFoldedFolderInItsSource(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	src, err := st.AddSource(ctx, `C:\Photos`)
+	check(t, err)
+	other, err := st.AddSource(ctx, `D:\Photos`)
+	check(t, err)
+	// The Kelvin sign and long s fold to ASCII, even in a folder whose
+	// name is now entirely ASCII.
+	const path = `C:\Photos\Kidſ\Trip\one.jpg`
+	check(t, errOf(st.Ingest(ctx, []IngestItem{
+		item(src.ID, path, "one"),
+		item(src.ID, `C:\Photos\Kids2\two.jpg`, "two"),
+		item(src.ID, `C:\Photos\Kids]\three.jpg`, "three"),
+		item(other.ID, `D:\Photos\Kids\four.jpg`, "four"),
+	})))
+	for _, dir := range []string{`C:\Photos\KIDS\`, `C:\Photos\Kids`, `C:\Photos\kidſ\Trip`} {
+		known, err := st.KnownFiles(ctx, src.ID, dir)
+		check(t, err)
+		if len(known) != 1 || known[core.Fold(path)].Path != path {
+			t.Errorf("KnownFiles(%q) = %v, want only %q", dir, known, path)
+		}
+	}
+	known, err := st.KnownFiles(ctx, other.ID, `C:\Photos\Kids`)
+	check(t, err)
+	if len(known) != 0 {
+		t.Fatalf("found files from another source: %v", known)
+	}
+}
+
+// BenchmarkKnownFilesInFolder measures the lookup preceding a watched folder
+// scan. Each folder holds 100 of the source's 100,000 files.
+func BenchmarkKnownFilesInFolder(b *testing.B) {
+	st, ctx := thumbBenchStore(b), b.Context()
+	src, err := st.AddSource(ctx, `C:\Photos`)
+	mustBench(b, err)
+	_, err = st.w.ExecContext(ctx, `INSERT INTO files(asset_id, source_id, path, size, mtime)
+		SELECT id, ?, 'C:\Photos\' || CASE id % 1000 WHEN 0 THEN 'Été' ELSE id % 1000 END
+		|| '\' || id || '.jpg', 1000, 0 FROM assets`, src.ID)
+	mustBench(b, err)
+	for _, folder := range []string{"1", "Été"} {
+		b.Run(folder, func(b *testing.B) {
+			dir := filepath.Join(src.Path, folder)
+			for b.Loop() {
+				known, err := st.KnownFiles(ctx, src.ID, dir)
+				mustBench(b, err)
+				if len(known) != 100 {
+					b.Fatalf("got %d files, want 100", len(known))
+				}
+			}
+		})
+	}
+}
+
 func TestKnownFilesFoldsCaseLikeWindows(t *testing.T) {
 	st, ctx := openTest(t), context.Background()
 	src, err := st.AddSource(ctx, `C:\Photos`)
