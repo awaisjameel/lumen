@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { drained, prepareImport } from './indexing.mjs'
+import { drained, prepareImport, sourceScans } from './indexing.mjs'
+
+test('A watcher scan of a folder cannot replace a full import or satisfy a rescan.', () => {
+  const first = 'msg="scan done" source=C:\\Photos under="" seen=300 changed=300'
+  const folder = 'msg="scan done" source=C:\\Photos under=C:\\Photos\\Été seen=300 changed=0'
+  const again = 'msg="scan done" source=C:\\Photos under="" seen=300 changed=0'
+  const log = [first, folder, 'msg="scan failed" source=C:\\Photos under="" err=missing', again, folder]
+  assert.deepEqual(sourceScans(log.join('\r\n')), [first, again])
+})
 
 test('Scratch imports allow inference on battery without enabling unrequested stages.', async () => {
   const calls = new Map()
