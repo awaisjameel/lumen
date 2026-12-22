@@ -1,49 +1,40 @@
-// Alternating A/B comparison of two builds, so machine noise falls on both
-// alike: cold start to a usable grid (N launches each) and idle memory after
-// a rest on the grid (M samples each). Each build has its own indexed library
-// (perf/index.mjs makes one).
-//   node perf/compare.mjs <exeA> <dataA> <exeB> <dataB> [n] [m]
+// Compares two builds on the workflows perf.mjs measures, the builds taking
+// turns and turning about who goes first, so machine noise falls on both
+// alike: launches cold starts, idles memory samples at rest and sessions runs
+// through the rest. Each build has its own indexed library (perf/index.mjs
+// makes one). The report is written after every step, so a failure keeps the
+// rounds before it.
+//   node perf/compare.mjs <exeA> <dataA> <exeB> <dataB> [launches] [idles] [sessions]
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { close, launch, memoryMB, sleep, usableGrid } from '../lib/app.mjs'
-import { PERF_PORT, WORK } from '../lib/suite.mjs'
+import { WORK } from '../lib/suite.mjs'
+import { medians, turns } from './stats.mjs'
+import { coldStart, idleMemory, session } from './workflows.mjs'
 
-const [exeA, dataA, exeB, dataB, n = '8', m = '3'] = process.argv.slice(2)
-if (!dataB) throw new Error('usage: node perf/compare.mjs <exeA> <dataA> <exeB> <dataB> [n] [m]')
-const builds = { a: [resolve(exeA), resolve(dataA)], b: [resolve(exeB), resolve(dataB)] }
-const port = PERF_PORT
-
-const out = { builds, cold: { a: [], b: [] }, idle: { a: [], b: [] } }
-// One unmeasured launch each first: the first start of a new binary is scanned by Windows.
-for (const [exe, dataDir] of Object.values(builds)) {
-  const app = await launch({ exe, dataDir, port })
-  await usableGrid(app.page)
-  await close(app)
+const [exeA, dataA, exeB, dataB, launches = '8', idles = '3', sessions = '3'] = process.argv.slice(2)
+if (!dataB)
+  throw new Error('usage: node perf/compare.mjs <exeA> <dataA> <exeB> <dataB> [launches] [idles] [sessions]')
+const builds = {
+  a: { exe: resolve(exeA), dataDir: resolve(dataA) },
+  b: { exe: resolve(exeB), dataDir: resolve(dataB) },
 }
-for (let i = 0; i < Number(n); i++) {
-  for (const [name, [exe, dataDir]] of Object.entries(builds)) {
-    const app = await launch({ exe, dataDir, port })
-    await usableGrid(app.page)
-    out.cold[name].push(Date.now() - app.started)
-    await close(app)
-  }
-}
-for (let i = 0; i < Number(m); i++) {
-  for (const [name, [exe, dataDir]] of Object.entries(builds)) {
-    const app = await launch({ exe, dataDir, port })
-    await usableGrid(app.page)
-    await sleep(45000)
-    out.idle[name].push(memoryMB(app.proc.pid))
-    await close(app)
-  }
-}
-const med = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]
-out.summary = {
-  coldMedianMs: { a: med(out.cold.a), b: med(out.cold.b) },
-  idleWorkingSetMB: { a: med(out.idle.a.map((x) => x.workingSetMB)), b: med(out.idle.b.map((x) => x.workingSetMB)) },
-  idlePrivateMB: { a: med(out.idle.a.map((x) => x.privateMB)), b: med(out.idle.b.map((x) => x.privateMB)) },
-}
+const out = { builds, rounds: { a: [], b: [] } }
 const dir = join(WORK, 'results', 'perf')
 mkdirSync(dir, { recursive: true })
-writeFileSync(join(dir, 'compare.json'), JSON.stringify(out, null, 2))
-console.log(JSON.stringify(out.summary, null, 2))
+
+async function alternate(rounds, measure) {
+  for (const turn of turns(Number(rounds))) {
+    for (const name of turn) {
+      out.rounds[name].push(await measure(builds[name]))
+      out.medians = medians(out.rounds)
+      writeFileSync(join(dir, 'compare.json'), JSON.stringify(out, null, 2))
+    }
+  }
+}
+
+// One unmeasured launch each first: the first start of a new binary is scanned by Windows.
+for (const build of Object.values(builds)) await coldStart(build)
+await alternate(launches, async (build) => ({ coldStartMs: await coldStart(build) }))
+await alternate(idles, async (build) => ({ idleMemory: await idleMemory(build, 45_000) }))
+await alternate(sessions, (build) => session(build))
+console.log(JSON.stringify(out.medians, null, 2))

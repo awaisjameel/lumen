@@ -107,6 +107,8 @@ export async function mutationTrace(page, baselineDir, readMethods = new Map(), 
       (body) => {
         record.responseBytes = Buffer.byteLength(body)
         record.milliseconds = performance.now() - record.start
+        // The page gave the read up for a newer one: normal, unlike other refusals.
+        record.cancelled = record.status === 422 && JSON.parse(body).message === 'context canceled'
       },
       (error) => { record.responseError = String(error) },
     )
