@@ -94,6 +94,7 @@ try {
   await lib(app.page, 'SetLocation', [1], 31.52, 74.36)
   const preferences = await lib(app.page, 'Preferences')
   await lib(app.page, 'SetPreferences', { ...preferences, theme: 'dark', startView: 'albums', motion: 'reduced' })
+  await lib(app.page, 'SetTagConfidence', 0.03) // chosen, so a new default must leave it alone
   await lib(app.page, 'CreateBlockPIN', pin)
   await lib(app.page, 'UnlockBlocks', pin)
   await lib(app.page, 'SetBlock', 'asset', 2, '', 'photos')
@@ -153,6 +154,8 @@ try {
   await app.page.keyboard.press('Enter')
   await app.page.waitForSelector('[data-blocked="unblock"]', { visible: true })
   const after = await snapshot(app.page)
+  // Settings the previous build did not have start at their defaults.
+  after.settings = Object.fromEntries(Object.keys(before.settings).map((key) => [key, after.settings[key]]))
   writeFileSync(join(s.out, 'after.json'), JSON.stringify(after, null, 2))
   for (const key of Object.keys(before))
     s.check(`${key} survive opening the library with the candidate`, isDeepStrictEqual(before[key], after[key]), {
