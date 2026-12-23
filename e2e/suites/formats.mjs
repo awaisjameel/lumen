@@ -58,6 +58,8 @@ for (;;) {
   await sleep(1000)
 }
 const indexSeconds = Math.round((Date.now() - started) / 1000)
+// The last thumbnails are still arriving: a reload would abort their requests.
+await page.waitForNetworkIdle()
 await page.reload()
 await sleep(2500)
 
@@ -126,6 +128,9 @@ await guard('raw', async () => {
     checkedRawOriginals.add(originalURL)
     const original = await page.evaluate(async (url) => (await fetch(url)).status, originalURL)
     const shape = (w, h) => (w / h).toFixed(2)
+    // To the pixel, whichever size the thumbnail was developed at: the file's
+    // own, or halved, which rounds each side.
+    const sameShape = (small, full) => Math.abs(small.w * full.height - small.h * full.width) <= Math.max(full.width, full.height)
     const ok =
       a.width > 600 &&
       a.height > 600 &&
@@ -137,7 +142,7 @@ await guard('raw', async () => {
       thumb.status === 200 &&
       thumb.type === 'image/jpeg' &&
       Math.max(thumb.w, thumb.h) === 1024 &&
-      shape(thumb.w, thumb.h) === shape(a.width, a.height) &&
+      sameShape(thumb, a) &&
       render.status === 200 &&
       render.w === info.width &&
       render.h === info.height &&
