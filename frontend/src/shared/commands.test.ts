@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, ref, shallowRef } from 'vue'
+import { effectScope, nextTick, ref, shallowRef, watch } from 'vue'
 import {
   availableCommands,
   itemCommand,
   setShortcutOverrides,
   commandById,
+  commandState,
   commands,
   dispatchKey,
   isEnabled,
@@ -71,6 +72,23 @@ it('removes a command when its owner goes, and lets a remounted owner replace it
   scope.stop() // the first owner's disposal must not remove the newer registration
   void runCommand('view.details')
   expect(replacement).toHaveBeenCalledOnce()
+})
+
+it('tells a control only about its own command when others come and go', () => {
+  const scope = effectScope()
+  const seen = vi.fn()
+  register([{ id: 'media.favourite', run: vi.fn() }])
+  scope.run(() => watch(() => commandState('media.favourite'), seen, { flush: 'sync' }))
+  const stop = registerCommands([{ id: 'view.details', run: vi.fn() }])
+  stop()
+  expect(seen).not.toHaveBeenCalled()
+  register([{ id: 'media.favourite', title: () => 'Another owner', run: vi.fn() }])
+  expect(seen).toHaveBeenLastCalledWith(
+    expect.objectContaining({ title: 'Another owner' }),
+    expect.anything(),
+    expect.anything(),
+  )
+  scope.stop()
 })
 
 it('runs a shortcut only in its own zone, and spends the event when it does', () => {

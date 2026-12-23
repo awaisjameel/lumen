@@ -23,6 +23,7 @@ import PageHeader from '../shared/PageHeader.vue'
 import ViewBar from '../shared/ViewBar.vue'
 import WorkProgress from '../shared/WorkProgress.vue'
 import EventCard from './EventCard.vue'
+import FrameTurn from '../shared/FrameTurn.vue'
 import TimeGap from './TimeGap.vue'
 
 const { list, loaded, error, load, invalidate } = useList(engine.events)
@@ -230,19 +231,19 @@ useCommands([
           <time v-if="group.year" :datetime="group.year" class="year">{{ group.year }}</time>
         </div>
         <div :class="group.pinned ? 'pinned-grid' : 'event-grid'">
-          <EventCard
-            v-for="event in group.items"
-            :key="event.id"
-            :event="event"
-            :place="placeById.get(event.placeId)"
-            :busy="busy"
-            :active-editor="editingId"
-            :error="failed === event.id ? actionError : ''"
-            :rename="save"
-            @pin="togglePin(event)"
-            @block="blockEvent(event)"
-            @editing="editingChanged(event, $event)"
-          />
+          <FrameTurn v-for="event in group.items" :key="event.id">
+            <EventCard
+              :event="event"
+              :place="placeById.get(event.placeId)"
+              :busy="busy"
+              :active-editor="editingId"
+              :error="failed === event.id ? actionError : ''"
+              :rename="save"
+              @pin="togglePin(event)"
+              @block="blockEvent(event)"
+              @editing="editingChanged(event, $event)"
+            />
+          </FrameTurn>
         </div>
       </section>
       <FeatureState
@@ -323,11 +324,13 @@ p {
   background: var(--lumen-light-soft);
 }
 .event-grid {
+  --frame-turn-h: 10rem;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
   gap: 1.5rem;
 }
 .pinned-grid {
+  --frame-turn-h: 14rem;
   display: grid;
   gap: 1.5rem;
 }

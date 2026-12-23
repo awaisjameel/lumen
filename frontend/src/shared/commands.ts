@@ -1,7 +1,7 @@
 // One command owner serves controls, menus, palette and keyboard. Features
 // retain contextual predicates and accepted work; the registry owns admission.
 import type { NavigationMenuItem as DropdownMenuItem } from './navigation/menu'
-import { computed, shallowRef, toValue, watch } from 'vue'
+import { computed, shallowReactive, shallowRef, toValue, watch } from 'vue'
 import type { MaybeRefOrGetter } from 'vue'
 import { icons } from '../design/icons'
 import type { IconName } from '../design/icons'
@@ -66,8 +66,10 @@ interface Entry {
   readonly binding: Command
   readonly view: ExecutableCommand
 }
-const registered = shallowRef<ReadonlyMap<string, Entry>>(new Map())
-const pending = shallowRef<ReadonlyMap<symbol, number>>(new Map())
+// Reactive by key: a page of cards registers hundreds of item commands, and
+// each control must hear only of its own.
+const registered = shallowReactive(new Map<string, Entry>())
+const pending = shallowReactive(new Map<symbol, number>())
 const executing = new Set<symbol>()
 const overrides = shallowRef<ReadonlyMap<string, string>>(new Map())
 
@@ -88,10 +90,8 @@ export function altKeysOf(command: CommandReference): readonly string[] {
   const resolved = resolveCommand(command.id)
   return overrides.value.has(resolved.key) ? [] : (resolved.metadata.shortcut?.altKeys ?? [])
 }
-export const commands = computed(() => [...registered.value.values()].map((entry) => entry.view))
-export const availableCommands = computed(() =>
-  [...registered.value.values()].filter(available).map((entry) => entry.view),
-)
+export const commands = computed(() => [...registered.values()].map((entry) => entry.view))
+export const availableCommands = computed(() => [...registered.values()].filter(available).map((entry) => entry.view))
 function available(entry: Entry): boolean {
   return entry.binding.available?.() ?? true
 }
@@ -99,15 +99,15 @@ function enabled(entry: Entry): boolean {
   return (
     available(entry) &&
     (entry.binding.enabled?.() ?? true) &&
-    (entry.metadata.repeatable === true || !pending.value.has(entry.token))
+    (entry.metadata.repeatable === true || !pending.has(entry.token))
   )
 }
 export function isEnabled(command: CommandReference): boolean {
-  const entry = registered.value.get(commandKey(command.id))
+  const entry = registered.get(commandKey(command.id))
   return entry !== undefined && enabled(entry)
 }
 function reason(entry: Entry): string | undefined {
-  return pending.value.has(entry.token) && !entry.metadata.repeatable ? t('commands.running') : entry.binding.reason?.()
+  return pending.has(entry.token) && !entry.metadata.repeatable ? t('commands.running') : entry.binding.reason?.()
 }
 function fallback(metadata: CommandMetadata): string {
   return t(metadata.label ?? 'commands.unavailable')
@@ -115,7 +115,7 @@ function fallback(metadata: CommandMetadata): string {
 function entryFor(binding: Command): Entry {
   const resolved = resolveCommand(binding.id)
   const { key, metadata, id } = resolved
-  const current = () => registered.value.get(key)
+  const current = () => registered.get(key)
   const view: ExecutableCommand = {
     id,
     key,
@@ -146,29 +146,17 @@ export function registerCommands(bindings: readonly Command[]): () => void {
   const entries = bindings.map(entryFor)
   const unique = new Set(entries.map((entry) => entry.key))
   if (unique.size !== entries.length) throw new Error('Duplicate command registration')
-  const next = new Map(registered.value)
-  const waiting = new Map(pending.value)
   for (const entry of entries) {
-    const previous = next.get(entry.key)
-    if (previous) waiting.delete(previous.token)
-    next.delete(entry.key)
-    next.set(entry.key, entry)
+    const previous = registered.get(entry.key)
+    if (previous) pending.delete(previous.token)
+    registered.delete(entry.key)
+    registered.set(entry.key, entry)
   }
-  registered.value = next
-  pending.value = waiting
   return () => {
-    const remaining = new Map(registered.value)
-    const waiting = new Map(pending.value)
-    let changed = false
     for (const entry of entries) {
-      if (remaining.get(entry.key)?.token === entry.token) {
-        remaining.delete(entry.key)
-        changed = true
-      }
-      waiting.delete(entry.token)
+      if (registered.get(entry.key)?.token === entry.token) registered.delete(entry.key)
+      pending.delete(entry.token)
     }
-    if (changed) registered.value = remaining
-    if (waiting.size !== pending.value.size) pending.value = waiting
   }
 }
 /** Reactive item sources retire stale bindings before another activation can run. */
@@ -190,7 +178,7 @@ export function useItemCommands<T, K extends string | number>(
 }
 export function menuItems(references: readonly CommandReference[]): DropdownMenuItem[] {
   return references.flatMap((reference) => {
-    const entry = registered.value.get(commandKey(reference.id))
+    const entry = registered.get(commandKey(reference.id))
     if (!entry || !available(entry)) return []
     const command = entry.view
     return [
@@ -206,27 +194,25 @@ export function menuItems(references: readonly CommandReference[]): DropdownMenu
   })
 }
 export function commandById(id: CommandId): ExecutableCommand | undefined {
-  return registered.value.get(commandKey(id))?.view
+  return registered.get(commandKey(id))?.view
 }
 export function commandState(id: CommandId) {
   const resolved = resolveCommand(id)
-  const entry = registered.value.get(resolved.key)
+  const entry = registered.get(resolved.key)
   const icon = entry?.view.icon ?? resolved.metadata.icon
   return {
     title: entry?.view.title() ?? fallback(resolved.metadata),
     icon: icon ? icons[icon] : undefined,
     enabled: entry !== undefined && enabled(entry),
-    busy: entry !== undefined && pending.value.has(entry.token) && !entry.metadata.repeatable,
+    busy: entry !== undefined && pending.has(entry.token) && !entry.metadata.repeatable,
     reason: entry ? reason(entry) : t('commands.unavailable'),
     caps: capsOf(id),
   }
 }
 function waiting(entry: Entry, change: 1 | -1) {
-  const next = new Map(pending.value)
-  const count = (next.get(entry.token) ?? 0) + change
-  if (count > 0 && registered.value.get(entry.key) === entry) next.set(entry.token, count)
-  else next.delete(entry.token)
-  pending.value = next
+  const count = (pending.get(entry.token) ?? 0) + change
+  if (count > 0 && registered.get(entry.key) === entry) pending.set(entry.token, count)
+  else pending.delete(entry.token)
 }
 function promiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
@@ -238,16 +224,12 @@ function promiseLike(value: unknown): value is PromiseLike<unknown> {
 /** Invalid identities reject; legitimate absence/disabled work and reported failures resolve false. */
 export async function runCommand(id: CommandId): Promise<boolean> {
   const key = commandKey(id)
-  const entry = registered.value.get(key)
+  const entry = registered.get(key)
   if (!entry) return false
   let asynchronous = false
   let entered = false
   try {
-    if (
-      !enabled(entry) ||
-      (!entry.metadata.repeatable && executing.has(entry.token)) ||
-      registered.value.get(key) !== entry
-    )
+    if (!enabled(entry) || (!entry.metadata.repeatable && executing.has(entry.token)) || registered.get(key) !== entry)
       return false
     executing.add(entry.token)
     entered = true
@@ -271,7 +253,7 @@ export async function runCommand(id: CommandId): Promise<boolean> {
 }
 // Item commands have no persistent shortcuts; avoid scanning a large collection on every key press.
 const shortcutCommands = computed(() =>
-  [...registered.value.values()].filter(
+  [...registered.values()].filter(
     (entry) =>
       typeof entry.id === 'string' && (entry.metadata.shortcut !== undefined || overrides.value.has(entry.key)),
   ),

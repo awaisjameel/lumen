@@ -3,7 +3,9 @@
 // cover over its name), a place or an event (the cover beside its text).
 // The cover and the name both open the collection; the card's own actions
 // go in the default slot (shown on hover or focus for tiles), and badges
-// over the cover in #badge.
+// over the cover in #badge. The layout rules name the card itself: tile and
+// row are common class names, and a grid around the cards that had one would
+// put every card in it on hover together.
 import { computed } from 'vue'
 import RouterLink from './navigation/NavLink.vue'
 import type { Destination } from './navigation/contract'
@@ -119,58 +121,60 @@ const shape = computed(() => props.layout ?? 'tile')
 }
 
 /* Tile: Things, Albums, Places, Events (a 4:3 cover); People (round). */
-.tile .cover {
+.tile:where(.collection-card) .cover {
   aspect-ratio: 4 / 3;
 }
-.tile.round .cover {
+.tile:where(.collection-card).round .cover {
   aspect-ratio: 1;
   border-radius: 50%;
 }
-.tile.round:hover .cover {
+.tile:where(.collection-card).round:hover .cover {
   transform: scale(1.03);
   box-shadow:
     var(--lumen-shadow-2),
     0 0 0 3px var(--lumen-primary-soft-2);
 }
-.tile .meta {
+.tile:where(.collection-card) .meta {
   padding: 0 0.125rem;
 }
-.tile.round .meta {
+.tile:where(.collection-card).round .meta {
   align-items: center;
   text-align: center;
 }
-.tile .badge {
+.tile:where(.collection-card) .badge {
   position: absolute;
   top: 0.5rem;
   left: 0.5rem;
 }
-.tile .acts {
+.tile:where(.collection-card) .acts {
   position: absolute;
   top: 0.5rem;
   right: 0.5rem;
   display: flex;
   gap: 0.25rem;
-  opacity: 0;
-  transform: translateY(-4px);
-  transition:
-    opacity var(--lumen-d-fast) var(--lumen-ease-out),
-    transform var(--lumen-d-base) var(--lumen-ease-out);
 }
-.tile:hover .acts,
-.tile:focus-within .acts {
+/* A tile's actions, and a .card-actions a card draws beside its own title,
+   show only on the card in use: under the pointer, holding the keyboard's
+   focus, or with its menu open. */
+.tile:where(.collection-card) .acts,
+:slotted(.card-actions) {
+  opacity: 0;
+  transition: opacity var(--lumen-d-fast) var(--lumen-ease-out);
+}
+.collection-card:is(:hover, :has(:focus-visible), :has([aria-expanded='true'])) .acts,
+.collection-card:is(:hover, :has(:focus-visible), :has([aria-expanded='true'])) :slotted(.card-actions) {
   opacity: 1;
-  transform: none;
 }
 /* Touch has no hover: a card's actions are always there. */
-@media (pointer: coarse) {
-  .tile .acts {
+@media (hover: none) {
+  .tile:where(.collection-card) .acts,
+  :slotted(.card-actions) {
     opacity: 1;
-    transform: none;
   }
 }
 
 /* Row: a cover beside its text, for lists. */
-.row {
+.row:where(.collection-card) {
   flex-direction: row;
   align-items: center;
   flex-wrap: wrap;
@@ -181,21 +185,21 @@ const shape = computed(() => props.layout ?? 'tile')
   background: var(--lumen-bg-raised);
   box-shadow: var(--lumen-shadow-1);
 }
-.row .cover {
+.row:where(.collection-card) .cover {
   flex: 0 0 5.5rem;
   width: 5.5rem;
   height: 5.5rem;
   border-radius: var(--lumen-r-md);
   box-shadow: none;
 }
-.row:hover .cover {
+.row:where(.collection-card):hover .cover {
   transform: none;
   box-shadow: none;
 }
-.row .meta {
+.row:where(.collection-card) .meta {
   flex: 1;
 }
-.row .acts {
+.row:where(.collection-card) .acts {
   display: flex;
   align-items: center;
   gap: 0.25rem;
