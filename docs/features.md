@@ -83,10 +83,10 @@ sequential chain for every photo.
 - Faces are **grouped into people automatically** as photos arrive, with some safeguards:
   - Two faces in the same photo are never treated as the same person.
   - Blurry or turned-away faces can join an existing person but can't start a new one.
-  - A new person needs clear faces in at least three photos.
+  - A new person needs clear faces in at least three photos. Settings changes that number, from 1 to 20.
 - **Your corrections always win:**
   - Name a person. Using a name that's already taken asks "same person?" and merges them.
-  - Take a face out with **Not {name}** in face review; it is never put back.
+  - Take a face out with **Not {name}** in face review; it is never put back. If it looks like no one else it becomes someone to name, first under **Who are these?** in People, even from a single photo.
   - Move faces to another person or a new person, which splits a group.
   - Choose a person's picture.
 - Anything you've placed or named is never undone by the AI.

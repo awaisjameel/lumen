@@ -2026,6 +2026,12 @@ export interface Settings {
      * ThumbCacheMinMB..ThumbCacheMaxMB
      */
     "thumbCacheMB": number;
+
+    /**
+     * PersonMinPhotos is how many photos someone unnamed must be in before
+     * People shows them: PersonMinPhotosMin..Max.
+     */
+    "personMinPhotos": number;
     "ocr": boolean;
     "xmp": boolean;
 

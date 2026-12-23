@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"lumen/internal/ai"
+	"lumen/internal/core"
 	"lumen/internal/parallel"
 	"lumen/internal/store"
 )
@@ -22,7 +23,9 @@ type Params struct {
 	// one person on a hard set (many similar-looking men, same lighting).
 	Threshold float32
 	// MinFaces is how many clear faces, in as many photos, a new person
-	// needs. Fewer stay unplaced until more photos of them arrive.
+	// needs. Fewer stay unplaced until more photos of them arrive, unless the
+	// user took one of the faces out of someone: that says it is a person
+	// worth naming. The engine takes it from the user's setting.
 	MinFaces int
 	// A face is clear when sharp enough (ai.Identity.Sharpness) and not
 	// turned too far (ai.Face.Yaw). Unclear faces may join someone but never
@@ -38,7 +41,7 @@ type Params struct {
 }
 
 // DefaultParams are the tuned settings.
-var DefaultParams = Params{Threshold: 0.42, MinFaces: 3, MinSharpness: 15, MaxYaw: 0.45, Neighbours: 12}
+var DefaultParams = Params{Threshold: 0.42, MinFaces: core.PersonMinPhotosDefault, MinSharpness: 15, MaxYaw: 0.45, Neighbours: 12}
 
 // Cluster decides where unplaced faces go, from the faces (all made by one
 // model), the people and the user's rejections. It is average-linkage
@@ -55,7 +58,8 @@ var DefaultParams = Params{Threshold: 0.42, MinFaces: 3, MinSharpness: 15, MaxYa
 //   - faces placed with a person stay there; clustering only places faces
 //     no one has placed yet
 //   - two faces in one photo are never one person
-//   - a face the user took out of a person never goes back to them
+//   - a face the user took out of a person never goes back to them, and
+//     becomes someone to name if it is like no one else
 //   - two confirmed people (named, blocked, or with faces the user placed) are never
 //     merged; an unconfirmed person may fold into anyone
 //
@@ -365,7 +369,7 @@ func (c *clustering) changes(p Params) store.ClusterChanges {
 					clearIn[f.AssetID] = true
 				}
 			}
-			if len(clearIn) >= p.MinFaces {
+			if len(clearIn) >= p.MinFaces || len(g.rejects) > 0 {
 				ids := make([]int64, len(g.faces))
 				for i, f := range g.faces {
 					ids[i] = c.faces[f].ID

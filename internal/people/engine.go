@@ -15,6 +15,9 @@ const (
 	// appear while a large library is still being indexed.
 	quiet   = 3 * time.Second
 	maxWait = 30 * time.Second
+	// editQuiet is the same after the user corrected someone: they are looking
+	// at the page, so only a run of quick corrections is waited out.
+	editQuiet = 400 * time.Millisecond
 	// stateIdle is how long after a run the kept faces and sums are held. They
 	// make the next run cheap while faces keep arriving, and are about 100 MB
 	// for 120,000 faces, so a library at rest gives them back; the run after
@@ -31,22 +34,29 @@ type Engine struct {
 	links  *Linker       // used only by Run's goroutine
 	state  *clusterState // Only Run's goroutine uses this state.
 	idle   time.Duration // stateIdle unless a test sets it
-	nudge  chan struct{}
+	nudge  chan struct{} // faces were saved
+	edit   chan struct{} // the user corrected someone, or changed who counts as a person
 }
 
 // NewEngine prepares an engine for faces made by model. Call Run to start it.
 func NewEngine(st *store.Store, m ai.FaceModel) *Engine {
-	return &Engine{store: st, model: m, params: DefaultParams, links: NewLinker(DefaultParams), idle: stateIdle, nudge: make(chan struct{}, 1)}
+	return &Engine{store: st, model: m, params: DefaultParams, links: NewLinker(DefaultParams), idle: stateIdle, nudge: make(chan struct{}, 1), edit: make(chan struct{}, 1)}
 }
 
 // Model is the face models the engine's faces come from.
 func (e *Engine) Model() ai.FaceModel { return e.model }
 
-// Nudge asks for clustering soon: faces were saved or people edited.
-func (e *Engine) Nudge() {
+// Nudge asks for clustering once faces stop arriving: some were saved.
+func (e *Engine) Nudge() { signal(e.nudge) }
+
+// Edited asks for clustering at once: the user corrected someone, or changed
+// how many photos make a person.
+func (e *Engine) Edited() { signal(e.edit) }
+
+func signal(ch chan struct{}) {
 	select {
-	case e.nudge <- struct{}{}:
-	default:
+	case ch <- struct{}{}:
+	default: // already asked
 	}
 }
 
@@ -64,23 +74,14 @@ func (e *Engine) Run(ctx context.Context, changed func()) {
 			rest = nil
 			continue
 		case <-e.nudge:
-		}
-		// Debounce: wait for quiet, but not forever.
-		deadline := time.NewTimer(maxWait)
-	wait:
-		for {
-			select {
-			case <-ctx.Done():
-				deadline.Stop()
+			if !e.settle(ctx, quiet) {
 				return
-			case <-e.nudge:
-			case <-time.After(quiet):
-				break wait
-			case <-deadline.C:
-				break wait
+			}
+		case <-e.edit:
+			if !e.settle(ctx, editQuiet) {
+				return
 			}
 		}
-		deadline.Stop()
 		did, err := e.recluster(ctx)
 		switch {
 		case err != nil && ctx.Err() == nil:
@@ -89,6 +90,32 @@ func (e *Engine) Run(ctx context.Context, changed func()) {
 			changed()
 		}
 		rest = time.After(e.idle)
+	}
+}
+
+// settle waits until nothing has asked for clustering for a while, but not
+// for ever; a correction shortens the wait, and faces that keep arriving do
+// not lengthen it again. It reports false when ctx ended.
+func (e *Engine) settle(ctx context.Context, wait time.Duration) bool {
+	deadline, due := time.NewTimer(maxWait), time.NewTimer(wait)
+	defer deadline.Stop()
+	defer due.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-e.nudge:
+			if wait == quiet {
+				due.Reset(wait)
+			}
+		case <-e.edit:
+			wait = editQuiet
+			due.Reset(wait)
+		case <-due.C:
+			return true
+		case <-deadline.C:
+			return true
+		}
 	}
 }
 
@@ -118,9 +145,15 @@ func (e *Engine) recluster(ctx context.Context) (bool, error) {
 // decide retains the input snapshot, not the proposed changes. A concurrent
 // user correction or a refused merge is therefore picked up by the next read.
 func (e *Engine) decide(ctx context.Context) (store.ClusterChanges, int, error) {
-	if e.state == nil || e.state.params != e.params {
+	least, err := e.store.PersonMinPhotos(ctx)
+	if err != nil {
+		return store.ClusterChanges{}, 0, err
+	}
+	e.params.MinFaces = least
+	if e.state == nil {
 		e.state = newClusterState(e.params)
 	}
+	e.state.params = e.params // only MinFaces ever changes, and no kept sum depends on it
 	snapshot, err := e.store.ClusterSince(ctx, e.model.Version, e.state.cursor)
 	if err != nil {
 		return store.ClusterChanges{}, 0, err

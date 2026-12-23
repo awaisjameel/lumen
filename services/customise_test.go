@@ -229,6 +229,10 @@ func TestResetPreferencesRestoresEngineSettingsButNotWhatTheLibraryHolds(t *test
 	check(t, s.SetEventGapHours(ctx, 48))
 	check(t, s.SetAIOnBattery(ctx, true))
 	check(t, s.SetTagConfidence(ctx, 0.2))
+	check(t, s.SetPersonMinPhotos(ctx, 7))
+	if set, err := s.Settings(ctx); err != nil || set.PersonMinPhotos != 7 {
+		t.Fatalf("settings show a minimum of %d photos (%v), want 7", set.PersonMinPhotos, err)
+	}
 	check(t, s.SetFormatExcluded(ctx, core.FamilyRAW, true))
 	check(t, s.store.SetBool(ctx, core.SettingVideos, true))
 	check(t, s.store.SetBool(ctx, core.SettingXMP, true))
@@ -247,7 +251,7 @@ func TestResetPreferencesRestoresEngineSettingsButNotWhatTheLibraryHolds(t *test
 	if !set.PauseBusy || set.IdleOnly || set.ThumbCacheMB != core.ThumbCacheDefaultMB ||
 		set.EventGapHours != core.EventGapDefault || len(set.ExcludedFormats) != 0 ||
 		set.CPUThreads != core.DefaultCPUThreads() || set.AIOnBattery ||
-		set.TagConfidence != core.TagConfidenceDefault {
+		set.TagConfidence != core.TagConfidenceDefault || set.PersonMinPhotos != core.PersonMinPhotosDefault {
 		t.Errorf("engine settings after a full reset = %+v", set)
 	}
 	if !set.Videos || !set.XMP || !set.OCR {

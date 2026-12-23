@@ -120,7 +120,7 @@ accepted and when, and what is still to do before a signed release.
 
 | What you see | What to try |
 | --- | --- |
-| Photos appear, but search or People seem incomplete | Select the activity card in the sidebar: the AI may still be working, or paused (battery, busy PC, full screen). People needs clear faces in at least three photos. |
+| Photos appear, but search or People seem incomplete | Select the activity card in the sidebar: the AI may still be working, or paused (battery, busy PC, full screen). Someone new needs clear faces in at least three photos, a number you can change under **Settings › AI and search**. |
 | Videos are missing | Turn on videos in **Settings → Library and folders**, and check the formats left out there. |
 | A photo seems missing | Check the Library's filters, the Trash, removed folders and **Settings → Privacy and blocked**. |
 | A file can't be read, or compression skips it | Read the reason Lumen gives: the format, its size, its metadata or damage can each stop it. |

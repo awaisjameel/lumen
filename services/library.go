@@ -515,11 +515,16 @@ func (s *LibraryService) Settings(ctx context.Context) (core.Settings, error) {
 	if err != nil {
 		return core.Settings{}, err
 	}
+	personMin, err := s.store.PersonMinPhotos(ctx)
+	if err != nil {
+		return core.Settings{}, err
+	}
 	threads, err := s.store.CPUThreads(ctx)
 	if err != nil {
 		return core.Settings{}, err
 	}
 	set.TagConfidence, set.EventGapHours, set.ThumbCacheMB = conf, gap, cacheMB
+	set.PersonMinPhotos = personMin
 	set.CPUThreads, set.MaxCPUThreads, set.DefaultCPUThreads = threads, core.MaxCPUThreads(), core.DefaultCPUThreads()
 	if set.ExcludedFormats, err = s.store.ExcludedFormats(ctx); err != nil {
 		return core.Settings{}, err
@@ -611,6 +616,17 @@ func (s *LibraryService) SetTagConfidence(ctx context.Context, v float64) error 
 	}
 	// A lower confidence can make more photos screenshots or documents.
 	return s.ix.QueueOCR(ctx)
+}
+
+// SetPersonMinPhotos sets how many photos someone unnamed must be in before
+// People shows them. A higher number hides people without forgetting them; a
+// lower one also makes people of faces that were waiting for more photos.
+func (s *LibraryService) SetPersonMinPhotos(ctx context.Context, n int) error {
+	if err := s.store.SetPersonMinPhotos(ctx, n); err != nil {
+		return err
+	}
+	s.ix.PersonMinPhotosChanged()
+	return nil
 }
 
 // SetVideos turns video indexing on or off, then rescans so the change applies.

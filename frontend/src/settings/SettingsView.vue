@@ -40,6 +40,9 @@ import {
   TAG_CONFIDENCE_DEFAULT,
   TAG_CONFIDENCE_MIN,
   Theme,
+  PERSON_MIN_PHOTOS_DEFAULT,
+  PERSON_MIN_PHOTOS_MAX,
+  PERSON_MIN_PHOTOS_MIN,
   THUMB_CACHE_DEFAULT_MB,
   THUMB_CACHE_MAX_MB,
   THUMB_CACHE_MIN_MB,
@@ -123,18 +126,40 @@ function blockFolder(s: Source) {
 
 // A number typed in and the slider change faster than they save: each saves
 // its newest value, and a failure of the newest puts back the last saved.
-function setEventGap(e: Event) {
+interface WholeNumber {
+  key: keyof Settings
+  min: number
+  max: number
+  fallback: number // for a field left empty
+  range: MessageKey // says the range, and what a value outside it became
+  save: (value: number) => Promise<void>
+}
+function setWholeNumber(e: Event, { key, min, max, fallback, range, save: store }: WholeNumber) {
   if (!(e.target instanceof HTMLInputElement)) return
   const parsed = e.target.valueAsNumber
-  const value = Math.min(
-    EVENT_GAP_MAX,
-    Math.max(EVENT_GAP_MIN, Number.isFinite(parsed) ? Math.round(parsed) : EVENT_GAP_DEFAULT),
-  )
-  validation.value.eventGapHours =
-    parsed !== value ? t('settings.eventGapRange', { min: EVENT_GAP_MIN, max: EVENT_GAP_MAX, n: value }) : ''
+  const value = Math.min(max, Math.max(min, Number.isFinite(parsed) ? Math.round(parsed) : fallback))
+  validation.value[key] = parsed !== value ? t(range, { min, max, n: value }) : ''
   e.target.value = String(value)
-  return save('eventGapHours', () => lib.saveEventGap(value))
+  return save(key, () => store(value))
 }
+const setEventGap = (e: Event) =>
+  setWholeNumber(e, {
+    key: 'eventGapHours',
+    min: EVENT_GAP_MIN,
+    max: EVENT_GAP_MAX,
+    fallback: EVENT_GAP_DEFAULT,
+    range: 'settings.eventGapRange',
+    save: lib.saveEventGap,
+  })
+const setPersonMin = (e: Event) =>
+  setWholeNumber(e, {
+    key: 'personMinPhotos',
+    min: PERSON_MIN_PHOTOS_MIN,
+    max: PERSON_MIN_PHOTOS_MAX,
+    fallback: PERSON_MIN_PHOTOS_DEFAULT,
+    range: 'settings.personMinRange',
+    save: lib.savePersonMinPhotos,
+  })
 
 // The indexing threads: the number follows the slider while it moves, and is
 // saved when it is let go.
@@ -330,6 +355,7 @@ async function resetCategory(group: PrefCategory) {
       return resetEngine([
         { key: 'tagConfidence', run: () => lib.saveTagConfidence(TAG_CONFIDENCE_DEFAULT) },
         { key: 'eventGapHours', run: () => lib.saveEventGap(EVENT_GAP_DEFAULT) },
+        { key: 'personMinPhotos', run: () => lib.savePersonMinPhotos(PERSON_MIN_PHOTOS_DEFAULT) },
       ])
     case PrefCategory.PrefFiles:
       return resetInterface({ exportPresets: [], compression: { ...defaults.compression } })
@@ -414,7 +440,8 @@ const modifiedCategories = computed(() => {
     'search',
     lib.settings.ocr ||
       lib.settings.tagConfidence !== TAG_CONFIDENCE_DEFAULT ||
-      lib.settings.eventGapHours !== EVENT_GAP_DEFAULT,
+      lib.settings.eventGapHours !== EVENT_GAP_DEFAULT ||
+      lib.settings.personMinPhotos !== PERSON_MIN_PHOTOS_DEFAULT,
   )
   changed.set(
     'indexing',
@@ -631,6 +658,8 @@ const categoryKeys: Record<string, MessageKey[]> = {
     'settings.threadsLabel',
   ],
   search: [
+    'settings.personMin',
+    'settings.personMinHint',
     'settings.eventGap',
     'settings.eventGapHint',
     'settings.ocr',
@@ -1223,6 +1252,28 @@ async function resetAll() {
                 color="error"
                 variant="subtle"
               />
+              <PrefRow
+                v-if="row('search', 'settings.personMin', 'settings.personMinHint')"
+                :label="t('settings.personMin')"
+                :modified="lib.settings.personMinPhotos !== PERSON_MIN_PHOTOS_DEFAULT"
+                :description="t('settings.personMinHint')"
+                :hint="hint('personMinPhotos', validation.personMinPhotos)"
+                :error="lib.settingErrors.personMinPhotos"
+              >
+                <template #default="{ labelledBy, describedBy }">
+                  <UInput
+                    type="number"
+                    class="person-min w-28"
+                    :min="PERSON_MIN_PHOTOS_MIN"
+                    :max="PERSON_MIN_PHOTOS_MAX"
+                    step="1"
+                    :model-value="lib.settings.personMinPhotos"
+                    :aria-labelledby="labelledBy"
+                    :aria-describedby="describedBy"
+                    @change="setPersonMin"
+                  />
+                </template>
+              </PrefRow>
               <PrefRow
                 v-if="row('search', 'settings.eventGap', 'settings.eventGapHint')"
                 :label="t('settings.eventGap')"

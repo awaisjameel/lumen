@@ -91,6 +91,7 @@ beforeEach(() => {
     aiOnBattery: false,
     tagConfidence: 50,
     eventGapHours: 4,
+    personMinPhotos: 3,
     thumbCacheMB: 100,
     ocr: false,
     cpuThreads: 4,

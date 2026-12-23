@@ -134,7 +134,7 @@ func (s *PeopleService) NameFaces(ctx context.Context, faces []int64, name strin
 // freed may belong to someone else).
 func (s *PeopleService) edited(err error) error {
 	if err == nil && s.engine != nil {
-		s.engine.Nudge()
+		s.engine.Edited()
 	}
 	return err
 }

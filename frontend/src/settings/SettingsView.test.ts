@@ -50,6 +50,7 @@ vi.mock('../bridge', async (importOriginal) => ({
     setIdleOnly: vi.fn<(on: boolean) => Promise<void>>(),
     setEventGapHours: vi.fn<(hours: number) => Promise<void>>(),
     setThumbCacheMB: vi.fn<(mb: number) => Promise<void>>(),
+    setPersonMinPhotos: vi.fn<(n: number) => Promise<void>>(),
     setCPUThreads: vi.fn<(n: number) => Promise<void>>(),
     setFormatExcluded: vi.fn<typeof Bridge.engine.setFormatExcluded>(),
     exportXMPNow: vi.fn<() => Promise<Bridge.XMPExport>>(),
@@ -84,6 +85,7 @@ beforeEach(() => {
   vi.mocked(engine.setPauseBusy).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.setIdleOnly).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.setThumbCacheMB).mockReset().mockResolvedValue(undefined)
+  vi.mocked(engine.setPersonMinPhotos).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.setCPUThreads).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.setFormatExcluded).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.exportXMPNow).mockReset().mockResolvedValue({ written: 0, unchanged: 0, skipped: 0 })
@@ -396,6 +398,25 @@ it('rolls a failed latest gap write back to the last persisted value', async () 
   expect(lib.settings.eventGapHours).toBe(24)
   expect(input.element.value).toBe('24')
   expect(wrapper.text()).toContain('latest save failed')
+  wrapper.unmount()
+})
+
+it.each([
+  ['1', 1, false],
+  ['', 3, true],
+  ['0', 1, true],
+  ['50', 20, true],
+] as const)('saves %s photos before someone new appears as %s', async (entered, expected, explained) => {
+  setActivePinia(createPinia())
+  const wrapper = mountSettings()
+  const input = wrapper.get<HTMLInputElement>('.person-min input')
+  expect(input.element.value).toBe('3')
+  await input.setValue(entered)
+  await flushPromises()
+  expect(engine.setPersonMinPhotos).toHaveBeenCalledExactlyOnceWith(expected)
+  expect(useLibrary().settings.personMinPhotos).toBe(expected)
+  expect(input.element.value).toBe(String(expected))
+  expect(wrapper.text().includes(t('settings.personMinRange', { min: 1, max: 20, n: expected }))).toBe(explained)
   wrapper.unmount()
 })
 

@@ -586,7 +586,10 @@ const en = {
     one: 'Lumen is still looking for faces: 1 photo to go.',
     other: 'Lumen is still looking for faces: {n} photos to go.',
   },
-  'people.emptyHint': 'Someone appears here once they are clearly in three or more photos.',
+  'people.emptyHint': {
+    one: 'Someone appears here once they are clearly in a photo.',
+    other: 'Someone appears here once they are clearly in {n} or more photos.',
+  },
 
   'person.unnamed': 'Unnamed person',
   'person.addName': 'Add a name',
@@ -696,10 +699,10 @@ const en = {
   'faces.blockFace': 'Block face {n}',
   'faces.blockReason': 'Select one face to block it or its look-alikes.',
   'faces.kept': 'Taking a face out changes who it belongs to. The original photo stays in your Library.',
-  'faces.noneHint': 'Faces you take out can be named again in People.',
+  'faces.noneHint': 'Faces you take out go to whoever they look like, or wait in People under “Who are these?”.',
   'faces.rejected': {
-    one: 'Took 1 face out. The original photo is kept.',
-    other: 'Took {n} faces out. The original photos are kept.',
+    one: 'Took 1 face out. Unless it looks like someone else, it waits in People under “Who are these?”.',
+    other: 'Took {n} faces out. Those that look like no one else wait in People under “Who are these?”.',
   },
   'faces.moved': 'Moved {n} faces to “{name}”.',
   'faces.pictureSaved': 'Changed their picture.',
@@ -1253,7 +1256,8 @@ const en = {
   'details.tag.title': 'Add a tag',
   'details.tag.save': 'Add tag',
   'details.tag.removed': 'Removed “{name}”.',
-  'details.person.corrected': 'Removed this face from {name}.',
+  'details.person.corrected':
+    'Removed this face from {name}. Unless it looks like someone else, it waits in People under “Who are these?”.',
   'details.copied': 'Copied.',
   'details.copyMetadata': 'Copy metadata',
   'details.multiple': '{n} items selected',
@@ -1518,6 +1522,10 @@ const en = {
   'settings.aiOnBatteryHint': 'Off by default: understanding photos is heavy work, so Lumen waits for mains power.',
   'settings.confidence': 'Tag confidence',
   'settings.confidenceHint': 'How sure Lumen must be before it tags a photo. Changes apply at once.',
+  'settings.personMin': 'Photos before someone new appears in People',
+  'settings.personMinRange': 'Use a whole number from {min} to {max} photos. Set to {n}.',
+  'settings.personMinHint':
+    'Someone you have not named shows in People once they are in this many photos. A lower number finds more people, and more strangers. People you named or corrected always show.',
   'settings.eventGap': 'Time between events (hours)',
   'settings.eventGapRange': 'Use a whole number from {min} to {max} hours. Set to {n}.',
   'settings.eventGapHint': 'A gap longer than this starts a new event. A large location jump also starts one.',

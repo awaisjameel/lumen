@@ -29,7 +29,7 @@ func comparePersonCounts(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	got, err := peopleKept(ctx, tx)
+	got, err := peopleKept(ctx, tx, core.PersonMinPhotosMin)
 	if err != nil {
 		return err
 	}

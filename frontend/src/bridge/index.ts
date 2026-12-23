@@ -305,6 +305,9 @@ export const SPRITE_ROWS = 4 // core.SpriteRows
 export const TAG_CONFIDENCE_DEFAULT = 0.02 // core.TagConfidenceDefault
 export const TAG_CONFIDENCE_MIN = 0.002 // core.TagConfidenceMin
 export const TAG_CONFIDENCE_MAX = 0.3 // core.TagConfidenceMax
+export const PERSON_MIN_PHOTOS_DEFAULT = 3 // core.PersonMinPhotosDefault
+export const PERSON_MIN_PHOTOS_MIN = 1 // core.PersonMinPhotosMin
+export const PERSON_MIN_PHOTOS_MAX = 20 // core.PersonMinPhotosMax
 export const EVENT_GAP_DEFAULT = 12 // core.EventGapDefault
 export const EVENT_GAP_MIN = 1 // core.EventGapMin
 export const EVENT_GAP_MAX = 72 // core.EventGapMax
@@ -737,6 +740,8 @@ export const engine = {
   setPauseBusy: (on: boolean): Promise<void> => LibraryService.SetPauseBusy(on),
   setIdleOnly: (on: boolean): Promise<void> => LibraryService.SetIdleOnly(on),
   setTagConfidence: (v: number): Promise<void> => LibraryService.SetTagConfidence(v),
+  /** How many photos someone unnamed must be in before People shows them. */
+  setPersonMinPhotos: (n: number): Promise<void> => LibraryService.SetPersonMinPhotos(n),
   setEventGapHours: (hours: number): Promise<void> => LibraryService.SetEventGapHours(hours),
   setThumbCacheMB: (mb: number): Promise<void> => LibraryService.SetThumbCacheMB(mb),
   /** How many CPU threads indexing may keep busy; the engine holds it to the machine's. */

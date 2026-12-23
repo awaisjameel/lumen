@@ -74,9 +74,12 @@ const (
 	SettingVocabulary    = "vocabulary_version" // int: built-in Things last synced
 	SettingEventGapHours = "event_gap_hours"    // split events after this many quiet hours
 	SettingThumbCacheMB  = "thumb_cache_mb"     // int: the thumbnail cache's size cap, in MB
-	SettingOCR           = "ocr_enabled"        // bool: read text in screenshots and documents (off by default)
-	SettingXMP           = "xmp_enabled"        // bool: write XMP sidecars beside photos (off by default)
-	SettingCPUThreads    = "cpu_threads"        // int: CPU threads indexing may keep busy (unset: DefaultCPUThreads)
+	// SettingPersonMinPhotos is an int: the photos someone unnamed must be in
+	// before People shows them.
+	SettingPersonMinPhotos = "person_min_photos"
+	SettingOCR             = "ocr_enabled" // bool: read text in screenshots and documents (off by default)
+	SettingXMP             = "xmp_enabled" // bool: write XMP sidecars beside photos (off by default)
+	SettingCPUThreads      = "cpu_threads" // int: CPU threads indexing may keep busy (unset: DefaultCPUThreads)
 	// What indexing gives way to, besides battery power (see WaitReason).
 	SettingPauseFullScreen = "pause_full_screen" // bool: wait while a game or full-screen app is in front (on by default)
 	SettingPauseBusy       = "pause_busy"        // bool: wait while other programs keep the PC busy (on by default)
@@ -108,8 +111,11 @@ type Settings struct {
 	TagConfidence float64 `json:"tagConfidence"` // TagConfidenceMin..Max
 	EventGapHours int     `json:"eventGapHours"`
 	ThumbCacheMB  int     `json:"thumbCacheMB"` // ThumbCacheMinMB..ThumbCacheMaxMB
-	OCR           bool    `json:"ocr"`
-	XMP           bool    `json:"xmp"`
+	// PersonMinPhotos is how many photos someone unnamed must be in before
+	// People shows them: PersonMinPhotosMin..Max.
+	PersonMinPhotos int  `json:"personMinPhotos"`
+	OCR             bool `json:"ocr"`
+	XMP             bool `json:"xmp"`
 	// CPUThreads is how many CPU threads indexing may keep busy: 1 to
 	// MaxCPUThreads, DefaultCPUThreads unless the user chose. The machine's
 	// two come with it, for the setting's range and its hint.
@@ -237,6 +243,15 @@ const (
 	EventGapMin = 1
 	// EventGapMax is the longest configurable gap in hours.
 	EventGapMax = 72
+)
+
+// How many photos someone unnamed must be in before People shows them: the
+// default, and the range the setting may take. Three keeps out most strangers
+// in the background. frontend/src/bridge mirrors them.
+const (
+	PersonMinPhotosDefault = 3
+	PersonMinPhotosMin     = 1
+	PersonMinPhotosMax     = 20
 )
 
 // Tag confidence: the default, and the range the setting may take. The

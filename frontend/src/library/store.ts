@@ -6,6 +6,7 @@ import {
   ErrorCode,
   errorCode,
   EVENT_GAP_DEFAULT,
+  PERSON_MIN_PHOTOS_DEFAULT,
   THUMB_CACHE_DEFAULT_MB,
   Filter,
   isCancelled,
@@ -132,6 +133,7 @@ export const useLibrary = defineStore('library', () => {
     aiOnBattery: false,
     tagConfidence: TAG_CONFIDENCE_DEFAULT,
     eventGapHours: EVENT_GAP_DEFAULT,
+    personMinPhotos: PERSON_MIN_PHOTOS_DEFAULT,
     thumbCacheMB: THUMB_CACHE_DEFAULT_MB,
     ocr: false,
     xmp: false,
@@ -190,6 +192,7 @@ export const useLibrary = defineStore('library', () => {
   const saveOCR = settingSave('ocr', engine.setOCR)
   const saveXMP = settingSave('xmp', engine.setXMP)
   const saveEventGap = settingSave('eventGapHours', engine.setEventGapHours, () => refresh())
+  const savePersonMinPhotos = settingSave('personMinPhotos', engine.setPersonMinPhotos)
   const saveThumbCacheMB = settingSave('thumbCacheMB', engine.setThumbCacheMB)
   const saveCPUThreads = settingSave('cpuThreads', engine.setCPUThreads)
 
@@ -1390,6 +1393,7 @@ export const useLibrary = defineStore('library', () => {
     saveOCR,
     saveXMP,
     saveEventGap,
+    savePersonMinPhotos,
     saveThumbCacheMB,
     saveCPUThreads,
     intendTagConfidence,

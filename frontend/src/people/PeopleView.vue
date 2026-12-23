@@ -57,7 +57,9 @@ const unnamed = computed(() => {
 })
 const hasMe = computed(() => people.list.some((p) => p.me))
 /** Who the Me prompt offers: the most photographed, as the user often is. */
-const meCandidates = computed(() => people.list.slice(0, 6))
+const meCandidates = computed(() =>
+  [...people.list].sort((a, b) => Number(!a.name) - Number(!b.name) || b.count - a.count).slice(0, 6),
+)
 const namedLimit = ref(48)
 const unnamedLimit = ref(6)
 const facesError = computed(() => lib.progress?.ai.facesError ?? '')
@@ -377,7 +379,7 @@ useCommands([
       kind="empty"
       icon="people"
       :title="t('people.empty')"
-      :text="t('people.emptyHint')"
+      :text="t('people.emptyHint', { n: lib.settings.personMinPhotos })"
     >
       <p class="w-full text-sm text-muted">{{ t('people.privacy') }}</p>
       <UButton :to="destination({ name: 'settings', query: { section: 'library' } })" color="primary" variant="solid">{{
