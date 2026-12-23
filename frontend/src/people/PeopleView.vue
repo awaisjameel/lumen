@@ -267,7 +267,7 @@ useCommands([
               icon="people"
               round
             >
-              <template #cover><FaceThumb :face="p.cover" :size="96" round /></template>
+              <template #cover><FaceThumb :face="p.cover" :size="96" round fill /></template>
               <template #title
                 ><UButton v-if="editing === p.id" color="neutral" variant="ghost" @click="rename.close()">{{
                   t('common.cancel')
@@ -321,7 +321,7 @@ useCommands([
               icon="people"
               round
             >
-              <template #cover><FaceThumb :face="p.cover" :size="96" round /></template>
+              <template #cover><FaceThumb :face="p.cover" :size="96" round fill /></template>
               <template #title>
                 <PersonNameEditor
                   v-if="editing === p.id"

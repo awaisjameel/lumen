@@ -33,6 +33,11 @@ export const uiOptions: NuxtUIOptions = {
       },
       defaultVariants: { color: 'neutral', variant: 'subtle' },
     },
+    // A message is a tint of its colour, as every other surface here is. Nuxt
+    // UI's own default is a solid block: white on a dark page, black on a light one.
+    alert: { defaultVariants: { variant: 'subtle' } },
+    // Choices side by side stand further apart than a choice and its own label.
+    radioGroup: { variants: { orientation: { horizontal: { fieldset: 'flex-row gap-x-5' } } } },
     modal: { slots: { content: 'lumen-overlay rounded-(--lumen-r-xl)', footer: 'lumen-dialog-foot' } },
     slideover: overlay,
     drawer: overlay,

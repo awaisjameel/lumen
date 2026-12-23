@@ -30,6 +30,7 @@ withDefaults(defineProps<{ scroll?: boolean }>(), { scroll: true })
 }
 .body.scroll {
   overflow-y: auto;
+  scrollbar-gutter: stable; /* filtering a list short does not move it sideways */
   padding: 0.5rem var(--lumen-page-x) 3rem;
 }
 </style>

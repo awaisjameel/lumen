@@ -221,10 +221,7 @@ useCommands([
 <template>
   <Page>
     <template #header>
-      <PageHeader
-        :title="t('nav.things')"
-        :subtitle="t(all.length === 1 ? 'things.captionOne' : 'things.caption', { n: formatNumber(all.length) })"
-      >
+      <PageHeader :title="t('nav.things')" :subtitle="t('things.caption', { n: formatNumber(all.length) })">
         <UButton
           :to="destination({ name: 'settings', query: { section: 'search' } })"
           variant="ghost"
@@ -259,13 +256,7 @@ useCommands([
       </ViewBar>
     </template>
     <div class="things-content">
-      <UAlert
-        v-if="aiError"
-        color="warning"
-        variant="subtle"
-        :title="t('things.aiUnavailable')"
-        :description="t('things.aiHint')"
-      >
+      <UAlert v-if="aiError" color="warning" :title="t('things.aiUnavailable')" :description="t('things.aiHint')">
         <template #actions
           ><UButton :to="destination({ name: 'settings', query: { section: 'search' } })">{{
             t('things.aiSettings')
@@ -330,14 +321,12 @@ useCommands([
         v-if="nameTooLong(name)"
         role="alert"
         color="error"
-        variant="subtle"
         :title="t('error.invalidName', { max: MAX_NAME_LEN })"
       />
       <UAlert
         v-if="(!things.error && pageError) || (things.loaded && things.error)"
         role="alert"
         color="warning"
-        variant="subtle"
         :title="pageError || things.error"
         ><template #actions
           ><UButton variant="outline" color="neutral" size="sm" @click="tryAgain">{{
@@ -356,7 +345,7 @@ useCommands([
         <div class="section-head">
           <h2>{{ group.title }}</h2>
           <span>{{
-            t(group.items.length === 1 ? 'things.groupCountOne' : 'things.groupCount', {
+            t('things.groupCount', {
               n: formatNumber(group.items.length),
             })
           }}</span>

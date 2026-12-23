@@ -44,7 +44,7 @@ const groups = computed(() => {
   const clear: Row = {
     id: 'clear',
     title: t('shortcuts.gridClear'),
-    caps: ['Escape'],
+    caps: keyCaps('Escape'),
     reason: t('shortcuts.escape'),
   }
   const catalogue = shortcutZones.map((zone) => ({

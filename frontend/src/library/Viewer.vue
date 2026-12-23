@@ -774,7 +774,6 @@ onBeforeUnmount(() => {
               class="playback-message"
               role="alert"
               color="error"
-              variant="subtle"
               :title="t('viewer.videoUnavailable')"
             />
             <template v-else-if="!detail?.video">

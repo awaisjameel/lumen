@@ -189,7 +189,6 @@ function only(index: number, name: string) {
       :title="t('search.onlyPeopleTitle')"
       :description="t('search.onlyPeople')"
       color="warning"
-      variant="subtle"
       orientation="horizontal"
       data-search-no-ai
     >
@@ -207,7 +206,6 @@ function only(index: number, name: string) {
       :icon="icons.lock"
       :title="t('search.blocked')"
       color="neutral"
-      variant="subtle"
       orientation="horizontal"
       data-search-blocked
     >

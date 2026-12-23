@@ -173,6 +173,8 @@ it('suspends page shortcuts while an overlay owns the keyboard', () => {
 it('splits a shortcut into the caps it is shown as', () => {
   expect(keyCaps('Ctrl+Shift+K')).toEqual(['Ctrl', 'Shift', 'K'])
   expect(keyCaps('F')).toEqual(['F'])
+  expect(keyCaps('Shift+ArrowLeft')).toEqual(['Shift', '←'])
+  expect(keyCaps('Escape')).toEqual(['Esc'])
 })
 
 it('keeps collection menus and the palette on the current item and availability', async () => {

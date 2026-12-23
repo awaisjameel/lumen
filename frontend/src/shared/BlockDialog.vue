@@ -245,7 +245,7 @@ async function save() {
             @edit="error = ''"
           />
         </template>
-        <UAlert v-if="error && !pinStep" color="error" variant="subtle" :title="error" role="alert"
+        <UAlert v-if="error && !pinStep" color="error" :title="error" role="alert"
           ><template v-if="configurationFailed" #actions
             ><UButton :disabled="busy" @click="retryConfiguration">{{ t('blocked.retry') }}</UButton></template
           ></UAlert

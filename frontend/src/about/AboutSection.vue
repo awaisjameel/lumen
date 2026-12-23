@@ -124,13 +124,7 @@ useCommands([
         t('about.licences')
       }}</CommandButton>
     </PrefRow>
-    <UAlert
-      v-if="error || about.loadError"
-      :description="error || about.loadError"
-      color="error"
-      variant="subtle"
-      role="alert"
-    >
+    <UAlert v-if="error || about.loadError" :description="error || about.loadError" color="error" role="alert">
       <template #actions>
         <UButton v-if="about.loadError" loading-auto @click="about.load">{{ t('common.retry') }}</UButton>
       </template>

@@ -94,7 +94,7 @@ defineProps<{
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--ui-text-highlighted);
-  font: 600 1.5rem/1.2 var(--font-display);
+  font: 600 1.5rem/1.35 var(--font-display);
   letter-spacing: -0.01em;
 }
 .round .name {

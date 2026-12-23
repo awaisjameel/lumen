@@ -12,6 +12,7 @@ import RouterLink from '../shared/navigation/NavLink.vue'
 import { icons } from '../design/icons'
 import Icon from '../shared/Icon.vue'
 import Segmented from '../shared/Segmented.vue'
+import Steps from '../shared/Steps.vue'
 import ViewBar from '../shared/ViewBar.vue'
 import WorkProgress from '../shared/WorkProgress.vue'
 import { notify } from '../shared/notify'
@@ -462,20 +463,10 @@ onBeforeUnmount(() => {
     >
     <FeatureState v-if="loading" kind="loading" :title="t('compression.state.planned')" />
     <div v-else ref="workspace" data-compression-workspace class="compression-workspace">
-      <nav class="steps" :aria-label="t('compression.steps')">
-        <template v-for="(label, index) in steps" :key="label"
-          ><span
-            class="step"
-            :class="{ current: step === index, complete: step > index }"
-            :aria-current="step === index ? 'step' : undefined"
-            ><span class="step-number">{{ index + 1 }}</span
-            >{{ t(label) }}</span
-          ><span v-if="index < steps.length - 1" class="step-line"
-        /></template>
-      </nav>
+      <Steps :label="t('compression.steps')" :steps="steps" :current="step" />
       <div class="workspace-columns">
         <div class="workspace-main">
-          <UAlert v-if="anyActive && !runID" color="neutral" variant="subtle" :title="t('compression.busy')"
+          <UAlert v-if="anyActive && !runID" color="neutral" :title="t('compression.busy')"
             ><template #actions
               ><UButton variant="outline" @click="openActive">{{ t('compression.openActive') }}</UButton></template
             ></UAlert
@@ -537,7 +528,7 @@ onBeforeUnmount(() => {
                 >{{ item.label }}<span class="mode-tag" aria-hidden="true">{{ item.tag }}</span></template
               ></URadioGroup
             >
-            <UAlert color="neutral" variant="subtle" :icon="icons.info" :title="t('compression.metadata')" />
+            <UAlert color="neutral" :icon="icons.info" :title="t('compression.metadata')" />
             <p v-if="options.mode !== CompressionMode.CompressCompatible">{{ t('compression.compatibility') }}</p>
             <p v-if="options.mode === CompressionMode.CompressConvert">{{ t('compression.conversion') }}</p>
             <div class="effort">
@@ -678,7 +669,8 @@ onBeforeUnmount(() => {
               ><Segmented v-model="statusFilter" :items="filterItems" :label="t('compression.filter')" look="tabs"
             /></ViewBar>
             <p v-if="!pageJobs.length">{{ t('compression.noResults') }}</p>
-            <p v-if="run">
+            <!-- Before the first copy there is nothing to add up; afterwards the finished run's figures say it. -->
+            <p v-if="run?.done && run.state !== CompressionState.CompressionDone">
               {{ t('compression.savings', { saved: bytes(run.savedBytes), added: bytes(run.addedBytes) }) }}
             </p>
             <OutcomeList v-slot="{ item: job }" :items="pageJobs">
@@ -821,9 +813,12 @@ onBeforeUnmount(() => {
               <UButton variant="ghost" :disabled="submitting" @click="inspect(item.id)"
                 ><strong>{{ t('compression.run', { n: item.id }) }} · {{ stateText(item.state) }}</strong
                 ><time :datetime="new Date(item.createdAt * 1000).toISOString()">{{ when(item.createdAt) }}</time>
-                <span>{{ t('compression.historyCounts', { n: item.total, done: item.done }) }}</span><span>{{
-                  t('compression.savings', { saved: bytes(item.savedBytes), added: bytes(item.addedBytes) })
-                }}</span></UButton
+                <span>{{ t('compression.historyCounts', { n: item.total, done: item.done }) }}</span><span
+                  v-if="item.done"
+                  >{{
+                    t('compression.savings', { saved: bytes(item.savedBytes), added: bytes(item.addedBytes) })
+                  }}</span
+                ></UButton
               >
             </div>
           </section>
@@ -876,47 +871,6 @@ p {
   font-size: 0.6875rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-}
-.steps {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding-block: 1rem;
-}
-.step {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--ui-text-dimmed);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-.step.current {
-  color: var(--ui-text-highlighted);
-  font-weight: 600;
-}
-.step-number {
-  display: grid;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 1px solid var(--ui-border);
-  border-radius: 50%;
-  font-variant-numeric: tabular-nums;
-}
-.current .step-number {
-  border-color: var(--ui-primary);
-  color: var(--ui-primary);
-  box-shadow: 0 0 0 0.25rem var(--lumen-primary-soft);
-}
-.complete .step-number {
-  background: var(--ui-primary);
-  color: var(--lumen-on-primary);
-}
-.step-line {
-  height: 1px;
-  flex: 1;
-  background: var(--ui-border);
 }
 .selection-scope,
 .advanced,
@@ -1119,9 +1073,6 @@ summary {
   }
   .effort {
     flex-wrap: wrap;
-  }
-  .step {
-    gap: 0.25rem;
   }
 }
 .compression-outcome {

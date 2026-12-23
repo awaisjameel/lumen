@@ -153,9 +153,9 @@ it('lists pinned Things first, built-in or not, and the rest in their sections',
 it('distinguishes built-in and custom Things and filters names and original prompts without reloading', async () => {
   const custom: Tag = { ...dogs, id: 8, name: 'Eiffel Tower', kind: TagKind.TagLabel, original: '' }
   const w = await mountWith([dogs, custom])
-  expect(w.findAll('[data-collection]').map((card) => card.text())).toEqual([
-    expect.stringContaining(t('things.yours')),
-    expect.stringContaining(t('things.builtin')),
+  expect(w.findAll('[data-group]').map((group) => [group.get('h2').text(), group.get('.name').text()])).toEqual([
+    [t('things.yours'), 'Eiffel Tower'],
+    [t('things.fromLumen'), 'Puppies'],
   ])
   const reads = vi.mocked(engine.things).mock.calls.length
   const filter = w.get('input[aria-label="Filter Things"]')
@@ -169,6 +169,21 @@ it('distinguishes built-in and custom Things and filters names and original prom
   await filter.setValue('')
   expect(w.findAll('[data-collection]')).toHaveLength(2)
   expect(engine.things).toHaveBeenCalledTimes(reads)
+})
+
+it('says whose a Thing is on its card only among the pinned, where the two kinds mix', async () => {
+  const mine: Tag = { ...dogs, id: 8, name: 'Eiffel Tower', kind: TagKind.TagLabel, original: '' }
+  const w = await mountWith([dogs, mine, { ...dogs, id: 9, pinned: true }, { ...mine, id: 10, pinned: true }])
+  const kinds = [t('things.yours'), t('things.builtin')]
+  const said = new Map(
+    w
+      .findAll('[data-collection]')
+      .map((card) => [Number(card.attributes('data-collection')), kinds.filter((kind) => card.text().includes(kind))]),
+  )
+  expect(said.get(9)).toEqual([t('things.builtin')])
+  expect(said.get(10)).toEqual([t('things.yours')])
+  expect(said.get(dogs.id)).toEqual([])
+  expect(said.get(8)).toEqual([])
 })
 
 it('keeps focus in the rename field and returns it to the action menu on Escape', async () => {

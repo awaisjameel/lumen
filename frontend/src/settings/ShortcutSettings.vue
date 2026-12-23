@@ -5,7 +5,6 @@
 // unreachable. Escape and Tab are never assigned: they always leave a dialog,
 // a field or the viewer.
 import UButton from '@nuxt/ui/components/Button.vue'
-import UKbd from '@nuxt/ui/components/Kbd.vue'
 import { computed, ref } from 'vue'
 import { chordOf, keyCaps, keysOf, sameKeys } from '../shared/commands'
 import { t } from '../shared/i18n'
@@ -45,6 +44,9 @@ const recording = ref('')
 /** What the last change did, or why it was refused, and for which action. */
 const note = ref<{ id: string; text: string; failed: boolean } | null>(null)
 
+/** A shortcut inside a sentence, its keys named as their caps are. */
+const keysText = (keys: string) => keyCaps(keys).join('+')
+
 function say(entry: EditableShortcut, text: string, failed = false) {
   note.value = { id: entry.id, text, failed }
 }
@@ -60,7 +62,7 @@ async function assign(entry: EditableShortcut, keys: string | undefined) {
   const next = own ? undefined : keys
   const conflict = assignmentConflict(entry, next)
   if (conflict) {
-    say(entry, t('settings.shortcutTaken', { keys: conflict.keys, action: t(conflict.taken.title) }), true)
+    say(entry, t('settings.shortcutTaken', { keys: keysText(conflict.keys), action: t(conflict.taken.title) }), true)
     return
   }
   if (!(await prefs.setShortcut(entry.id, next))) return
@@ -68,7 +70,7 @@ async function assign(entry: EditableShortcut, keys: string | undefined) {
   say(
     entry,
     now
-      ? t('settings.shortcutSet', { action: t(entry.title), keys: now })
+      ? t('settings.shortcutSet', { action: t(entry.title), keys: keysText(now) })
       : t('settings.shortcutCleared', { action: t(entry.title) }),
   )
 }
@@ -123,7 +125,7 @@ function resetAll() {
             >{{ row.title }}<span v-if="row.changed" class="modified-dot" :aria-label="t('settings.modified')"
           /></span>
           <span class="keys" data-shortcut-keys>
-            <UKbd v-for="cap in row.caps" :key="cap" :value="cap" />
+            <kbd v-for="cap in row.caps" :key="cap" class="lumen-kbd">{{ cap }}</kbd>
             <span v-if="!row.caps.length" class="text-dimmed">{{ t('settings.shortcutNone') }}</span>
           </span>
           <span class="actions">
@@ -175,7 +177,7 @@ function resetAll() {
 </template>
 <style scoped>
 .shortcuts {
-  padding: 1.25rem;
+  padding: 0.25rem 1.25rem 1.25rem;
 }
 .modified-dot {
   display: inline-block;

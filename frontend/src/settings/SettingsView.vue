@@ -56,6 +56,7 @@ import { bytes } from '../shared/format'
 import { t } from '../shared/i18n'
 import { icons } from '../design/icons'
 import Page from '../shared/Page.vue'
+import FrameTurn from '../shared/FrameTurn.vue'
 import PageHeader from '../shared/PageHeader.vue'
 import PrefRow from '../shared/PrefRow.vue'
 import FeatureState from '../shared/FeatureState.vue'
@@ -785,7 +786,7 @@ async function resetAll() {
             </div>
             <UButton v-if="searching" variant="ghost" @click="clearSearch">{{ t('settings.clearSearch') }}</UButton>
           </div>
-          <UAlert v-if="error" :description="error" color="error" variant="subtle" role="alert" />
+          <UAlert v-if="error" :description="error" color="error" role="alert" />
           <FeatureState
             v-if="!shownCategories.length"
             kind="empty"
@@ -796,581 +797,592 @@ async function resetAll() {
             <UButton @click="clearSearch">{{ t('settings.clearSearch') }}</UButton>
           </FeatureState>
           <section v-show="shown('appearance')" data-category="appearance" :aria-label="t('settings.appearance')">
-            <SectionHead
-              :title="t('settings.appearance')"
-              :note="resetNotes.appearance"
-              resettable
-              @reset="resetSection(PrefCategory.PrefAppearance, t('settings.appearance'))"
-            />
-            <div class="settings-card">
-              <PrefRow
-                v-if="row('appearance', 'settings.theme', 'settings.themeHint')"
-                :label="t('settings.theme')"
-                :modified="prefs.prefs.theme !== defaults.theme"
-                :description="t('settings.themeHint')"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <div
-                    data-appearance="theme"
-                    role="radiogroup"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    class="theme-choices"
-                    @keydown="onThemeKey"
-                  >
-                    <button
-                      v-for="item in themeItems"
-                      :key="item.value"
-                      type="button"
-                      role="radio"
-                      :aria-checked="prefs.prefs.theme === item.value"
-                      :tabindex="prefs.prefs.theme === item.value ? 0 : -1"
-                      class="theme-card"
-                      @click="setTheme(item.value)"
-                    >
-                      <span class="theme-preview" :data-preview="item.value" aria-hidden="true"
-                        ><span class="mini-nav"><i /><i /><i /></span
-                        ><span class="mini-grid"
-                          ><img :src="mountainPreview" alt="" /><img :src="seaPreview" alt="" /></span
-                      ></span>
-                      <span class="theme-label"
-                        >{{ item.label
-                        }}<span class="theme-check"
-                          ><Icon v-if="prefs.prefs.theme === item.value" name="check" :size="14" /></span
-                      ></span>
-                    </button>
-                  </div>
-                </template>
-              </PrefRow>
-              <PrefRow
-                v-if="row('appearance', 'settings.accent', 'settings.accentHint')"
-                :label="t('settings.accent')"
-                :modified="prefs.prefs.accent !== defaults.accent"
-                :description="t('settings.accentHint')"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <URadioGroup
-                    data-appearance="accent"
-                    :model-value="accents.find((value) => value === prefs.prefs.accent)"
-                    :items="accentItems"
-                    orientation="horizontal"
-                    class="accent-choices"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="setAccent"
-                  >
-                    <template #label="{ item }"
-                      ><span class="sr-only">{{ item.label }}</span
-                      ><Icon v-if="prefs.prefs.accent === item.value" class="accent-check" name="check" :size="14"
-                    /></template>
-                  </URadioGroup>
-                </template>
-              </PrefRow>
-            </div>
-            <div class="settings-card appearance-spacing">
-              <PrefRow
-                v-if="row('appearance', 'settings.density', 'settings.densityHint')"
-                :label="t('settings.density')"
-                :modified="prefs.prefs.density !== defaults.density"
-                :description="t('settings.densityHint')"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <Segmented
-                    data-appearance="density"
-                    :model-value="prefs.prefs.density"
-                    :items="densityItems"
-                    :label="t('settings.density')"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="setDensity"
-                  />
-                </template>
-              </PrefRow>
-              <PrefRow
-                v-if="row('appearance', 'settings.textSize', 'settings.textSizeHint')"
-                :label="t('settings.textSize')"
-                :modified="prefs.prefs.textScale !== defaults.textScale"
-                :description="t('settings.textSizeHint')"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <div class="scale-controls">
-                    <USlider
-                      data-appearance="textScale"
-                      :model-value="prefs.prefs.textScale"
-                      :min="TEXT_SCALE_MIN"
-                      :max="TEXT_SCALE_MAX"
-                      :step="5"
+            <FrameTurn :shown="shown('appearance')">
+              <SectionHead
+                :title="t('settings.appearance')"
+                :note="resetNotes.appearance"
+                resettable
+                @reset="resetSection(PrefCategory.PrefAppearance, t('settings.appearance'))"
+              />
+              <div class="settings-card">
+                <PrefRow
+                  v-if="row('appearance', 'settings.theme', 'settings.themeHint')"
+                  :label="t('settings.theme')"
+                  :modified="prefs.prefs.theme !== defaults.theme"
+                  :description="t('settings.themeHint')"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <div
+                      data-appearance="theme"
+                      role="radiogroup"
                       :aria-labelledby="labelledBy"
                       :aria-describedby="describedBy"
-                      @update:model-value="setTextScale"
+                      class="theme-choices"
+                      @keydown="onThemeKey"
+                    >
+                      <button
+                        v-for="item in themeItems"
+                        :key="item.value"
+                        type="button"
+                        role="radio"
+                        :aria-checked="prefs.prefs.theme === item.value"
+                        :tabindex="prefs.prefs.theme === item.value ? 0 : -1"
+                        class="theme-card"
+                        @click="setTheme(item.value)"
+                      >
+                        <span class="theme-preview" :data-preview="item.value" aria-hidden="true"
+                          ><span class="mini-nav"><i /><i /><i /></span
+                          ><span class="mini-grid"
+                            ><img :src="mountainPreview" alt="" /><img :src="seaPreview" alt="" /></span
+                        ></span>
+                        <span class="theme-label"
+                          >{{ item.label
+                          }}<span class="theme-check"
+                            ><Icon v-if="prefs.prefs.theme === item.value" name="check" :size="14" /></span
+                        ></span>
+                      </button>
+                    </div>
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('appearance', 'settings.accent', 'settings.accentHint')"
+                  :label="t('settings.accent')"
+                  :modified="prefs.prefs.accent !== defaults.accent"
+                  :description="t('settings.accentHint')"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <URadioGroup
+                      data-appearance="accent"
+                      :model-value="accents.find((value) => value === prefs.prefs.accent)"
+                      :items="accentItems"
+                      orientation="horizontal"
+                      class="accent-choices"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="setAccent"
+                    >
+                      <template #label="{ item }"
+                        ><span class="sr-only">{{ item.label }}</span
+                        ><Icon v-if="prefs.prefs.accent === item.value" class="accent-check" name="check" :size="14"
+                      /></template>
+                    </URadioGroup>
+                  </template>
+                </PrefRow>
+              </div>
+              <div class="settings-card appearance-spacing">
+                <PrefRow
+                  v-if="row('appearance', 'settings.density', 'settings.densityHint')"
+                  :label="t('settings.density')"
+                  :modified="prefs.prefs.density !== defaults.density"
+                  :description="t('settings.densityHint')"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <Segmented
+                      data-appearance="density"
+                      :model-value="prefs.prefs.density"
+                      :items="densityItems"
+                      :label="t('settings.density')"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="setDensity"
                     />
-                    <span>{{ t('settings.textPercent', { n: prefs.prefs.textScale }) }}</span>
-                    <IconButton
-                      :icon="icons.reset"
-                      variant="ghost"
-                      :label="t('settings.resetText')"
-                      :disabled="prefs.prefs.textScale === TEXT_SCALE_DEFAULT"
-                      @click="prefs.set({ textScale: TEXT_SCALE_DEFAULT })"
-                    />
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('appearance', 'settings.textSize', 'settings.textSizeHint')"
+                  :label="t('settings.textSize')"
+                  :modified="prefs.prefs.textScale !== defaults.textScale"
+                  :description="t('settings.textSizeHint')"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <div class="scale-controls">
+                      <USlider
+                        data-appearance="textScale"
+                        :model-value="prefs.prefs.textScale"
+                        :min="TEXT_SCALE_MIN"
+                        :max="TEXT_SCALE_MAX"
+                        :step="5"
+                        :aria-labelledby="labelledBy"
+                        :aria-describedby="describedBy"
+                        @update:model-value="setTextScale"
+                      />
+                      <span>{{ t('settings.textPercent', { n: prefs.prefs.textScale }) }}</span>
+                      <IconButton
+                        :icon="icons.reset"
+                        variant="ghost"
+                        :label="t('settings.resetText')"
+                        :disabled="prefs.prefs.textScale === TEXT_SCALE_DEFAULT"
+                        @click="prefs.set({ textScale: TEXT_SCALE_DEFAULT })"
+                      />
+                    </div>
+                  </template>
+                </PrefRow>
+                <div v-if="!searching" class="live-preview" data-settings-preview>
+                  <h3>{{ t('settings.livePreview') }}</h3>
+                  <div class="preview-sample" :class="{ compact: prefs.prefs.density === Density.DensityCompact }">
+                    <img :src="seaPreview" :alt="t('settings.previewAlt')" />
+                    <div>
+                      <strong>{{ t('settings.previewTitle') }}</strong>
+                      <p>{{ t('settings.previewMeta') }}</p>
+                    </div>
+                    <!-- The accent's own colour, so choosing one shows it here. -->
+                    <UButton
+                      :icon="icons.heart"
+                      color="primary"
+                      variant="soft"
+                      :aria-pressed="previewFavourite"
+                      @click="previewFavourite = !previewFavourite"
+                      >{{ t(previewFavourite ? 'settings.previewFavourited' : 'settings.previewFavourite') }}</UButton
+                    >
                   </div>
-                </template>
-              </PrefRow>
-              <div v-if="!searching" class="live-preview" data-settings-preview>
-                <h3>{{ t('settings.livePreview') }}</h3>
-                <div class="preview-sample" :class="{ compact: prefs.prefs.density === Density.DensityCompact }">
-                  <img :src="seaPreview" :alt="t('settings.previewAlt')" />
-                  <div>
-                    <strong>{{ t('settings.previewTitle') }}</strong>
-                    <p>{{ t('settings.previewMeta') }}</p>
-                  </div>
-                  <!-- The accent's own colour, so choosing one shows it here. -->
-                  <UButton
-                    :icon="icons.heart"
-                    color="primary"
-                    variant="soft"
-                    :aria-pressed="previewFavourite"
-                    @click="previewFavourite = !previewFavourite"
-                    >{{ t(previewFavourite ? 'settings.previewFavourited' : 'settings.previewFavourite') }}</UButton
-                  >
                 </div>
               </div>
-            </div>
-            <div>
-              <p v-if="!searching" class="appearance-note">
-                <Icon name="info" :size="16" />{{ t('settings.appearanceMore') }}
-              </p>
-            </div>
+              <div>
+                <p v-if="!searching" class="appearance-note">
+                  <Icon name="info" :size="16" />{{ t('settings.appearanceMore') }}
+                </p>
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('library')" data-category="library" :aria-label="t('settings.category.library')">
-            <SectionHead
-              :title="t('settings.category.library')"
-              :note="resetNotes.library"
-              resettable
-              @reset="resetSection(PrefCategory.PrefLibrary, t('settings.category.library'))"
-            />
-            <div class="settings-card">
-              <PrefRow v-if="showFolders" :label="t('settings.folders')" :description="t('settings.foldersHint')">
-                <template #default>
-                  <div class="flex flex-wrap gap-2">
-                    <CommandButton :icon="icons['folder-add']" loading-auto command="settings.addFolder">{{
-                      t('settings.addFolder')
-                    }}</CommandButton>
-                    <CommandButton :icon="icons.refresh" loading-auto command="settings.rescan">{{
-                      t('settings.rescan')
-                    }}</CommandButton>
-                  </div>
-                </template>
-              </PrefRow>
-              <FeatureState
-                v-if="!lib.sources.length && showFolders"
-                kind="empty"
-                icon="folder"
-                :title="t('settings.noFolders')"
-                :text="t('settings.noFoldersHint')"
+            <FrameTurn :shown="shown('library')">
+              <SectionHead
+                :title="t('settings.category.library')"
+                :note="resetNotes.library"
+                resettable
+                @reset="resetSection(PrefCategory.PrefLibrary, t('settings.category.library'))"
               />
-              <ul v-if="lib.sources.length && showFolders" class="source-list">
-                <li v-for="s in lib.sources" :key="s.id">
-                  <span class="source-path lumen-selectable" :title="s.path">{{ s.path }}</span>
-                  <UButton
-                    :icon="icons.blocked"
-                    :aria-label="t('blocked.confirmTitle', { name: s.path })"
-                    @click="blockFolder(s)"
-                    >{{ t('blocked.block') }}</UButton
-                  >
-                  <UButton
-                    loading-auto
-                    :aria-label="t('settings.removeNamed', { path: s.path })"
-                    @click="removeFolder(s)"
-                  >
-                    {{ t('settings.remove') }}</UButton
-                  >
-                </li>
-              </ul>
-              <PrefRow
-                v-if="row('library', 'settings.videos', 'settings.videosHint')"
-                :label="t('settings.videos')"
-                :description="t('settings.videosHint')"
-                :hint="hint('videos')"
-                :error="lib.settingErrors.videos"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <USwitch
-                    :model-value="lib.settings.videos"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="(value) => save('videos', () => lib.saveVideos(value))"
-                  />
-                </template>
-              </PrefRow>
-              <FormatSettings v-if="row('library', 'settings.formats', 'settings.formatsHint')" />
-            </div>
-            <h3 class="group-title">{{ t('settings.group.browsing') }}</h3>
-            <div class="settings-card">
-              <LibrarySettings :query="query" />
-            </div>
-            <h3 class="group-title">{{ t('settings.group.storage') }}</h3>
-            <div class="settings-card">
-              <PrefRow
-                v-if="row('library', 'settings.cache', 'settings.cacheLimit', 'settings.cacheHint')"
-                :label="t('settings.cache')"
-                :modified="lib.settings.thumbCacheMB !== THUMB_CACHE_DEFAULT_MB"
-                :description="t('settings.cacheHint')"
-                :hint="hint('thumbCacheMB', validation.thumbCacheMB) || t('settings.cacheLimit')"
-                :error="lib.settingErrors.thumbCacheMB"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <UInput
-                    type="number"
-                    class="cache-cap w-28"
-                    :min="THUMB_CACHE_MIN_MB / MB_PER_GB"
-                    :max="THUMB_CACHE_MAX_MB / MB_PER_GB"
-                    step="0.25"
-                    :model-value="cacheCapGB"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @change="setCacheCap"
-                  />
-                </template>
-              </PrefRow>
-              <p
-                v-if="
-                  cacheBytes !== null && row('library', 'settings.cache', 'settings.cacheLimit', 'settings.cacheHint')
-                "
-                class="cache-used text-muted"
-              >
-                {{ t('settings.cacheUsed', { size: bytes(cacheBytes) }) }}
-              </p>
-              <PrefRow
-                v-if="
-                  row('library', 'settings.viewingCache', 'settings.viewingCacheHint', 'settings.viewingCacheClear')
-                "
-                :label="t('settings.viewingCache')"
-                :description="t('settings.viewingCacheHint')"
-                :hint="
-                  viewingNote ||
-                  (viewingBytes === null ? '' : t('settings.viewingCacheUsed', { size: bytes(viewingBytes) }))
-                "
-                :error="viewingError"
-              >
-                <template #default>
-                  <UButton
-                    data-viewing-cache-clear
-                    loading-auto
-                    :disabled="viewingBytes === 0"
-                    @click="clearViewingCache"
-                    >{{ t('settings.viewingCacheClear') }}</UButton
-                  >
-                </template>
-              </PrefRow>
-            </div>
+              <div class="settings-card">
+                <PrefRow v-if="showFolders" :label="t('settings.folders')" :description="t('settings.foldersHint')">
+                  <template #default>
+                    <div class="flex flex-wrap gap-2">
+                      <CommandButton :icon="icons['folder-add']" loading-auto command="settings.addFolder">{{
+                        t('settings.addFolder')
+                      }}</CommandButton>
+                      <CommandButton :icon="icons.refresh" loading-auto command="settings.rescan">{{
+                        t('settings.rescan')
+                      }}</CommandButton>
+                    </div>
+                  </template>
+                </PrefRow>
+                <FeatureState
+                  v-if="!lib.sources.length && showFolders"
+                  kind="empty"
+                  icon="folder"
+                  :title="t('settings.noFolders')"
+                  :text="t('settings.noFoldersHint')"
+                />
+                <ul v-if="lib.sources.length && showFolders" class="source-list">
+                  <li v-for="s in lib.sources" :key="s.id">
+                    <span class="source-path lumen-selectable" :title="s.path">{{ s.path }}</span>
+                    <UButton
+                      :icon="icons.blocked"
+                      :aria-label="t('blocked.confirmTitle', { name: s.path })"
+                      @click="blockFolder(s)"
+                      >{{ t('blocked.block') }}</UButton
+                    >
+                    <UButton
+                      loading-auto
+                      :aria-label="t('settings.removeNamed', { path: s.path })"
+                      @click="removeFolder(s)"
+                    >
+                      {{ t('settings.remove') }}</UButton
+                    >
+                  </li>
+                </ul>
+                <PrefRow
+                  v-if="row('library', 'settings.videos', 'settings.videosHint')"
+                  :label="t('settings.videos')"
+                  :description="t('settings.videosHint')"
+                  :hint="hint('videos')"
+                  :error="lib.settingErrors.videos"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <USwitch
+                      :model-value="lib.settings.videos"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="(value) => save('videos', () => lib.saveVideos(value))"
+                    />
+                  </template>
+                </PrefRow>
+                <FormatSettings v-if="row('library', 'settings.formats', 'settings.formatsHint')" />
+              </div>
+              <h3 class="group-title">{{ t('settings.group.browsing') }}</h3>
+              <div class="settings-card">
+                <LibrarySettings :query="query" />
+              </div>
+              <h3 class="group-title">{{ t('settings.group.storage') }}</h3>
+              <div class="settings-card">
+                <PrefRow
+                  v-if="row('library', 'settings.cache', 'settings.cacheLimit', 'settings.cacheHint')"
+                  :label="t('settings.cache')"
+                  :modified="lib.settings.thumbCacheMB !== THUMB_CACHE_DEFAULT_MB"
+                  :description="t('settings.cacheHint')"
+                  :hint="hint('thumbCacheMB', validation.thumbCacheMB) || t('settings.cacheLimit')"
+                  :error="lib.settingErrors.thumbCacheMB"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <UInput
+                      type="number"
+                      class="cache-cap w-28"
+                      :min="THUMB_CACHE_MIN_MB / MB_PER_GB"
+                      :max="THUMB_CACHE_MAX_MB / MB_PER_GB"
+                      step="0.25"
+                      :model-value="cacheCapGB"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @change="setCacheCap"
+                    />
+                  </template>
+                </PrefRow>
+                <p
+                  v-if="
+                    cacheBytes !== null && row('library', 'settings.cache', 'settings.cacheLimit', 'settings.cacheHint')
+                  "
+                  class="cache-used text-muted"
+                >
+                  {{ t('settings.cacheUsed', { size: bytes(cacheBytes) }) }}
+                </p>
+                <PrefRow
+                  v-if="
+                    row('library', 'settings.viewingCache', 'settings.viewingCacheHint', 'settings.viewingCacheClear')
+                  "
+                  :label="t('settings.viewingCache')"
+                  :description="t('settings.viewingCacheHint')"
+                  :hint="
+                    viewingNote ||
+                    (viewingBytes === null ? '' : t('settings.viewingCacheUsed', { size: bytes(viewingBytes) }))
+                  "
+                  :error="viewingError"
+                >
+                  <template #default>
+                    <UButton
+                      data-viewing-cache-clear
+                      loading-auto
+                      :disabled="viewingBytes === 0"
+                      @click="clearViewingCache"
+                      >{{ t('settings.viewingCacheClear') }}</UButton
+                    >
+                  </template>
+                </PrefRow>
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('viewing')" :aria-label="t('settings.category.viewing')" data-category="viewing">
-            <SectionHead
-              :title="t('settings.category.viewing')"
-              :note="resetNotes.viewing"
-              resettable
-              @reset="resetSection(PrefCategory.PrefViewing, t('settings.category.viewing'))"
-            />
-            <div class="settings-card">
-              <PrefRow
-                v-if="row('viewing', 'settings.viewerBackground', 'settings.viewerBackgroundHint')"
-                :label="t('settings.viewerBackground')"
-                :modified="prefs.prefs.viewerBackground !== defaults.viewerBackground"
-                :description="t('settings.viewerBackgroundHint')"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <URadioGroup
-                    data-appearance="viewerBackground"
-                    :model-value="backgrounds.find((value) => value === prefs.prefs.viewerBackground)"
-                    :items="backgroundItems"
-                    orientation="horizontal"
-                    class="appearance-choices"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="setBackground"
-                  />
-                </template>
-              </PrefRow>
-              <ViewingSettings :query="query" />
-            </div>
+            <FrameTurn :shown="shown('viewing')">
+              <SectionHead
+                :title="t('settings.category.viewing')"
+                :note="resetNotes.viewing"
+                resettable
+                @reset="resetSection(PrefCategory.PrefViewing, t('settings.category.viewing'))"
+              />
+              <div class="settings-card">
+                <PrefRow
+                  v-if="row('viewing', 'settings.viewerBackground', 'settings.viewerBackgroundHint')"
+                  :label="t('settings.viewerBackground')"
+                  :modified="prefs.prefs.viewerBackground !== defaults.viewerBackground"
+                  :description="t('settings.viewerBackgroundHint')"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <URadioGroup
+                      data-appearance="viewerBackground"
+                      :model-value="backgrounds.find((value) => value === prefs.prefs.viewerBackground)"
+                      :items="backgroundItems"
+                      orientation="horizontal"
+                      class="appearance-choices"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="setBackground"
+                    />
+                  </template>
+                </PrefRow>
+                <ViewingSettings :query="query" />
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('video')" :aria-label="t('settings.category.video')" data-category="video">
-            <SectionHead
-              :title="t('settings.category.video')"
-              :note="resetNotes.video"
-              resettable
-              @reset="resetSection(PrefCategory.PrefVideo, t('settings.category.video'))"
-            />
-            <div class="settings-card">
-              <VideoSettings :query="query" />
-            </div>
+            <FrameTurn :shown="shown('video')">
+              <SectionHead
+                :title="t('settings.category.video')"
+                :note="resetNotes.video"
+                resettable
+                @reset="resetSection(PrefCategory.PrefVideo, t('settings.category.video'))"
+              />
+              <div class="settings-card">
+                <VideoSettings :query="query" />
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('indexing')" data-category="indexing" :aria-label="t('settings.category.indexing')">
-            <SectionHead
-              :title="t('settings.category.indexing')"
-              :note="resetNotes.indexing"
-              resettable
-              @reset="resetSection(PrefCategory.PrefIndexing, t('settings.category.indexing'))"
-            />
-            <div class="settings-card">
-              <PrefRow
-                v-if="row('indexing', 'settings.pause', 'settings.pauseHint')"
-                :label="t('settings.pause')"
-                :description="t('settings.pauseHint')"
-              >
-                <!-- The indexer's state, not a setting: a failure is a notice, as from the sidebar. -->
-                <template #default="{ labelledBy, describedBy }">
-                  <USwitch
-                    :model-value="lib.progress?.paused ?? false"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="(value) => void lib.setPaused(value)"
-                  />
-                </template>
-              </PrefRow>
-              <PrefRow
-                v-if="row('indexing', 'settings.aiOnBattery', 'settings.aiOnBatteryHint')"
-                :label="t('settings.aiOnBattery')"
-                :modified="lib.settings.aiOnBattery"
-                :description="t('settings.aiOnBatteryHint')"
-                :hint="hint('aiOnBattery')"
-                :error="lib.settingErrors.aiOnBattery"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <USwitch
-                    :model-value="lib.settings.aiOnBattery"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="(value) => save('aiOnBattery', () => lib.saveAIOnBattery(value))"
-                  />
-                </template>
-              </PrefRow>
-              <PrefRow
-                v-if="row('indexing', 'settings.pauseFullScreen', 'settings.pauseFullScreenHint')"
-                :label="t('settings.pauseFullScreen')"
-                :modified="!lib.settings.pauseFullScreen"
-                :description="t('settings.pauseFullScreenHint')"
-                :hint="hint('pauseFullScreen')"
-                :error="lib.settingErrors.pauseFullScreen"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <USwitch
-                    :model-value="lib.settings.pauseFullScreen"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="(value) => save('pauseFullScreen', () => lib.savePauseFullScreen(value))"
-                  />
-                </template>
-              </PrefRow>
-              <PrefRow
-                v-if="row('indexing', 'settings.pauseBusy', 'settings.pauseBusyHint')"
-                :label="t('settings.pauseBusy')"
-                :modified="!lib.settings.pauseBusy"
-                :description="t('settings.pauseBusyHint')"
-                :hint="hint('pauseBusy')"
-                :error="lib.settingErrors.pauseBusy"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <USwitch
-                    :model-value="lib.settings.pauseBusy"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="(value) => save('pauseBusy', () => lib.savePauseBusy(value))"
-                  />
-                </template>
-              </PrefRow>
-              <PrefRow
-                v-if="row('indexing', 'settings.idleOnly', 'settings.idleOnlyHint')"
-                :label="t('settings.idleOnly')"
-                :modified="lib.settings.idleOnly"
-                :hint="hint('idleOnly')"
-                :error="lib.settingErrors.idleOnly"
-                :description="t('settings.idleOnlyHint', { n: AWAY_MINUTES })"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <USwitch
-                    :model-value="lib.settings.idleOnly"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @update:model-value="(value) => save('idleOnly', () => lib.saveIdleOnly(value))"
-                  />
-                </template>
-              </PrefRow>
-              <PrefRow
-                v-if="
-                  row('indexing', 'settings.threadsLabel', 'settings.threadsHint') && lib.settings.maxCPUThreads > 1
-                "
-                :label="t('settings.threadsLabel')"
-                :modified="lib.settings.cpuThreads !== lib.settings.defaultCPUThreads"
-                :hint="hint('cpuThreads')"
-                :error="lib.settingErrors.cpuThreads"
-                :description="t('settings.threadsHint', { n: lib.settings.defaultCPUThreads })"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <div class="slider-controls">
-                    <USlider
-                      id="cpu-threads"
-                      :model-value="threadsShown"
-                      :min="1"
-                      :max="lib.settings.maxCPUThreads"
-                      :step="1"
+            <FrameTurn :shown="shown('indexing')">
+              <SectionHead
+                :title="t('settings.category.indexing')"
+                :note="resetNotes.indexing"
+                resettable
+                @reset="resetSection(PrefCategory.PrefIndexing, t('settings.category.indexing'))"
+              />
+              <div class="settings-card">
+                <PrefRow
+                  v-if="row('indexing', 'settings.pause', 'settings.pauseHint')"
+                  :label="t('settings.pause')"
+                  :description="t('settings.pauseHint')"
+                >
+                  <!-- The indexer's state, not a setting: a failure is a notice, as from the sidebar. -->
+                  <template #default="{ labelledBy, describedBy }">
+                    <USwitch
+                      :model-value="lib.progress?.paused ?? false"
                       :aria-labelledby="labelledBy"
                       :aria-describedby="describedBy"
-                      @update:model-value="onThreadsInput"
-                      @change="setThreads"
+                      @update:model-value="(value) => void lib.setPaused(value)"
                     />
-                    <div class="slider-ends">
-                      <span>{{ t('settings.threadsFewer') }}</span>
-                      <span>{{ t('settings.threadsMore') }}</span>
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('indexing', 'settings.aiOnBattery', 'settings.aiOnBatteryHint')"
+                  :label="t('settings.aiOnBattery')"
+                  :modified="lib.settings.aiOnBattery"
+                  :description="t('settings.aiOnBatteryHint')"
+                  :hint="hint('aiOnBattery')"
+                  :error="lib.settingErrors.aiOnBattery"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <USwitch
+                      :model-value="lib.settings.aiOnBattery"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="(value) => save('aiOnBattery', () => lib.saveAIOnBattery(value))"
+                    />
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('indexing', 'settings.pauseFullScreen', 'settings.pauseFullScreenHint')"
+                  :label="t('settings.pauseFullScreen')"
+                  :modified="!lib.settings.pauseFullScreen"
+                  :description="t('settings.pauseFullScreenHint')"
+                  :hint="hint('pauseFullScreen')"
+                  :error="lib.settingErrors.pauseFullScreen"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <USwitch
+                      :model-value="lib.settings.pauseFullScreen"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="(value) => save('pauseFullScreen', () => lib.savePauseFullScreen(value))"
+                    />
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('indexing', 'settings.pauseBusy', 'settings.pauseBusyHint')"
+                  :label="t('settings.pauseBusy')"
+                  :modified="!lib.settings.pauseBusy"
+                  :description="t('settings.pauseBusyHint')"
+                  :hint="hint('pauseBusy')"
+                  :error="lib.settingErrors.pauseBusy"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <USwitch
+                      :model-value="lib.settings.pauseBusy"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="(value) => save('pauseBusy', () => lib.savePauseBusy(value))"
+                    />
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('indexing', 'settings.idleOnly', 'settings.idleOnlyHint')"
+                  :label="t('settings.idleOnly')"
+                  :modified="lib.settings.idleOnly"
+                  :hint="hint('idleOnly')"
+                  :error="lib.settingErrors.idleOnly"
+                  :description="t('settings.idleOnlyHint', { n: AWAY_MINUTES })"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <USwitch
+                      :model-value="lib.settings.idleOnly"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="(value) => save('idleOnly', () => lib.saveIdleOnly(value))"
+                    />
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="
+                    row('indexing', 'settings.threadsLabel', 'settings.threadsHint') && lib.settings.maxCPUThreads > 1
+                  "
+                  :label="t('settings.threadsLabel')"
+                  :modified="lib.settings.cpuThreads !== lib.settings.defaultCPUThreads"
+                  :hint="hint('cpuThreads')"
+                  :error="lib.settingErrors.cpuThreads"
+                  :description="t('settings.threadsHint', { n: lib.settings.defaultCPUThreads })"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <div class="slider-controls">
+                      <USlider
+                        id="cpu-threads"
+                        :model-value="threadsShown"
+                        :min="1"
+                        :max="lib.settings.maxCPUThreads"
+                        :step="1"
+                        :aria-labelledby="labelledBy"
+                        :aria-describedby="describedBy"
+                        @update:model-value="onThreadsInput"
+                        @change="setThreads"
+                      />
+                      <div class="slider-ends">
+                        <span>{{ t('settings.threadsFewer') }}</span>
+                        <span class="slider-value">{{
+                          t('settings.threads', { n: threadsShown, max: lib.settings.maxCPUThreads })
+                        }}</span>
+                        <span>{{ t('settings.threadsMore') }}</span>
+                      </div>
                     </div>
-                  </div>
-                </template>
-              </PrefRow>
-              <p
-                v-if="
-                  lib.settings.maxCPUThreads > 1 && row('indexing', 'settings.threadsLabel', 'settings.threadsHint')
-                "
-              >
-                {{ t('settings.threads', { n: threadsShown, max: lib.settings.maxCPUThreads }) }}
-              </p>
-            </div>
+                  </template>
+                </PrefRow>
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('search')" data-category="search" :aria-label="t('settings.category.search')">
-            <SectionHead
-              :title="t('settings.category.search')"
-              :note="resetNotes.search"
-              resettable
-              @reset="resetSection(PrefCategory.PrefSearch, t('settings.category.search'))"
-            />
-            <div class="settings-card">
-              <div v-if="!searching || row('search', 'settings.ai', 'settings.aiHint')" class="ai-status">
-                <span class="lumen-light-dot idle" /><span>{{ aiStatus }}</span>
-              </div>
-              <UAlert
-                v-if="lib.progress?.ai.facesError"
-                :description="t('settings.peopleError', { error: lib.progress.ai.facesError })"
-                color="error"
-                variant="subtle"
+            <FrameTurn :shown="shown('search')">
+              <SectionHead
+                :title="t('settings.category.search')"
+                :note="resetNotes.search"
+                resettable
+                @reset="resetSection(PrefCategory.PrefSearch, t('settings.category.search'))"
               />
-              <PrefRow
-                v-if="row('search', 'settings.personMin', 'settings.personMinHint')"
-                :label="t('settings.personMin')"
-                :modified="lib.settings.personMinPhotos !== PERSON_MIN_PHOTOS_DEFAULT"
-                :description="t('settings.personMinHint')"
-                :hint="hint('personMinPhotos', validation.personMinPhotos)"
-                :error="lib.settingErrors.personMinPhotos"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <UInput
-                    type="number"
-                    class="person-min w-28"
-                    :min="PERSON_MIN_PHOTOS_MIN"
-                    :max="PERSON_MIN_PHOTOS_MAX"
-                    step="1"
-                    :model-value="lib.settings.personMinPhotos"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @change="setPersonMin"
-                  />
-                </template>
-              </PrefRow>
-              <PrefRow
-                v-if="row('search', 'settings.eventGap', 'settings.eventGapHint')"
-                :label="t('settings.eventGap')"
-                :modified="lib.settings.eventGapHours !== EVENT_GAP_DEFAULT"
-                :description="t('settings.eventGapHint')"
-                :hint="hint('eventGapHours', validation.eventGapHours)"
-                :error="lib.settingErrors.eventGapHours"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <UInput
-                    type="number"
-                    class="event-gap w-28"
-                    :min="EVENT_GAP_MIN"
-                    :max="EVENT_GAP_MAX"
-                    step="1"
-                    :model-value="lib.settings.eventGapHours"
-                    :aria-labelledby="labelledBy"
-                    :aria-describedby="describedBy"
-                    @change="setEventGap"
-                  />
-                </template>
-              </PrefRow>
-              <OcrSetting v-show="row('search', 'settings.ocr', 'settings.ocrHint')" />
-              <PrefRow
-                v-if="row('search', 'settings.confidence', 'settings.confidenceHint')"
-                :label="t('settings.confidence')"
-                :modified="lib.settings.tagConfidence !== TAG_CONFIDENCE_DEFAULT"
-                :description="t('settings.confidenceHint')"
-                :hint="hint('tagConfidence')"
-                :error="lib.settingErrors.tagConfidence"
-              >
-                <template #default="{ labelledBy, describedBy }">
-                  <div class="slider-controls">
-                    <USlider
-                      id="confidence"
-                      :model-value="confidencePos"
-                      :min="0"
-                      :max="100"
+              <div class="settings-card">
+                <div v-if="!searching || row('search', 'settings.ai', 'settings.aiHint')" class="ai-status">
+                  <span class="lumen-light-dot idle" /><span>{{ aiStatus }}</span>
+                </div>
+                <UAlert
+                  v-if="lib.progress?.ai.facesError"
+                  :description="t('settings.peopleError', { error: lib.progress.ai.facesError })"
+                  color="error"
+                />
+                <PrefRow
+                  v-if="row('search', 'settings.personMin', 'settings.personMinHint')"
+                  :label="t('settings.personMin')"
+                  :modified="lib.settings.personMinPhotos !== PERSON_MIN_PHOTOS_DEFAULT"
+                  :description="t('settings.personMinHint')"
+                  :hint="hint('personMinPhotos', validation.personMinPhotos)"
+                  :error="lib.settingErrors.personMinPhotos"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <UInput
+                      type="number"
+                      class="person-min w-28"
+                      :min="PERSON_MIN_PHOTOS_MIN"
+                      :max="PERSON_MIN_PHOTOS_MAX"
+                      step="1"
+                      :model-value="lib.settings.personMinPhotos"
                       :aria-labelledby="labelledBy"
                       :aria-describedby="describedBy"
-                      @update:model-value="onConfidence"
+                      @change="setPersonMin"
                     />
-                    <div class="slider-ends">
-                      <span>{{ t('settings.confidenceMore') }}</span>
-                      <span>{{ t('settings.confidenceFewer') }}</span>
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('search', 'settings.eventGap', 'settings.eventGapHint')"
+                  :label="t('settings.eventGap')"
+                  :modified="lib.settings.eventGapHours !== EVENT_GAP_DEFAULT"
+                  :description="t('settings.eventGapHint')"
+                  :hint="hint('eventGapHours', validation.eventGapHours)"
+                  :error="lib.settingErrors.eventGapHours"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <UInput
+                      type="number"
+                      class="event-gap w-28"
+                      :min="EVENT_GAP_MIN"
+                      :max="EVENT_GAP_MAX"
+                      step="1"
+                      :model-value="lib.settings.eventGapHours"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @change="setEventGap"
+                    />
+                  </template>
+                </PrefRow>
+                <OcrSetting v-show="row('search', 'settings.ocr', 'settings.ocrHint')" />
+                <PrefRow
+                  v-if="row('search', 'settings.confidence', 'settings.confidenceHint')"
+                  :label="t('settings.confidence')"
+                  :modified="lib.settings.tagConfidence !== TAG_CONFIDENCE_DEFAULT"
+                  :description="t('settings.confidenceHint')"
+                  :hint="hint('tagConfidence')"
+                  :error="lib.settingErrors.tagConfidence"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <div class="slider-controls">
+                      <USlider
+                        id="confidence"
+                        :model-value="confidencePos"
+                        :min="0"
+                        :max="100"
+                        :aria-labelledby="labelledBy"
+                        :aria-describedby="describedBy"
+                        @update:model-value="onConfidence"
+                      />
+                      <div class="slider-ends">
+                        <span>{{ t('settings.confidenceMore') }}</span>
+                        <span>{{ t('settings.confidenceFewer') }}</span>
+                      </div>
                     </div>
-                  </div>
-                </template>
-              </PrefRow>
-            </div>
+                  </template>
+                </PrefRow>
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('files')" data-category="files" :aria-label="t('settings.category.files')">
-            <SectionHead
-              :title="t('settings.category.files')"
-              :note="resetNotes.files"
-              resettable
-              @reset="resetSection(PrefCategory.PrefFiles, t('settings.category.files'))"
-            />
-            <div class="settings-card">
-              <XmpSetting
-                v-show="
-                  row(
-                    'files',
-                    'settings.xmp',
-                    'settings.xmpHint',
-                    'settings.xmpDelete',
-                    'settings.xmpDeleteHint',
-                    'settings.xmpExport',
-                    'settings.xmpExportHint',
-                  )
-                "
-                :query="query"
+            <FrameTurn :shown="shown('files')">
+              <SectionHead
+                :title="t('settings.category.files')"
+                :note="resetNotes.files"
+                resettable
+                @reset="resetSection(PrefCategory.PrefFiles, t('settings.category.files'))"
               />
-              <PrefRow
-                v-if="row('files', 'settings.organise', 'settings.organiseHint')"
-                :label="t('settings.organise')"
-                :description="t('settings.organiseHint')"
-              >
-                <template #default>
-                  <UButton :to="destination({ name: 'organise' })" :icon="icons.organise">{{
-                    t('organise.link')
-                  }}</UButton>
-                </template>
-              </PrefRow>
-              <ExportPresets v-if="row('files', 'settings.exportPresets', 'settings.exportPresetsHint')" />
-            </div>
+              <div class="settings-card">
+                <XmpSetting
+                  v-show="
+                    row(
+                      'files',
+                      'settings.xmp',
+                      'settings.xmpHint',
+                      'settings.xmpDelete',
+                      'settings.xmpDeleteHint',
+                      'settings.xmpExport',
+                      'settings.xmpExportHint',
+                    )
+                  "
+                  :query="query"
+                />
+                <PrefRow
+                  v-if="row('files', 'settings.organise', 'settings.organiseHint')"
+                  :label="t('settings.organise')"
+                  :description="t('settings.organiseHint')"
+                >
+                  <template #default>
+                    <UButton :to="destination({ name: 'organise' })" :icon="icons.organise">{{
+                      t('organise.link')
+                    }}</UButton>
+                  </template>
+                </PrefRow>
+                <ExportPresets v-if="row('files', 'settings.exportPresets', 'settings.exportPresetsHint')" />
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('compression')" :aria-label="t('compression.title')" data-category="compression">
-            <SectionHead
-              :title="t('compression.title')"
-              :note="resetNotes.compression"
-              resettable
-              @reset="resetSection(PrefCategory.PrefCompression, t('compression.title'))"
-            />
-            <div class="settings-card">
-              <CompressionSettings :query="query" />
-            </div>
+            <FrameTurn :shown="shown('compression')">
+              <SectionHead
+                :title="t('compression.title')"
+                :note="resetNotes.compression"
+                resettable
+                @reset="resetSection(PrefCategory.PrefCompression, t('compression.title'))"
+              />
+              <div class="settings-card">
+                <CompressionSettings :query="query" />
+              </div>
+            </FrameTurn>
           </section>
           <section
             v-show="shown('accessibility')"
@@ -1445,38 +1457,46 @@ async function resetAll() {
             </div>
           </section>
           <section v-show="shown('privacy')" data-category="privacy" :aria-label="t('settings.privacy')">
-            <SectionHead :title="t('settings.privacy')" />
-            <div class="settings-card">
-              <PrefRow
-                v-if="row('privacy', 'settings.privacy', 'settings.privacyText')"
-                :label="t('settings.privacy')"
-                :description="t('settings.privacyText')"
-              >
-                <template #default>
-                  <UButton :to="destination({ name: 'blocked' })" :icon="icons.blocked">{{
-                    t('blocked.title')
-                  }}</UButton>
-                </template>
-              </PrefRow>
-            </div>
+            <FrameTurn :shown="shown('privacy')">
+              <SectionHead :title="t('settings.privacy')" />
+              <div class="settings-card">
+                <PrefRow
+                  v-if="row('privacy', 'settings.privacy', 'settings.privacyText')"
+                  :label="t('settings.privacy')"
+                  :description="t('settings.privacyText')"
+                >
+                  <template #default>
+                    <UButton :to="destination({ name: 'blocked' })" :icon="icons.blocked">{{
+                      t('blocked.title')
+                    }}</UButton>
+                  </template>
+                </PrefRow>
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('presets')" :aria-label="t('settings.category.presets')" data-category="presets">
-            <SectionHead :title="t('settings.category.presets')" />
-            <div class="settings-card">
-              <CustomisationSettings :query="query" @reset="saveConfidence" />
-            </div>
+            <FrameTurn :shown="shown('presets')">
+              <SectionHead :title="t('settings.category.presets')" />
+              <div class="settings-card">
+                <CustomisationSettings :query="query" @reset="saveConfidence" />
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('updates')" data-category="updates" :aria-label="t('update.title')">
-            <SectionHead :title="t('update.title')" />
-            <div class="settings-card">
-              <UpdatesSection :query="query" />
-            </div>
+            <FrameTurn :shown="shown('updates')">
+              <SectionHead :title="t('update.title')" />
+              <div class="settings-card">
+                <UpdatesSection :query="query" />
+              </div>
+            </FrameTurn>
           </section>
           <section v-show="shown('about')" data-category="about" :aria-label="t('about.title')">
-            <SectionHead :title="t('about.title')" />
-            <div class="settings-card">
-              <AboutSection :query="query" />
-            </div>
+            <FrameTurn :shown="shown('about')">
+              <SectionHead :title="t('about.title')" />
+              <div class="settings-card">
+                <AboutSection :query="query" />
+              </div>
+            </FrameTurn>
           </section>
         </div>
       </div>
@@ -1539,6 +1559,7 @@ async function resetAll() {
 .settings-scroller {
   min-width: 0;
   overflow: auto;
+  scrollbar-gutter: stable; /* short and long categories line up */
 }
 .settings-content {
   position: relative;
@@ -1624,7 +1645,7 @@ async function resetAll() {
   display: none;
 }
 .subhead {
-  margin: 1.25rem;
+  margin: 1.25rem 1.25rem 0;
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--ui-text-highlighted);
@@ -1662,6 +1683,9 @@ async function resetAll() {
   margin-top: 0.5rem;
   color: var(--ui-text-dimmed);
   font-size: 0.75rem;
+}
+.slider-value {
+  color: var(--ui-text);
 }
 .scale-controls {
   display: flex;

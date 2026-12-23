@@ -778,20 +778,13 @@ useCommands([
                 class="self-end"
               />
             </div>
-            <UAlert
-              v-if="attempted && !trimName(name)"
-              role="alert"
-              color="error"
-              variant="subtle"
-              :title="t('albums.nameRequired')"
-            />
-            <UAlert v-if="dateError" role="alert" color="error" variant="subtle" :title="t('error.albumDateOrder')" />
+            <UAlert v-if="attempted && !trimName(name)" role="alert" color="error" :title="t('albums.nameRequired')" />
+            <UAlert v-if="dateError" role="alert" color="error" :title="t('error.albumDateOrder')" />
             <UAlert
               v-if="referenceError"
               data-album-reference-error
               role="alert"
               color="error"
-              variant="subtle"
               :title="t('albums.referenceMissing')"
             >
               <template #actions>
@@ -836,10 +829,9 @@ useCommands([
               v-if="nameTooLong(name)"
               role="alert"
               color="error"
-              variant="subtle"
               :title="t('error.invalidName', { max: MAX_NAME_LEN })"
             />
-            <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" />
+            <UAlert v-if="error" role="alert" color="error" :title="error" />
           </form>
         </template>
         <template #footer>

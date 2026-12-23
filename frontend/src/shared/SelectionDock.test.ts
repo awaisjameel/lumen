@@ -66,6 +66,26 @@ it.each(['trash.recycle', 'blocked.covered.trash'] as const)(
   },
 )
 
+it('shows icons alone where the labels do not fit, and the labels again where they do', async () => {
+  let room = 400
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => room)
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => 900)
+  command('library.trashSelection')
+  const summary = ref('1 selected')
+  const wrapper = mountInApp({
+    render: () =>
+      h(SelectionDock, { count: 1, summary: summary.value, actions: [{ id: 'library.trashSelection' as const }] }),
+  })
+  undo.push(() => wrapper.unmount())
+  await flushPromises()
+  const toolbar = wrapper.get('[role="toolbar"]')
+  expect(toolbar.classes()).toContain('icons-only')
+  room = 900
+  summary.value = '2 selected'
+  await flushPromises()
+  expect(toolbar.classes()).not.toContain('icons-only')
+})
+
 it('clears the selection on Escape, but not while a menu is open to take it', async () => {
   const { clear, press } = dock()
   const menu = document.createElement('div')

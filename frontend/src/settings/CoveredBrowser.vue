@@ -116,8 +116,8 @@ useCommands([
       <h2 v-if="covered.block">{{ t('covered.title', { name: covered.block.name }) }}</h2>
       <small v-if="!covered.loading" class="text-muted">{{ t('covered.count', { n: covered.total }) }}</small>
     </header>
-    <UAlert v-if="labelOnly" color="neutral" variant="subtle" :title="t('covered.stillShown')" />
-    <UAlert color="warning" variant="subtle" :icon="icons.warning" :title="t('covered.trashText')" class="mt-4" />
+    <UAlert v-if="labelOnly" color="neutral" :title="t('covered.stillShown')" />
+    <UAlert color="warning" :icon="icons.warning" :title="t('covered.trashText')" class="mt-4" />
     <UAlert v-if="covered.error" data-covered-error color="error" :title="covered.error" role="alert" class="mt-4">
       <template #actions
         ><UButton :disabled="covered.trashing" @click="covered.retry">{{ t('blocked.retry') }}</UButton></template

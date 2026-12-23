@@ -15,7 +15,6 @@ import UButton from '@nuxt/ui/components/Button.vue'
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue'
 import UDropdownMenu from '../../shared/navigation/NavDropdownMenu.vue'
 import UInput from '@nuxt/ui/components/Input.vue'
-import UKbd from '@nuxt/ui/components/Kbd.vue'
 import UModal from '@nuxt/ui/components/Modal.vue'
 import URadioGroup from '@nuxt/ui/components/RadioGroup.vue'
 import USelect from '@nuxt/ui/components/Select.vue'
@@ -228,7 +227,7 @@ function ask() {
           <UBadge color="neutral" variant="subtle">Built in</UBadge>
           <UBadge color="primary" variant="subtle">Smart album</UBadge>
         </div>
-        <UAlert color="error" variant="subtle" :icon="icons.error" title="This album can’t be saved." />
+        <UAlert color="error" :icon="icons.error" title="This album can’t be saved." />
         <UModal v-model:open="modal" title="A dialog" description="Focus stays inside it and returns to its button.">
           <template #body>
             <UInput placeholder="The first field takes the focus" autofocus />
@@ -349,7 +348,9 @@ function ask() {
           <li v-for="c in availableCommands" :key="c.key">
             <Icon v-if="c.icon" :name="c.icon" :size="16" />
             <span>{{ c.title() }}</span>
-            <span v-if="c.keys" class="caps"><UKbd v-for="cap in keyCaps(c.keys)" :key="cap" :value="cap" /></span>
+            <span v-if="c.keys" class="caps"
+              ><kbd v-for="cap in keyCaps(c.keys)" :key="cap" class="lumen-kbd">{{ cap }}</kbd></span
+            >
           </li>
         </ul>
       </section>
