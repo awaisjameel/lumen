@@ -20,7 +20,8 @@ import (
 type Params struct {
 	// Threshold is the least average cosine similarity between two groups of
 	// faces for them to be one person. Phase 0 found 0.42 kept every group to
-	// one person on a hard set (many similar-looking men, same lighting).
+	// one person on a hard set (many similar-looking men, same lighting): the
+	// middle of the user's setting (see ParamsFor).
 	Threshold float32
 	// MinFaces is how many clear faces, in as many photos, a new person
 	// needs. Fewer stay unplaced until more photos of them arrive, unless the
@@ -40,8 +41,37 @@ type Params struct {
 	Neighbours int
 }
 
-// DefaultParams are the tuned settings.
-var DefaultParams = Params{Threshold: 0.42, MinFaces: core.PersonMinPhotosDefault, MinSharpness: 15, MaxYaw: 0.45, Neighbours: 12}
+// DefaultParams are the settings nobody changed.
+var DefaultParams = ParamsFor(core.FaceGrouping{
+	Match: core.FaceMatchDefault, Clarity: core.FaceClarityBalanced, MinPhotos: core.PersonMinPhotosDefault,
+})
+
+// The similarities the ends of the matching setting stand for. Its middle is
+// the tuned 0.42. Below 0.30 strangers of one age and lighting join; on the
+// face corpus 0.43 already misses one in twenty pairs of the same person, so
+// above 0.54 everyone would fall apart.
+const (
+	loosestMatch   = 0.30
+	strictestMatch = 0.54
+)
+
+// ParamsFor turns what the user chose into clustering's settings.
+func ParamsFor(g core.FaceGrouping) Params {
+	share := float64(g.Match-core.FaceMatchMin) / (core.FaceMatchMax - core.FaceMatchMin)
+	p := Params{
+		Threshold:    float32(loosestMatch + share*(strictestMatch-loosestMatch)),
+		MinFaces:     g.MinPhotos,
+		MinSharpness: 15, MaxYaw: 0.45, Neighbours: 12,
+	}
+	switch g.Clarity {
+	case core.FaceClarityRelaxed: // half the detail, and three-quarter views
+		p.MinSharpness, p.MaxYaw = 7, 0.6
+	case core.FaceClarityStrict: // sharp, and nearly facing the camera
+		p.MinSharpness, p.MaxYaw = 30, 0.3
+	case core.FaceClarityBalanced:
+	}
+	return p
+}
 
 // Cluster decides where unplaced faces go, from the faces (all made by one
 // model), the people and the user's rejections. It is average-linkage

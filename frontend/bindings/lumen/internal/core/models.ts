@@ -1017,6 +1017,24 @@ export interface Face {
 }
 
 /**
+ * FaceClarity is how clear a face must be to start someone new. Any face may
+ * still join a person it is like.
+ */
+export enum FaceClarity {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The clarities, from the most faces to the fewest.
+     */
+    FaceClarityRelaxed = "relaxed",
+    FaceClarityBalanced = "balanced",
+    FaceClarityStrict = "strict",
+};
+
+/**
  * FaceReview holds the ranked IDs for selection and the first page for display.
  */
 export interface FaceReview {
@@ -1937,6 +1955,23 @@ export interface RenderInfo {
 }
 
 /**
+ * SearchBreadth is how far from the best match a search by meaning goes on.
+ */
+export enum SearchBreadth {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The breadths, from the fewest results to the most.
+     */
+    SearchClosest = "closest",
+    SearchBalanced = "balanced",
+    SearchBroad = "broad",
+};
+
+/**
  * SearchPerson is a part of a search that names people: a name, "me" or a
  * relationship ("my mum"), spelled as the query spelled it, so the query can
  * be written again without it. A photo matches it when any of its people is
@@ -2032,6 +2067,19 @@ export interface Settings {
      * People shows them: PersonMinPhotosMin..Max.
      */
     "personMinPhotos": number;
+
+    /**
+     * FaceMatch is how alike faces must be to be one person:
+     * FaceMatchMin..FaceMatchMax.
+     */
+    "faceMatch": number;
+    "faceClarity": FaceClarity;
+    "searchBreadth": SearchBreadth;
+
+    /**
+     * run the AI on the graphics card where one can
+     */
+    "useGPU": boolean;
     "ocr": boolean;
     "xmp": boolean;
 

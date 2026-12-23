@@ -6,6 +6,8 @@ import {
   ErrorCode,
   errorCode,
   EVENT_GAP_DEFAULT,
+  FACE_MATCH_DEFAULT,
+  FaceClarity,
   PERSON_MIN_PHOTOS_DEFAULT,
   THUMB_CACHE_DEFAULT_MB,
   Filter,
@@ -13,6 +15,7 @@ import {
   onLibraryChanged,
   onProgress,
   PrefCategory,
+  SearchBreadth,
   startMedia,
   TAG_CONFIDENCE_DEFAULT,
 } from '../bridge'
@@ -134,6 +137,10 @@ export const useLibrary = defineStore('library', () => {
     tagConfidence: TAG_CONFIDENCE_DEFAULT,
     eventGapHours: EVENT_GAP_DEFAULT,
     personMinPhotos: PERSON_MIN_PHOTOS_DEFAULT,
+    faceMatch: FACE_MATCH_DEFAULT,
+    faceClarity: FaceClarity.FaceClarityBalanced,
+    searchBreadth: SearchBreadth.SearchBalanced,
+    useGPU: true,
     thumbCacheMB: THUMB_CACHE_DEFAULT_MB,
     ocr: false,
     xmp: false,
@@ -193,6 +200,10 @@ export const useLibrary = defineStore('library', () => {
   const saveXMP = settingSave('xmp', engine.setXMP)
   const saveEventGap = settingSave('eventGapHours', engine.setEventGapHours, () => refresh())
   const savePersonMinPhotos = settingSave('personMinPhotos', engine.setPersonMinPhotos)
+  const saveFaceMatch = settingSave('faceMatch', engine.setFaceMatch)
+  const saveFaceClarity = settingSave('faceClarity', engine.setFaceClarity)
+  const saveSearchBreadth = settingSave('searchBreadth', engine.setSearchBreadth)
+  const saveUseGPU = settingSave('useGPU', engine.setUseGPU)
   const saveThumbCacheMB = settingSave('thumbCacheMB', engine.setThumbCacheMB)
   const saveCPUThreads = settingSave('cpuThreads', engine.setCPUThreads)
 
@@ -1394,6 +1405,10 @@ export const useLibrary = defineStore('library', () => {
     saveXMP,
     saveEventGap,
     savePersonMinPhotos,
+    saveFaceMatch,
+    saveFaceClarity,
+    saveSearchBreadth,
+    saveUseGPU,
     saveThumbCacheMB,
     saveCPUThreads,
     intendTagConfidence,

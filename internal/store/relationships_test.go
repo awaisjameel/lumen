@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -317,19 +316,7 @@ func TestSearchNamesFindsTheUserAndRelationshipsOnlyWhenAsked(t *testing.T) {
 func TestRelationshipMigrationKeepsEveryPersonAndCorrection(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "library.db")
-	db, err := sql.Open(driverName, path+"?_foreign_keys=1")
-	check(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	names, err := migrationFS.ReadDir("migrations")
-	check(t, err)
-	for _, name := range names {
-		if name.Name() >= "0041" {
-			break
-		}
-		body, err := migrationFS.ReadFile("migrations/" + name.Name())
-		check(t, err)
-		check(t, errOf(db.ExecContext(ctx, string(body))))
-	}
+	db := libraryBefore(t, path, "0041")
 	check(t, errOf(db.ExecContext(ctx, `INSERT INTO people(id, name, created_at) VALUES (7, 'Ali', 1), (8, NULL, 1);
  INSERT INTO assets(id, content_hash, kind, ext, taken_at, added_at) VALUES (23, 'existing-asset', 'photo', '.jpg', 1, 1);
  INSERT INTO faces(id, asset_id, x, y, w, h, score, sharpness, yaw, model, vec, person_id, assigned_by)

@@ -2,7 +2,18 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import { mountInApp, recordNotifications } from '../shared/testing'
-import { engine, ErrorCode, ExportFormat, Family, FocusRing, Motion, PrefCategory, Theme } from '../bridge'
+import {
+  engine,
+  ErrorCode,
+  ExportFormat,
+  FaceClarity,
+  Family,
+  FocusRing,
+  Motion,
+  PrefCategory,
+  SearchBreadth,
+  Theme,
+} from '../bridge'
 import type * as Bridge from '../bridge'
 import { useLibrary } from '../library/store'
 import { setShortcutOverrides } from '../shared/commands'
@@ -35,9 +46,13 @@ vi.mock('../bridge', async (importOriginal) => ({
 const settings: Bridge.Settings = {
   videos: true,
   aiOnBattery: false,
-  tagConfidence: 0.02,
+  tagConfidence: 0.052,
   eventGapHours: 12,
   personMinPhotos: 3,
+  faceMatch: 65,
+  faceClarity: FaceClarity.FaceClarityBalanced,
+  searchBreadth: SearchBreadth.SearchBalanced,
+  useGPU: true,
   thumbCacheMB: 2048,
   ocr: false,
   xmp: false,

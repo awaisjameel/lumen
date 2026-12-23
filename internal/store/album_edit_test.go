@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -94,19 +93,7 @@ func TestAlbumNameEditsPreserveRulesAndRespectPrivacy(t *testing.T) {
 func TestAlbumIdentityMigrationPreservesDefinitionsAndMemberships(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "library.db")
-	db, err := sql.Open(driverName, path+"?_foreign_keys=1")
-	check(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	names, err := migrationFS.ReadDir("migrations")
-	check(t, err)
-	for _, name := range names {
-		if name.Name() >= "0040" {
-			break
-		}
-		body, err := migrationFS.ReadFile("migrations/" + name.Name())
-		check(t, err)
-		check(t, errOf(db.ExecContext(ctx, string(body))))
-	}
+	db := libraryBefore(t, path, "0040")
 	check(t, errOf(db.ExecContext(ctx, `INSERT INTO albums(id, name, kind, rule_json, created_at) VALUES (42, 'Existing', 'manual', '{}', 1);
  INSERT INTO assets(id, content_hash, kind, ext, taken_at, added_at) VALUES (23, 'existing-asset', 'photo', '.jpg', 1, 1);
  INSERT INTO album_items(album_id, asset_id, added_at) VALUES (42, 23, 1);

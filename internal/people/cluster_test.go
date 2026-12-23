@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"lumen/internal/core"
 	"lumen/internal/store"
 )
 
@@ -408,6 +409,29 @@ func TestBlurryFacesDontStartPeople(t *testing.T) {
 	faces[2].Yaw = 0.8 // in profile: no longer clear
 	if got := cluster(Input{Faces: faces}, DefaultParams); len(got.NewPeople) != 0 {
 		t.Errorf("two clear faces and a profile started a person: %+v", got)
+	}
+}
+
+func TestTheMatchingSettingSpreadsAroundTheTunedSimilarity(t *testing.T) {
+	at := func(match int, clarity core.FaceClarity) Params {
+		return ParamsFor(core.FaceGrouping{Match: match, Clarity: clarity, MinPhotos: 4})
+	}
+	tuned := Params{Threshold: 0.42, MinFaces: 4, MinSharpness: 15, MaxYaw: 0.45, Neighbours: 12}
+	if got := at(50, core.FaceClarityBalanced); got != tuned {
+		t.Errorf("the middle of the setting = %+v, want the tuned %+v", got, tuned)
+	}
+	last := Params{MinSharpness: -1, MaxYaw: 2}
+	for _, clarity := range core.FaceClarities() {
+		p := at(core.FaceMatchDefault, clarity)
+		if p.MinSharpness <= last.MinSharpness || p.MaxYaw >= last.MaxYaw {
+			t.Errorf("%s asks no clearer face than the one before: %+v after %+v", clarity, p, last)
+		}
+		last = p
+	}
+	for match := core.FaceMatchMin; match < core.FaceMatchMax; match++ {
+		if at(match, core.FaceClarityBalanced).Threshold >= at(match+1, core.FaceClarityBalanced).Threshold {
+			t.Fatalf("matching %d is no looser than %d", match, match+1)
+		}
 	}
 }
 

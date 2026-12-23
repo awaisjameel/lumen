@@ -28,6 +28,7 @@ import {
   DuplicateKind,
   ExportFormat,
   ExportState,
+  FaceClarity,
   FailReason,
   Family,
   Filter,
@@ -41,6 +42,7 @@ import {
   Playback,
   PrefCategory,
   Relation,
+  SearchBreadth,
   SidecarState,
   SourceAvailability,
   StartView,
@@ -149,6 +151,7 @@ export {
   DuplicateKind,
   ExportFormat,
   ExportState,
+  FaceClarity,
   FailReason,
   Family,
   Filter,
@@ -162,6 +165,7 @@ export {
   Playback,
   PrefCategory,
   Relation,
+  SearchBreadth,
   SidecarState,
   SourceAvailability,
   StartView,
@@ -302,9 +306,12 @@ export const RENDER_SIDE = 4096 // media.RenderSide
 export const RENDER_SIDE_MIN = 256 // media.RenderSideMin
 export const SPRITE_COLS = 4 // core.SpriteCols
 export const SPRITE_ROWS = 4 // core.SpriteRows
-export const TAG_CONFIDENCE_DEFAULT = 0.02 // core.TagConfidenceDefault
+export const TAG_CONFIDENCE_DEFAULT = 0.052 // core.TagConfidenceDefault
 export const TAG_CONFIDENCE_MIN = 0.002 // core.TagConfidenceMin
 export const TAG_CONFIDENCE_MAX = 0.3 // core.TagConfidenceMax
+export const FACE_MATCH_DEFAULT = 65 // core.FaceMatchDefault
+export const FACE_MATCH_MIN = 0 // core.FaceMatchMin
+export const FACE_MATCH_MAX = 100 // core.FaceMatchMax
 export const PERSON_MIN_PHOTOS_DEFAULT = 3 // core.PersonMinPhotosDefault
 export const PERSON_MIN_PHOTOS_MIN = 1 // core.PersonMinPhotosMin
 export const PERSON_MIN_PHOTOS_MAX = 20 // core.PersonMinPhotosMax
@@ -425,6 +432,10 @@ export const PREF_CATEGORIES = members(PrefCategory, [
   'files',
   'compression',
 ])
+/** How clear a face must be to start someone new, the least demanding first (core.FaceClarities). */
+export const FACE_CLARITIES = members(FaceClarity, ['relaxed', 'balanced', 'strict'])
+/** How far a search by meaning goes on, the narrowest first (core.SearchBreadths). */
+export const SEARCH_BREADTHS = members(SearchBreadth, ['closest', 'balanced', 'broad'])
 export const ORGANISE_DEFAULT_TEMPLATE = '{Year}/{Month}/{Event}/{Name}' // fileops.DefaultTemplate
 /** The tokens an organise scheme may hold, in the order the editor offers them (fileops.Tokens). */
 export const ORGANISE_TOKENS = ['Year', 'Month', 'MonthName', 'Day', 'Event', 'Place', 'Camera', 'Name', 'Ext'] as const
@@ -740,6 +751,14 @@ export const engine = {
   setPauseBusy: (on: boolean): Promise<void> => LibraryService.SetPauseBusy(on),
   setIdleOnly: (on: boolean): Promise<void> => LibraryService.SetIdleOnly(on),
   setTagConfidence: (v: number): Promise<void> => LibraryService.SetTagConfidence(v),
+  /** How alike faces must be to be one person; people the user named or corrected keep their photos. */
+  setFaceMatch: (match: number): Promise<void> => LibraryService.SetFaceMatch(match),
+  /** How clear a face must be to start someone new. */
+  setFaceClarity: (clarity: FaceClarity): Promise<void> => LibraryService.SetFaceClarity(clarity),
+  /** How far a search by meaning goes on, from the next search. */
+  setSearchBreadth: (breadth: SearchBreadth): Promise<void> => LibraryService.SetSearchBreadth(breadth),
+  /** Lets the AI run on the graphics card, or keeps it on the processor. */
+  setUseGPU: (on: boolean): Promise<void> => LibraryService.SetUseGPU(on),
   /** How many photos someone unnamed must be in before People shows them. */
   setPersonMinPhotos: (n: number): Promise<void> => LibraryService.SetPersonMinPhotos(n),
   setEventGapHours: (hours: number): Promise<void> => LibraryService.SetEventGapHours(hours),

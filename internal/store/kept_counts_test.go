@@ -291,19 +291,7 @@ func TestKeptCountsDoNotRecountDuplicateOrUnchangedBulkCandidates(t *testing.T) 
 func TestKeptCountsMigrationFillsAnExistingLibraryAndCanBeReplayed(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "library.db")
-	db, err := sql.Open(driverName, path+"?_foreign_keys=1")
-	check(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	names, err := migrationFS.ReadDir("migrations")
-	check(t, err)
-	for _, name := range names {
-		if name.Name() >= "0037" {
-			break
-		}
-		body, err := migrationFS.ReadFile("migrations/" + name.Name())
-		check(t, err)
-		check(t, errOf(db.ExecContext(ctx, string(body))))
-	}
+	db := libraryBefore(t, path, "0037")
 	check(t, errOf(db.ExecContext(ctx, `INSERT INTO sources(id, path, added_at) VALUES (1, 'C:\Photos', 0);
 		INSERT INTO tags(id, name, kind, created_at) VALUES (1, 'Old', 'manual', 0), (2, 'Empty', 'manual', 0);
 		INSERT INTO people(id, name, created_at) VALUES (1, 'Old', 0), (2, 'Empty', 0);
@@ -353,18 +341,24 @@ func TestKeptCountsMigrationFillsAnExistingLibraryAndCanBeReplayed(t *testing.T)
 }
 
 func TestKeptCountTriggersUseTheCoreConfidenceDefault(t *testing.T) {
-	body, err := migrationFS.ReadFile("migrations/0037_kept_counts.sql")
+	st, ctx := openTest(t), t.Context()
+	triggers, err := queryAll(ctx, st.r, func(r *sql.Rows) (body string, err error) { err = r.Scan(&body); return body, err },
+		"SELECT sql FROM sqlite_master WHERE type = 'trigger'")
 	check(t, err)
-	defaults := regexp.MustCompile(`COALESCE\(\(SELECT CAST\(value AS REAL\) FROM settings WHERE key = 'tag_confidence'\), ([0-9.eE+-]+)\)`).FindAllStringSubmatch(string(body), -1)
-	if len(defaults) == 0 {
-		t.Fatal("confidence defaults were not found")
-	}
-	for _, match := range defaults {
-		value, err := strconv.ParseFloat(match[1], 64)
-		check(t, err)
-		if value != core.TagConfidenceDefault {
-			t.Fatalf("migration default %g, core default %g", value, core.TagConfidenceDefault)
+	spelt := regexp.MustCompile(`(?:key = 'tag_confidence'\)|AS REAL\)), ([0-9.eE+-]+)\)`)
+	var defaults int
+	for _, body := range triggers {
+		for _, match := range spelt.FindAllStringSubmatch(body, -1) {
+			defaults++
+			value, err := strconv.ParseFloat(match[1], 64)
+			check(t, err)
+			if value != core.TagConfidenceDefault {
+				t.Errorf("a trigger's default is %g, core's %g:\n%s", value, core.TagConfidenceDefault, body)
+			}
 		}
+	}
+	if defaults == 0 {
+		t.Fatal("confidence defaults were not found")
 	}
 }
 

@@ -1529,6 +1529,26 @@ const en = {
   'settings.aiOnBatteryHint': 'Off by default: understanding photos is heavy work, so Lumen waits for mains power.',
   'settings.confidence': 'Tag confidence',
   'settings.confidenceHint': 'How sure Lumen must be before it tags a photo. Changes apply at once.',
+  'settings.faceMatch': 'Face matching',
+  'settings.faceMatchHint':
+    'How alike two faces must be to count as one person. A stricter match mixes up fewer people, but may show someone twice. People you named or corrected keep their photos; the others are grouped again.',
+  'settings.faceMatchLooser': 'Fewer, fuller people',
+  'settings.faceMatchStricter': 'Fewer mix-ups',
+  'settings.faceClarity': 'Faces that can start someone new',
+  'settings.faceClarityHint':
+    'Small, blurred or turned faces are easily mixed up. A face that is not clear enough still joins a person it is like.',
+  'settings.faceClarity.relaxed': 'Most faces',
+  'settings.faceClarity.balanced': 'Clear faces',
+  'settings.faceClarity.strict': 'Only the clearest',
+  'settings.searchBreadth': 'Search results',
+  'settings.searchBreadthHint':
+    'How far a search by what is in a photo goes beyond the best matches. Names, dates and text are always found.',
+  'settings.searchBreadth.closest': 'Closest matches',
+  'settings.searchBreadth.balanced': 'Balanced',
+  'settings.searchBreadth.broad': 'More results',
+  'settings.useGPU': 'Use the graphics card',
+  'settings.useGPUHint':
+    'Faster where the graphics card can run the AI. Turn it off to keep the card free, or if it causes trouble; Lumen then uses the processor.',
   'settings.personMin': 'Photos before someone new appears in People',
   'settings.personMinRange': 'Use a whole number from {min} to {max} photos. Set to {n}.',
   'settings.personMinHint':

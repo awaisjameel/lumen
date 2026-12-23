@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createTestNavigation } from '../shared/navigation/testing'
 import { DOMWrapper, flushPromises } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { CompressionMode, CompressionState, engine, onLibraryChanged } from '../bridge'
+import { CompressionMode, CompressionState, engine, FaceClarity, onLibraryChanged, SearchBreadth } from '../bridge'
 import type * as Bridge from '../bridge'
 import type { CompressionJob, CompressionRun } from '../bridge'
 import { confirm } from '../shared/confirm'
@@ -92,6 +92,10 @@ beforeEach(() => {
     tagConfidence: 50,
     eventGapHours: 4,
     personMinPhotos: 3,
+    faceMatch: 65,
+    faceClarity: FaceClarity.FaceClarityBalanced,
+    searchBreadth: SearchBreadth.SearchBalanced,
+    useGPU: true,
     thumbCacheMB: 100,
     ocr: false,
     cpuThreads: 4,

@@ -53,6 +53,9 @@ func TestBridgeMirrorsTheEngine(t *testing.T) {
 		"TAG_CONFIDENCE_DEFAULT":    core.TagConfidenceDefault,
 		"TAG_CONFIDENCE_MIN":        core.TagConfidenceMin,
 		"TAG_CONFIDENCE_MAX":        core.TagConfidenceMax,
+		"FACE_MATCH_DEFAULT":        core.FaceMatchDefault,
+		"FACE_MATCH_MIN":            core.FaceMatchMin,
+		"FACE_MATCH_MAX":            core.FaceMatchMax,
 		"EVENT_GAP_DEFAULT":         core.EventGapDefault,
 		"EVENT_GAP_MIN":             core.EventGapMin,
 		"EVENT_GAP_MAX":             core.EventGapMax,
@@ -181,6 +184,8 @@ func TestBridgeMirrorsTheEngine(t *testing.T) {
 		"EXCLUDABLE_FAMILIES": names(core.ExcludableFamilies()),
 		"START_VIEWS":         names(core.StartViews()),
 		"PREF_CATEGORIES":     names(core.PrefCategories()),
+		"FACE_CLARITIES":      names(core.FaceClarities()),
+		"SEARCH_BREADTHS":     names(core.SearchBreadths()),
 	} {
 		if got := quoted(`(?s)export const ` + name + ` = members\(\w+, \[(.*?)\]\)`); !slices.Equal(got, want) {
 			t.Errorf("bridge %s = %v, engine has %v", name, got, want)

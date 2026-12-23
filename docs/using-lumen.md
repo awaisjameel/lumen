@@ -303,8 +303,12 @@ replacement and Undo are deferred.
 
 - **Appearance:** light/dark/system, accent, density, text size and thumbnail fit.
 - **Library and folders:** sources, video indexing and excluded formats.
-- **AI and search:** tag confidence, how many photos make someone new a person,
-  and **Find text in screenshots and documents** (off by default).
+- **AI and search:** how alike faces must be to count as one person, how clear
+  a face must be and how many photos it takes to make someone new a person, tag
+  confidence, how far a search goes beyond its best matches, whether the AI may
+  use the graphics card, and **Find text in screenshots and documents** (off by
+  default). A stricter face setting groups people again, except those you named
+  or corrected.
 - **Indexing and performance:** battery/busy/full-screen pauses, CPU threads,
   manual pause and indexing only while away.
 - **Viewing and playback:** fit, wheel behaviour, slideshow, video controls
