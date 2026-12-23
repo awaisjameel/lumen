@@ -36,6 +36,7 @@ type Cache struct {
 	rendering  chan struct{} // one process and cache mutation at a time
 	renderSize int64         // guarded by rendering, negative until measured
 
+	decoding   chan struct{}  // one slot per original decoded at once, see rebuildLimit
 	rebuilding stripes        // one rebuild per asset at a time; waiting for it can be cancelled
 	writing    [64]sync.Mutex // one writer per asset at a time: Windows refuses two renames onto one file
 
@@ -45,12 +46,40 @@ type Cache struct {
 
 // NewCache returns the cache in dir, rebuilding with d.
 func NewCache(dir string, d Decoder) *Cache {
-	c := &Cache{Dir: dir, Decoder: d, rendering: make(chan struct{}, 1), renderSize: -1}
+	c := &Cache{Dir: dir, Decoder: d, rendering: make(chan struct{}, 1), renderSize: -1,
+		decoding: make(chan struct{}, rebuildLimit(core.DefaultCPUThreads()))}
 	for i := range c.rebuilding {
 		c.rebuilding[i] = make(chan struct{}, 1)
 	}
 	c.size.wake = make(chan struct{}, 1)
 	return c
+}
+
+// maxRebuilds bounds the originals decoded at once on any machine: each holds
+// a full-size picture in memory, or an FFmpeg process.
+const maxRebuilds = 4
+
+// rebuildLimit is how many missing pictures are made again at once on a
+// machine whose fair share is threads. A page asks for every picture it shows
+// in one go. Without a limit, a page whose thumbnails are gone decodes a
+// screenful of originals together, and the whole PC stalls. A request waiting
+// for its turn ends with its context, so pictures scrolled past are not made.
+func rebuildLimit(threads int) int { return max(1, min(maxRebuilds, threads/2)) }
+
+// decode runs fn, which decodes an original, in one of the decoding slots. It
+// gives up waiting for a slot when ctx ends. The asset's rebuild lock is taken
+// first, so callers waiting on one asset hold a single slot between them.
+func (c *Cache) decode(ctx context.Context, fn func() error) error {
+	select {
+	case c.decoding <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-c.decoding }()
+	if err := ctx.Err(); err != nil {
+		return err // the slot came as the request went away
+	}
+	return fn()
 }
 
 // stripes are locks shared by asset id, each a one-slot channel so taking
@@ -169,12 +198,14 @@ func (c *Cache) EnsureFrame(ctx context.Context, id, at int64, path string) (str
 	if ok, err := present(dst); ok || err != nil {
 		return dst, err
 	}
-	im, err := c.Decoder.FrameAt(ctx, path, at, core.ThumbLarge)
-	if err != nil {
-		return "", err
-	}
-	jpeg, err := vips.JPEG(im.Pix, im.W, im.H, jpegQuality)
-	if err != nil {
+	var jpeg []byte
+	if err := c.decode(ctx, func() error {
+		im, err := c.Decoder.FrameAt(ctx, path, at, core.ThumbLarge)
+		if err == nil {
+			jpeg, err = vips.JPEG(im.Pix, im.W, im.H, jpegQuality)
+		}
+		return err
+	}); err != nil {
 		return "", err
 	}
 	return dst, c.lockedWrite(id, func() error { return c.writeAtomic(dst, jpeg) })
@@ -307,8 +338,11 @@ func (c *Cache) ensure(ctx context.Context, id int64, path string, orig Original
 	if ok, err := present(path); ok || err != nil {
 		return err // rebuilt by another caller while we waited
 	}
-	t, err := c.Decoder.Thumbnail(ctx, orig.Path, orig.Kind, orig.Orientation)
-	if err != nil {
+	var t Thumbs
+	if err := c.decode(ctx, func() (err error) {
+		t, err = c.Decoder.Thumbnail(ctx, orig.Path, orig.Kind, orig.Orientation)
+		return err
+	}); err != nil {
 		return err
 	}
 	if err := c.Write(id, t); err != nil {

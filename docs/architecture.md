@@ -88,6 +88,12 @@ the file when their own metadata is needed.
 
 **Damaged cache files.** A thumbnail or viewing copy that a power cut left empty or zeroed counts as missing and is made again from the original.
 
+**Missing thumbnails.** A thumbnail the cache does not hold is made when a page
+asks for it. Full-size originals are decoded a few at a time (`rebuildLimit` in
+`internal/media/cache.go`: half the CPU budget, at most four), so a page of
+missing covers cannot take every core and gigabytes of memory. A request the
+page abandons gives up its place in the queue.
+
 **Viewing copies.** A cache hit validates the JPEG header and opens the same
 file for serving or export. Hits do not take the render worker's turn. A
 miss rechecks the current source and cached copy after admission. The

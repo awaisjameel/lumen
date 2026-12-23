@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"lumen/internal/core"
 )
@@ -165,5 +166,96 @@ func TestFrameSweepStopsWhenCancelled(t *testing.T) {
 	}
 	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("old frames still there: %v", err)
+	}
+}
+
+// gatedDecoder holds every decode until it is let go, counting them.
+type gatedDecoder struct {
+	Decoder
+	mu            sync.Mutex
+	started, peak int
+	running       int
+	finish        chan struct{}
+}
+
+func (d *gatedDecoder) work(ctx context.Context) error {
+	d.mu.Lock()
+	d.started++
+	d.running++
+	d.peak = max(d.peak, d.running)
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.running--
+		d.mu.Unlock()
+	}()
+	select {
+	case <-d.finish:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *gatedDecoder) Thumbnail(ctx context.Context, _ string, _ core.Kind, _ int) (Thumbs, error) {
+	return Thumbs{Small: []byte("small"), Large: []byte("large")}, d.work(ctx)
+}
+
+func (d *gatedDecoder) counts() (started, peak int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.started, d.peak
+}
+
+// A page whose thumbnails are gone asks for all of them at once. Only a few
+// originals may be decoded together, and a picture whose request went away
+// while it waited is not decoded at all.
+func TestRebuildsAreBounded(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		d := &gatedDecoder{finish: make(chan struct{})}
+		c := NewCache(dir, d)
+		limit := cap(c.decoding)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		orig := Original{Path: "photo.jpg", Kind: core.KindPhoto}
+		var kept, dropped sync.WaitGroup
+		for id := range int64(limit) {
+			kept.Go(func() {
+				if err := c.Ensure(t.Context(), id+1, core.ThumbSmall, orig); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		synctest.Wait()
+		for id := range int64(20) {
+			dropped.Go(func() {
+				if err := c.Ensure(ctx, id+30, core.ThumbSmall, orig); !errors.Is(err, context.Canceled) {
+					t.Errorf("abandoned rebuild: %v, want context.Canceled", err)
+				}
+			})
+		}
+		synctest.Wait()
+		if started, _ := d.counts(); started != limit {
+			t.Errorf("%d originals decoding at once, want %d", started, limit)
+		}
+		cancel()
+		dropped.Wait()
+		close(d.finish)
+		kept.Wait()
+		if err := c.Ensure(t.Context(), 60, core.ThumbSmall, orig); err != nil {
+			t.Errorf("rebuild after the page was left: %v", err)
+		}
+		if started, peak := d.counts(); started != limit+1 || peak != limit {
+			t.Errorf("%d decodes, %d at once; want %d and %d", started, peak, limit+1, limit)
+		}
+	})
+}
+
+func TestRebuildLimitLeavesTheMachineRoom(t *testing.T) {
+	for threads, want := range map[int]int{1: 1, 2: 1, 4: 2, 8: 4, 32: 4} {
+		if got := rebuildLimit(threads); got != want {
+			t.Errorf("rebuildLimit(%d) = %d, want %d", threads, got, want)
+		}
 	}
 }
