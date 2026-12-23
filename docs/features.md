@@ -43,7 +43,7 @@ sequential chain for every photo.
 - Long screenshots, panoramas and the largest tiles use the larger thumbnail, so they stay sharp.
 - Zoom levels, keyboard navigation, and hover previews for videos (a 4×4 grid of frames).
 - Sidebar: **Library** and **Favourites**; the collections **People, Things, Places, Events, Albums**; the tools **Duplicates, Compression, Trash**; and **Settings**. The Library's All / Photos / Videos filter takes the place of a separate Videos page.
-- **Multi-selection** works across the whole grid, with a selection bar of batch actions.
+- **Multi-selection** works across the whole grid, with a selection bar of batch actions. `Delete` moves the selection to Trash and `Escape` clears it.
 - A **details panel** (`I`) shows the date, camera, size, location, people, Things and albums for the selected item.
 
 ## 4. Viewer
@@ -131,7 +131,7 @@ sequential chain for every photo.
 
 ## 11. Trash and Duplicates
 
-- **Trash:** "Move to Trash" needs no confirmation and offers Undo. From Trash you can restore items, or send them to the **Windows Recycle Bin** after confirming. Nothing is emptied automatically, and nothing is ever permanently deleted.
+- **Trash:** "Move to Trash" (`Delete`, in the grid or the viewer) needs no confirmation and offers Undo. From Trash you can restore items, or send them to the **Windows Recycle Bin** after confirming. Nothing is emptied automatically, and nothing is ever permanently deleted.
 - **Duplicates** lists exact copies and visually similar photos, with the best copy pre-selected: highest resolution, then the original camera file and format, file size, metadata and age. Nothing happens until you confirm.
 
 ## 12. File tools

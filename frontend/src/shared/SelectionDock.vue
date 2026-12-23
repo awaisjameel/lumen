@@ -7,15 +7,19 @@ import CommandButton from './CommandButton.vue'
 // flow under the content, so it never covers what it acts on. Its actions
 // are commands (shared/commands.ts), so the dock, menus, the palette and
 // shortcuts share one name, icon and rule. On a narrow page the labels
-// give way to icons, whose names stay as tooltips.
+// give way to icons, whose names stay as tooltips. While it is up, the
+// selection's keys work wherever the focus is on the page: Escape clears it,
+// and Delete moves it to the Trash.
 import UDropdownMenu from './navigation/NavDropdownMenu.vue'
 import UTooltip from '@nuxt/ui/components/Tooltip.vue'
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { icons } from '../design/icons'
-import { capsOf, commandById, isEnabled, menuItems } from './commands'
+import { capsOf, commandById, dispatchKey, isEnabled, menuItems } from './commands'
 import type { CommandReference, ExecutableCommand } from './commands'
 import { t } from './i18n'
 import IconButton from './IconButton.vue'
+import { isTyping } from './keys'
+import { shortcutsSuspended } from './overlay'
 
 const props = defineProps<{
   /** How many are selected; the dock shows while this is above 0. */
@@ -37,6 +41,15 @@ const actions = computed(() =>
   }),
 )
 const tip = (c: ExecutableCommand) => (isEnabled(c) ? c.title() : (c.reason() ?? c.title()))
+
+function onKey(e: KeyboardEvent) {
+  if (!props.count || e.defaultPrevented || isTyping(e) || shortcutsSuspended()) return
+  if (dispatchKey(e, 'selection') || e.key !== 'Escape') return
+  e.preventDefault()
+  emit('clear')
+}
+onMounted(() => window.addEventListener('keydown', onKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>

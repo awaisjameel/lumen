@@ -247,7 +247,7 @@ best-copy suggestion favours resolution and other quality signals; inspect it
 yourself. Similar images can be different moments. Confirm the removal only
 after choosing which copies to keep.
 
-**Move to Trash** hides a library item and offers Undo; it does not immediately
+**Move to Trash** (`Delete`, with items selected) hides a library item and offers Undo; it does not immediately
 remove the source from disk. In **Trash**, restore it or choose **Delete from
 disk** and confirm to send it to the **Windows Recycle Bin**. Nothing is emptied
 automatically or permanently deleted by Lumen. Do not empty Windows' Recycle

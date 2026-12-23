@@ -4,7 +4,7 @@ import { runCommand } from '../shared/commands'
 import { destination } from '../shared/navigation/contract'
 import UButton from '../shared/navigation/NavButton.vue'
 import UPopover from '@nuxt/ui/components/Popover.vue'
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useDestination, useNavigation } from '../shared/navigation/router'
 import { BlockKind, engine, ErrorCode, errorCode } from '../bridge'
 import type { Face, Person } from '../bridge'
@@ -20,7 +20,6 @@ import { t } from '../shared/i18n'
 import { useLiveReload } from '../shared/liveReload'
 import MediaTile from '../shared/MediaTile.vue'
 import { notify } from '../shared/notify'
-import { shortcutsSuspended } from '../shared/overlay'
 import Page from '../shared/Page.vue'
 import PageHeader from '../shared/PageHeader.vue'
 import SelectionDock from '../shared/SelectionDock.vue'
@@ -168,11 +167,6 @@ function clear() {
 function selectAll() {
   if (!busy.value) selected.value = count.value === total.value ? new Set() : new Set(faceIds.value)
 }
-function escape(e: KeyboardEvent) {
-  if (e.key === 'Escape' && !shortcutsSuspended() && !picker.value) clear()
-}
-onMounted(() => window.addEventListener('keydown', escape))
-onBeforeUnmount(() => window.removeEventListener('keydown', escape))
 
 /** Corrections are atomic in the engine; a failed edit keeps the selection. */
 async function act(fn: (ids: number[], before: Person) => Promise<void>) {
@@ -496,11 +490,6 @@ useCommands([
 }
 .face-cell :deep(.shade) {
   pointer-events: none;
-}
-.face-cell :deep(.selected) .face-tile {
-  transform: scale(0.86);
-  border-radius: var(--lumen-r-sm);
-  overflow: hidden;
 }
 .placed {
   position: absolute;

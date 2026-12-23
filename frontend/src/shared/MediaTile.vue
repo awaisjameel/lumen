@@ -42,18 +42,20 @@ const emit = defineEmits<{ check: [event: MouseEvent] }>()
 
 <template>
   <div class="media-tile" :class="{ selected, selecting, contain: fit === 'contain', cover: fit === 'cover' }">
-    <slot name="media">
-      <img
-        v-if="id && thumb"
-        :key="`${id}:${thumb}`"
-        :src="thumbUrl(id, thumb, size)"
-        loading="lazy"
-        decoding="async"
-        draggable="false"
-        alt=""
-      />
-      <span v-else class="placeholder" :class="{ waiting: !id }" />
-    </slot>
+    <div class="media">
+      <slot name="media">
+        <img
+          v-if="id && thumb"
+          :key="`${id}:${thumb}`"
+          :src="thumbUrl(id, thumb, size)"
+          loading="lazy"
+          decoding="async"
+          draggable="false"
+          alt=""
+        />
+        <span v-else class="placeholder" :class="{ waiting: !id }" />
+      </slot>
+    </div>
     <span class="shade" aria-hidden="true" />
     <span v-if="checkable && id" class="check" aria-hidden="true" data-tile-check @click.stop="emit('check', $event)">
       <Icon name="check" :size="14" />
@@ -81,17 +83,22 @@ const emit = defineEmits<{ check: [event: MouseEvent] }>()
   background: var(--lumen-placeholder);
   transition: background-color var(--lumen-d-fast) var(--lumen-ease-out);
 }
+/* What the tile shows, however it is drawn (#media): the hover and selected
+   looks move this one element, so nothing drawn inside needs rules of its own. */
+.media {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--lumen-r-sm);
+  transition: transform var(--lumen-d-base) var(--lumen-ease-out);
+}
 img,
 .placeholder {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-img {
-  transition:
-    transform var(--lumen-d-slow) var(--lumen-ease-out),
-    border-radius var(--lumen-d-base) var(--lumen-ease-out);
 }
 .contain img {
   object-fit: contain;
@@ -135,7 +142,7 @@ img {
 .selecting .shade {
   opacity: 1;
 }
-.media-tile:hover img {
+.media-tile:hover .media {
   transform: scale(1.03);
 }
 
@@ -144,10 +151,9 @@ img {
 .selected {
   background: var(--lumen-primary-soft-2);
 }
-.selected img,
-.selected:hover img {
+.selected .media,
+.selected:hover .media {
   transform: scale(0.86);
-  border-radius: var(--lumen-r-sm);
 }
 .selected .shade {
   opacity: 0;
@@ -214,7 +220,8 @@ img {
   opacity: 1;
   transform: none;
 }
-/* A quick action is a small glass button over the photo. */
+/* A quick action is a small dark button over the photo. Its glass is plain:
+   blurring what is behind one in every tile makes scrolling costly. */
 .actions :deep(button) {
   display: grid;
   place-items: center;
@@ -222,14 +229,13 @@ img {
   height: 28px;
   border: 0;
   border-radius: var(--lumen-r-sm);
-  background: rgb(10 12 18 / 0.45);
+  background: rgb(10 12 18 / 0.55);
   color: #fff;
-  backdrop-filter: blur(8px);
   cursor: pointer;
   transition: background-color var(--lumen-d-fast) var(--lumen-ease-out);
 }
 .actions :deep(button:hover) {
-  background: rgb(10 12 18 / 0.7);
+  background: rgb(10 12 18 / 0.75);
 }
 /* Touch has no hover: the check and actions are always there. */
 @media (pointer: coarse) {
@@ -264,8 +270,7 @@ img {
   height: 1.25rem;
   padding: 0 0.375rem;
   border-radius: var(--lumen-r-xs);
-  background: rgb(0 0 0 / 0.5);
-  backdrop-filter: blur(6px);
+  background: rgb(0 0 0 / 0.6);
   font-size: 0.6875rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

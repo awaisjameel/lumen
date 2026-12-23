@@ -15,7 +15,7 @@ total. Twenty-four item action families cover albums, Things, People, places,
 events, blocks, organise runs and duplicate review. Duplicate review includes
 the duplicate kind and first asset ID. Navigation command identities come from
 the navigation entries; notification IDs and widget row IDs are not commands.
-There are 31 curated shortcut entries and 173 production consumer references.
+There are 32 curated shortcut entries and 173 production consumer references.
 The source inventory uses TypeScript/Vue ASTs, rather than matching ID-looking
 strings indiscriminately.
 
@@ -75,7 +75,11 @@ Reset all remains the explicit way to clear the entire map.
 Shortcut defaults, alternate keys, zones and curated help labels derive from
 the catalogue. Reassignment removes alternate keys as before. Conflicts include
 known imported overrides outside the editor and use the same chord semantics
-as dispatch, including symbol Shift handling. No source-format-dependent
+as dispatch, including symbol Shift handling. The `selection` zone holds the keys
+that act on selected items wherever the focus is on their page; `SelectionDock`
+dispatches it. A command with `sharesKeysOf` runs by another command's key where
+that one is absent (deleting in Trash and in Blocked), follows its reassignment
+and has no entry of its own in the editor. No source-format-dependent
 shortcut consistency parser remains in the delivered contract.
 
 ## Required verification

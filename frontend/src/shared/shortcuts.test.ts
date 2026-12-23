@@ -35,7 +35,7 @@ function press(init: KeyboardEventInit): KeyboardEvent {
 }
 
 it('derives every curated shortcut from executable metadata', () => {
-  expect(shortcutCatalogue).toHaveLength(31)
+  expect(shortcutCatalogue).toHaveLength(32)
   for (const e of shortcutCatalogue) {
     const command = staticCommand(e.id)
     expect({
@@ -109,6 +109,8 @@ it('finds a conflict only between actions that hear the same key presses', () =>
   expect(zonesOverlap('grid', 'viewer')).toBe(false)
   expect(zonesOverlap('grid', undefined)).toBe(true)
   expect(zonesOverlap(undefined, undefined)).toBe(true)
+  expect(zonesOverlap('selection', 'grid')).toBe(true)
+  expect(zonesOverlap('selection', 'viewer')).toBe(false)
 
   // The grid and the viewer share F today, and may: one is behind the other.
   expect(shortcutConflict(entry('viewer.rotate'), 'F')?.id).toBe('viewer.favourite')
@@ -117,6 +119,11 @@ it('finds a conflict only between actions that hear the same key presses', () =>
   expect(shortcutConflict(entry('viewer.rotate'), 'Ctrl+K')?.id).toBe('app.commandPalette')
   expect(shortcutConflict(entry('viewer.rotate'), '/')?.id).toBe('search.focus')
   expect(shortcutConflict(entry('view.largerTiles'), 'I')?.id).toBe('view.details')
+
+  // Delete trashes a selection and the photo in the viewer; the pages where it
+  // means something else share it rather than stand in the way.
+  expect(shortcutConflict(entry('library.files'), 'Delete')?.id).toBe('library.trashSelection')
+  expect(shortcutConflict(entry('viewer.rotate'), 'Delete')?.id).toBe('viewer.trash')
 
   // Keys an action gave up are free; keys it was given are taken.
   setShortcutOverrides({ 'viewer.favourite': 'L', 'viewer.details': '' })

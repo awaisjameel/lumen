@@ -81,13 +81,19 @@ export function setShortcutOverrides(shortcuts: Readonly<Record<string, string>>
     ),
   )
 }
+/** The command whose shortcut this one answers to: its own, unless it shares another's. */
+function shortcutOwner({ id }: CommandReference) {
+  const resolved = resolveCommand(id)
+  const { sharesKeysOf } = resolved.metadata
+  return sharesKeysOf ? resolveCommand(sharesKeysOf) : resolved
+}
 export function keysOf(command: CommandReference): string | undefined {
-  const resolved = resolveCommand(command.id)
+  const resolved = shortcutOwner(command)
   const own = overrides.value.get(resolved.key)
   return own === undefined ? resolved.metadata.shortcut?.keys : own || undefined
 }
 export function altKeysOf(command: CommandReference): readonly string[] {
-  const resolved = resolveCommand(command.id)
+  const resolved = shortcutOwner(command)
   return overrides.value.has(resolved.key) ? [] : (resolved.metadata.shortcut?.altKeys ?? [])
 }
 export const commands = computed(() => [...registered.values()].map((entry) => entry.view))
@@ -255,7 +261,10 @@ export async function runCommand(id: CommandId): Promise<boolean> {
 const shortcutCommands = computed(() =>
   [...registered.values()].filter(
     (entry) =>
-      typeof entry.id === 'string' && (entry.metadata.shortcut !== undefined || overrides.value.has(entry.key)),
+      typeof entry.id === 'string' &&
+      (entry.metadata.shortcut !== undefined ||
+        entry.metadata.sharesKeysOf !== undefined ||
+        overrides.value.has(entry.key)),
   ),
 )
 
@@ -360,12 +369,13 @@ export function sameKeys(a: string, b: string): boolean {
 
 /**
  * Whether two zones hear the same key presses: the same zone, or either is
- * the whole page. The grid and the viewer never do (one is behind the other).
+ * the whole page. The viewer covers the grid and its selection, so it never
+ * shares a key press with those two.
  */
 export function zonesOverlap(a: CommandZone | undefined, b: CommandZone | undefined): boolean {
   const x = a ?? 'global'
   const y = b ?? 'global'
-  return x === y || x === 'global' || y === 'global'
+  return x === y || x === 'global' || y === 'global' || (x !== 'viewer' && y !== 'viewer')
 }
 
 /**

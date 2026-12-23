@@ -40,8 +40,13 @@ const groups = computed(() => {
       caps: ['Ctrl', t('shortcuts.click')],
       reason: t('shortcuts.fixedPointer'),
     },
-    { id: 'clear', title: t('shortcuts.gridClear'), caps: ['Escape'], reason: t('shortcuts.escape') },
   ]
+  const clear: Row = {
+    id: 'clear',
+    title: t('shortcuts.gridClear'),
+    caps: ['Escape'],
+    reason: t('shortcuts.escape'),
+  }
   const catalogue = shortcutZones.map((zone) => ({
     id: zone,
     label: t(`shortcuts.zone.${zone}`),
@@ -66,6 +71,7 @@ const groups = computed(() => {
           ]
         }),
       ...(zone === 'grid' ? fixed : []),
+      ...(zone === 'selection' ? [clear] : []),
     ],
   }))
   // These keys are handled by VideoPlayer while the player itself has focus.

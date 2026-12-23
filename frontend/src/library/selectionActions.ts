@@ -47,7 +47,9 @@ export function useSelectionActions(lib: ReturnType<typeof useLibrary>) {
   const isStopped = () => stopped.value || !lifetime.active
   async function apply(action: BatchAction, album = 0, retryIDs?: number[]) {
     if (busy.value) return
-    const ids = retryIDs ?? [...lib.selectedIDs]
+    // Nothing selected leaves the one item the grid has focused, as shown.
+    const focused = lib.selected ? [lib.selected.id] : []
+    const ids = retryIDs ?? (lib.selectedIDs.size ? [...lib.selectedIDs] : focused)
     if (!ids.length) return
     const snapshot = retryIDs ? null : lib.selectionSnapshot
     const previousSelection = new Set(lib.selectedIDs)
