@@ -9,12 +9,16 @@ import { usePreferences } from '../shared/preferences'
 import {
   Accent,
   Density,
+  FACE_MATCH_DEFAULT,
+  FaceClarity,
   FocusRing,
   Family,
   Motion,
   PrefCategory,
   RENDER_SIDE_STANDARD,
+  SearchBreadth,
   StartView,
+  TAG_CONFIDENCE_DEFAULT,
   Theme,
   ThumbFit,
   ViewerBackground,
@@ -52,6 +56,10 @@ vi.mock('../bridge', async (importOriginal) => ({
     setThumbCacheMB: vi.fn<(mb: number) => Promise<void>>(),
     setPersonMinPhotos: vi.fn<(n: number) => Promise<void>>(),
     setCPUThreads: vi.fn<(n: number) => Promise<void>>(),
+    setFaceMatch: vi.fn<typeof Bridge.engine.setFaceMatch>(),
+    setFaceClarity: vi.fn<typeof Bridge.engine.setFaceClarity>(),
+    setSearchBreadth: vi.fn<typeof Bridge.engine.setSearchBreadth>(),
+    setUseGPU: vi.fn<typeof Bridge.engine.setUseGPU>(),
     setFormatExcluded: vi.fn<typeof Bridge.engine.setFormatExcluded>(),
     exportXMPNow: vi.fn<() => Promise<Bridge.XMPExport>>(),
     setPreferences: vi.fn<(prefs: Bridge.Preferences) => Promise<Bridge.Preferences>>(),
@@ -87,6 +95,10 @@ beforeEach(() => {
   vi.mocked(engine.setThumbCacheMB).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.setPersonMinPhotos).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.setCPUThreads).mockReset().mockResolvedValue(undefined)
+  vi.mocked(engine.setFaceMatch).mockReset().mockResolvedValue(undefined)
+  vi.mocked(engine.setFaceClarity).mockReset().mockResolvedValue(undefined)
+  vi.mocked(engine.setSearchBreadth).mockReset().mockResolvedValue(undefined)
+  vi.mocked(engine.setUseGPU).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.setFormatExcluded).mockReset().mockResolvedValue(undefined)
   vi.mocked(engine.exportXMPNow).mockReset().mockResolvedValue({ written: 0, unchanged: 0, skipped: 0 })
   vi.mocked(engine.thumbCacheBytes).mockReset().mockResolvedValue(0)
@@ -568,6 +580,18 @@ it('shows the indexing threads out of the machine’s, following the slider, and
   wrapper.unmount()
 })
 
+it('saves where an arrow key moved a slider to, not where it was', async () => {
+  threadsLibrary()
+  const wrapper = mountSettings()
+  await nextTick()
+  await wrapper.get('#cpu-threads [role="slider"]').trigger('keydown', { key: 'ArrowRight' })
+  await wrapper.get('#face-match [role="slider"]').trigger('keydown', { key: 'ArrowRight' })
+  await flushPromises()
+  expect(engine.setCPUThreads).toHaveBeenCalledExactlyOnceWith(11)
+  expect(engine.setFaceMatch).toHaveBeenCalledExactlyOnceWith(66)
+  wrapper.unmount()
+})
+
 it('puts the indexing threads back and says why when the engine refuses them', async () => {
   const lib = threadsLibrary()
   vi.mocked(engine.setCPUThreads).mockRejectedValueOnce(new Error('settings are locked'))
@@ -579,6 +603,95 @@ it('puts the indexing threads back and says why when the engine refuses them', a
   expect(wrapper.text()).toContain(t('settings.threads', { n: 10, max: 20 }))
   expect(wrapper.text()).toContain('settings are locked')
   wrapper.unmount()
+})
+
+// The row of a setting, found by its label.
+function settingRow(wrapper: ReturnType<typeof mountInApp>, label: string) {
+  return wrapper.get(`[data-pref="${label}"]`)
+}
+
+it('starts face matching and tag confidence at 65, showing the number, and saves matching once let go', async () => {
+  setActivePinia(createPinia())
+  const wrapper = mountSettings()
+  try {
+    await nextTick() // the handles say where they stand once mounted
+    const matching = settingRow(wrapper, t('settings.faceMatch'))
+    const confidence = settingRow(wrapper, t('settings.confidence'))
+    for (const row of [matching, confidence]) {
+      expect(row.get('[role="slider"]').attributes('aria-valuenow')).toBe('65')
+      expect(row.get('.slider-value').text()).toBe('65')
+      expect(row.find('.modified-dot').exists()).toBe(false)
+    }
+    await sliderInput(wrapper, 'face-match', 80)
+    expect(matching.get('.slider-value').text()).toBe('80')
+    expect(engine.setFaceMatch).not.toHaveBeenCalled()
+    await sliderCommit(wrapper, 'face-match')
+    await flushPromises()
+    expect(engine.setFaceMatch).toHaveBeenCalledExactlyOnceWith(80)
+    expect(matching.find('.modified-dot').exists()).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('counts tag confidence as unchanged once it is back at the default’s step', async () => {
+  setActivePinia(createPinia())
+  vi.spyOn(useLibrary(), 'refresh').mockResolvedValue()
+  const wrapper = mountSettings()
+  await sliderInput(wrapper, 'confidence', 90)
+  expect(settingRow(wrapper, t('settings.confidence')).find('.modified-dot').exists()).toBe(true)
+  await sliderInput(wrapper, 'confidence', 65)
+  expect(settingRow(wrapper, t('settings.confidence')).find('.modified-dot').exists()).toBe(false)
+  wrapper.unmount()
+  await flushPromises()
+  expect(engine.setTagConfidence).toHaveBeenLastCalledWith(TAG_CONFIDENCE_DEFAULT)
+})
+
+it('saves how clear a face must be, how far a search goes and where the AI runs', async () => {
+  setActivePinia(createPinia())
+  const wrapper = mountSettings()
+  try {
+    const choose = async (label: string, index: number) => {
+      const choice = settingRow(wrapper, label).findAll('[role="radio"]').at(index)
+      if (!choice) throw new Error(`missing choice ${index} of ${label}`)
+      await choice.trigger('click')
+    }
+    await choose(t('settings.faceClarity'), 2)
+    await choose(t('settings.searchBreadth'), 0)
+    await toggle(wrapper, t('settings.useGPU'))?.trigger('click')
+    await flushPromises()
+    expect(engine.setFaceClarity).toHaveBeenCalledExactlyOnceWith(FaceClarity.FaceClarityStrict)
+    expect(engine.setSearchBreadth).toHaveBeenCalledExactlyOnceWith(SearchBreadth.SearchClosest)
+    expect(engine.setUseGPU).toHaveBeenCalledExactlyOnceWith(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('puts the AI settings back to their defaults with their section', async () => {
+  setActivePinia(createPinia())
+  const lib = useLibrary()
+  vi.spyOn(lib, 'refresh').mockResolvedValue()
+  lib.settings.faceMatch = 20
+  lib.settings.faceClarity = FaceClarity.FaceClarityRelaxed
+  lib.settings.searchBreadth = SearchBreadth.SearchBroad
+  lib.settings.useGPU = false
+  const wrapper = mountSettings()
+  try {
+    await wrapper.get('[data-category="search"] [data-reset-section]').trigger('click')
+    await flushPromises()
+    question.value?.answer(true)
+    await flushPromises()
+    expect(lib.settings).toMatchObject({
+      faceMatch: FACE_MATCH_DEFAULT,
+      faceClarity: FaceClarity.FaceClarityBalanced,
+      searchBreadth: SearchBreadth.SearchBalanced,
+      useGPU: true,
+      tagConfidence: TAG_CONFIDENCE_DEFAULT,
+    })
+  } finally {
+    wrapper.unmount()
+  }
 })
 
 it('reads the cache size again while the page is open, and stops after it closes', async () => {

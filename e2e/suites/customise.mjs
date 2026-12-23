@@ -249,6 +249,45 @@ await guard('library', async () => {
   check('the thumbnail choices go back as they were set', back.thumbFit === 'cover' && !back.hideFavouriteBadge)
 })
 
+await guard('AI settings', async () => {
+  const position = (id) => page.$eval(`#${id} [role="slider"]`, (el) => el.getAttribute('aria-valuenow'))
+  const press = async (id, key) => {
+    await page.focus(`#${id} [role="slider"]`)
+    await page.keyboard.press(key)
+    await sleep(500)
+  }
+  await settings('search')
+  const first = [await position('face-match'), await position('confidence')]
+  check('face matching and tag confidence start at 65', first.every((at) => at === '65'), first.join(','))
+  await press('face-match', 'ArrowRight')
+  await press('confidence', 'ArrowRight')
+  await choose('[data-choice="face-clarity"]', 2)
+  await choose('[data-choice="search-breadth"]', 0)
+  await click(`[data-pref="Use the graphics card"] [role="switch"]`)
+  const set = await lib(page, 'Settings')
+  check(
+    'each AI setting is saved in the library as it is changed',
+    set.faceMatch === 66 &&
+      set.tagConfidence > 0.052 &&
+      set.faceClarity === 'strict' &&
+      set.searchBreadth === 'closest' &&
+      set.useGPU === false,
+    set,
+  )
+  await page.screenshot({ path: join(s.out, 'ai-settings.png') })
+  await lib(page, 'ResetPreferences', ['search'])
+  const back = await lib(page, 'Settings')
+  check(
+    'resetting AI and search puts each of them back',
+    back.faceMatch === 65 &&
+      back.tagConfidence === 0.052 &&
+      back.faceClarity === 'balanced' &&
+      back.searchBreadth === 'balanced' &&
+      back.useGPU === true,
+    back,
+  )
+})
+
 await guard('start view', async () => {
   const p = await prefs()
   await lib(page, 'SetPreferences', { ...p, startView: 'albums' })

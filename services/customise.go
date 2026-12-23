@@ -86,18 +86,31 @@ func (s *LibraryService) ResetPreferences(ctx context.Context, categories []core
 		}
 	}
 	if slices.Contains(categories, core.PrefSearch) {
-		if err := s.SetAIOnBattery(ctx, core.DefaultOn(core.SettingAIOnBattery)); err != nil {
-			return err
-		}
-		if err := s.SetTagConfidence(ctx, core.TagConfidenceDefault); err != nil {
-			return err
-		}
-		if err := s.SetPersonMinPhotos(ctx, core.PersonMinPhotosDefault); err != nil {
+		if err := s.resetAI(ctx); err != nil {
 			return err
 		}
 	}
 	if slices.Contains(categories, core.PrefFiles) {
 		return s.SetEventGapHours(ctx, core.EventGapDefault)
+	}
+	return nil
+}
+
+// resetAI puts back how sure, how strict and how thorough the AI is, and
+// where and when it runs.
+func (s *LibraryService) resetAI(ctx context.Context) error {
+	for _, set := range []func() error{
+		func() error { return s.SetAIOnBattery(ctx, core.DefaultOn(core.SettingAIOnBattery)) },
+		func() error { return s.SetUseGPU(ctx, core.DefaultOn(core.SettingUseGPU)) },
+		func() error { return s.SetTagConfidence(ctx, core.TagConfidenceDefault) },
+		func() error { return s.SetSearchBreadth(ctx, core.SearchBalanced) },
+		func() error { return s.SetFaceMatch(ctx, core.FaceMatchDefault) },
+		func() error { return s.SetFaceClarity(ctx, core.FaceClarityBalanced) },
+		func() error { return s.SetPersonMinPhotos(ctx, core.PersonMinPhotosDefault) },
+	} {
+		if err := set(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

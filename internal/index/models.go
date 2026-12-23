@@ -23,10 +23,11 @@ type model[T any] struct {
 
 	once   sync.Once
 	use    chan struct{} // one batch or release at a time; made by once
-	mu     sync.Mutex    // guards v, loaded and used
+	mu     sync.Mutex    // guards v, loaded, used and stale
 	v      T
 	loaded bool
 	used   time.Time
+	stale  bool // what open depends on changed: load it afresh for the next batch
 }
 
 func (m *model[T]) lock(ctx context.Context) error {
@@ -79,9 +80,13 @@ func (m *model[T]) get() (T, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.used = time.Now()
+	if m.loaded && m.stale {
+		m.unload()
+	}
 	if m.loaded {
 		return m.v, nil
 	}
+	m.stale = false
 	t := time.Now()
 	v, err := m.open()
 	m.report(v, err == nil, err)
@@ -114,12 +119,24 @@ func (m *model[T]) release() {
 	m.releaseLocked()
 }
 
+// expire makes the next batch load the model afresh, without waiting for one
+// in flight.
+func (m *model[T]) expire() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stale = true
+}
+
 func (m *model[T]) releaseLocked() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.loaded {
-		return
+	if m.loaded {
+		m.unload()
 	}
+}
+
+// unload frees the loaded model. Call with mu held, and no batch running.
+func (m *model[T]) unload() {
 	m.close(m.v)
 	var zero T
 	m.v, m.loaded = zero, false

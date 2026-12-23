@@ -128,6 +128,29 @@ try {
   await minimum(3)
   s.check('lowering the minimum brings them back', (await listed()).join() === everyone.join(), await listed())
 
+  // A stricter match groups the AI's own people afresh, under new identities,
+  // and leaves those the user named or corrected as they are.
+  await go(page, '/settings?section=search')
+  await page.waitForSelector('#face-match [role="slider"]', { visible: true })
+  s.check('face matching starts at 65', (await page.$eval('#face-match [role="slider"]', (el) => el.getAttribute('aria-valuenow'))) === '65')
+  await page.focus('#face-match [role="slider"]')
+  await page.keyboard.press('End')
+  await until(async () => (await lib(page, 'Settings')).faceMatch === 100, 'the face matching was not saved')
+  const mine = new Set(theirs)
+  const others = everyone.filter((person) => !mine.has(person))
+  await until(async () => {
+    const now = await listed()
+    return now.length === everyone.length && !now.some((person) => others.includes(person))
+  }, 'the other people were not grouped afresh')
+  const regrouped = await listed()
+  s.check('a stricter match keeps the people the user named or corrected', theirs.every((person) => regrouped.includes(person)), regrouped)
+  const mixed = []
+  for (const person of regrouped) {
+    const { faces } = await people(page, 'PersonFaceReview', person)
+    if (person !== stranger.id && new Set(faces.map((face) => subjectOf.get(face.assetId))).size !== 1) mixed.push(person)
+  }
+  s.check('everyone grouped afresh is one participant', mixed.length === 0, mixed)
+
   // Naming the face puts it back with its person, on the user's word.
   await people(page, 'NameFaces', [wrong], label)
   await s.settleErrors()

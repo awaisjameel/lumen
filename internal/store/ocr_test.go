@@ -422,6 +422,7 @@ func TestOCRVersionUpdatesKeepTheExistingSearchIndex(t *testing.T) {
 	check(t, err)
 	check(t, errOf(st.w.ExecContext(ctx, `DROP TRIGGER ocr_text_before_update;
 		DROP TRIGGER ocr_text_after_update;
+		DROP TABLE face_grouping;
 		PRAGMA user_version = 42;`+string(legacy))))
 	rs := []OCRResult{{AssetID: id, Text: "Café invoice"}}
 	check(t, st.SaveOCR(ctx, "ocr-1", rs))
@@ -873,7 +874,7 @@ func TestQueuedPhotosThatAreNoLongerScreenshotsAreDroppedWhenFetched(t *testing.
 	l.tag(t, kept, l.shots, 0.9)
 	l.tag(t, reEmbedded, l.shots, 0.9)
 	l.tag(t, rejected, l.docs, 0.9)
-	l.tag(t, raised, l.docs, 0.05)
+	l.tag(t, raised, l.docs, 0.1)
 	check(t, st.SetOCR(ctx, true))
 	if len(ocrJobIDs(t, st)) != 4 {
 		t.Fatalf("fixture: %v", ocrJobs(t, st))
@@ -881,7 +882,7 @@ func TestQueuedPhotosThatAreNoLongerScreenshotsAreDroppedWhenFetched(t *testing.
 	check(t, errOf(st.w.ExecContext(ctx, "DELETE FROM asset_tags WHERE asset_id = ?", reEmbedded)))
 	l.tag(t, reEmbedded, l.nature, 0.9)
 	check(t, errOf(st.w.ExecContext(ctx, "UPDATE asset_tags SET source = 'rejected' WHERE asset_id = ?", rejected)))
-	check(t, st.SetFloat(ctx, core.SettingTagConfidence, 0.2)) // above the raised photo's score of 0.05
+	check(t, st.SetFloat(ctx, core.SettingTagConfidence, 0.2)) // above the raised photo's score of 0.1
 	jobs, err := st.PendingJobs(ctx, core.StageOCR, nil, 10)
 	check(t, err)
 	got, err := st.KeepEligibleOCR(ctx, jobs)

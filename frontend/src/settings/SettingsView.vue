@@ -17,6 +17,7 @@ import ShortcutSettings from './ShortcutSettings.vue'
 import ExportPresets from './ExportPresets.vue'
 import CustomisationSettings from './CustomisationSettings.vue'
 import SectionHead from './SectionHead.vue'
+import RangeSlider from './RangeSlider.vue'
 import CompressionSettings from './CompressionSettings.vue'
 import {
   Accent,
@@ -36,6 +37,13 @@ import {
   EVENT_GAP_DEFAULT,
   EVENT_GAP_MAX,
   EVENT_GAP_MIN,
+  FACE_CLARITIES,
+  FACE_MATCH_DEFAULT,
+  FACE_MATCH_MAX,
+  FACE_MATCH_MIN,
+  FaceClarity,
+  SEARCH_BREADTHS,
+  SearchBreadth,
   TAG_CONFIDENCE_MAX,
   TAG_CONFIDENCE_DEFAULT,
   TAG_CONFIDENCE_MIN,
@@ -162,18 +170,22 @@ const setPersonMin = (e: Event) =>
     save: lib.savePersonMinPhotos,
   })
 
-// The indexing threads: the number follows the slider while it moves, and is
-// saved when it is let go.
-const threadsDraft = ref<number | null>(null)
-const threadsShown = computed(() => threadsDraft.value ?? lib.settings.cpuThreads)
-function onThreadsInput(value: number | number[] | undefined) {
-  if (typeof value === 'number') threadsDraft.value = value
+const setFaceMatch = (value: number) => save('faceMatch', () => lib.saveFaceMatch(value))
+const clarityItems = computed(() =>
+  FACE_CLARITIES.map((value) => ({ value, label: t(`settings.faceClarity.${value}`) })),
+)
+function setFaceClarity(value: unknown) {
+  for (const clarity of FACE_CLARITIES)
+    if (clarity === value) void save('faceClarity', () => lib.saveFaceClarity(clarity))
 }
-function setThreads() {
-  const value = threadsShown.value
-  threadsDraft.value = null
-  return save('cpuThreads', () => lib.saveCPUThreads(Math.round(value)))
+const breadthItems = computed(() =>
+  SEARCH_BREADTHS.map((value) => ({ value, label: t(`settings.searchBreadth.${value}`) })),
+)
+function setSearchBreadth(value: unknown) {
+  for (const breadth of SEARCH_BREADTHS)
+    if (breadth === value) void save('searchBreadth', () => lib.saveSearchBreadth(breadth))
 }
+const setThreads = (value: number) => save('cpuThreads', () => lib.saveCPUThreads(value))
 
 // The cap is shown in GB and kept in MB, which is what the engine holds it in.
 const MB_PER_GB = 1024
@@ -357,6 +369,10 @@ async function resetCategory(group: PrefCategory) {
         { key: 'tagConfidence', run: () => lib.saveTagConfidence(TAG_CONFIDENCE_DEFAULT) },
         { key: 'eventGapHours', run: () => lib.saveEventGap(EVENT_GAP_DEFAULT) },
         { key: 'personMinPhotos', run: () => lib.savePersonMinPhotos(PERSON_MIN_PHOTOS_DEFAULT) },
+        { key: 'faceMatch', run: () => lib.saveFaceMatch(FACE_MATCH_DEFAULT) },
+        { key: 'faceClarity', run: () => lib.saveFaceClarity(FaceClarity.FaceClarityBalanced) },
+        { key: 'searchBreadth', run: () => lib.saveSearchBreadth(SearchBreadth.SearchBalanced) },
+        { key: 'useGPU', run: () => lib.saveUseGPU(true) },
       ])
     case PrefCategory.PrefFiles:
       return resetInterface({ exportPresets: [], compression: { ...defaults.compression } })
@@ -440,9 +456,13 @@ const modifiedCategories = computed(() => {
   changed.set(
     'search',
     lib.settings.ocr ||
-      lib.settings.tagConfidence !== TAG_CONFIDENCE_DEFAULT ||
+      confidencePos.value !== CONFIDENCE_DEFAULT_POS ||
       lib.settings.eventGapHours !== EVENT_GAP_DEFAULT ||
-      lib.settings.personMinPhotos !== PERSON_MIN_PHOTOS_DEFAULT,
+      lib.settings.personMinPhotos !== PERSON_MIN_PHOTOS_DEFAULT ||
+      lib.settings.faceMatch !== FACE_MATCH_DEFAULT ||
+      lib.settings.faceClarity !== FaceClarity.FaceClarityBalanced ||
+      lib.settings.searchBreadth !== SearchBreadth.SearchBalanced ||
+      !lib.settings.useGPU,
   )
   changed.set(
     'indexing',
@@ -512,10 +532,12 @@ const aiStatus = computed(() => {
 
 // Tag confidence on a log scale: probabilities span two orders of magnitude.
 // The slider runs from more tags (left) to fewer, surer ones (right).
+const CONFIDENCE_STEPS = 100
 const span = Math.log(TAG_CONFIDENCE_MAX / TAG_CONFIDENCE_MIN)
-const confidencePos = computed(() =>
-  Math.round((100 * Math.log(lib.settings.tagConfidence / TAG_CONFIDENCE_MIN)) / span),
-)
+const positionOf = (confidence: number) =>
+  Math.round((CONFIDENCE_STEPS * Math.log(confidence / TAG_CONFIDENCE_MIN)) / span)
+const CONFIDENCE_DEFAULT_POS = positionOf(TAG_CONFIDENCE_DEFAULT)
+const confidencePos = computed(() => positionOf(lib.settings.tagConfidence))
 let saveTimer = 0
 let pendingConfidence: number | null = null
 function saveConfidence() {
@@ -525,9 +547,13 @@ function saveConfidence() {
   pendingConfidence = null
   void save('tagConfidence', () => lib.saveTagConfidence(value))
 }
-function onConfidence(value: number | number[] | undefined) {
-  if (typeof value !== 'number') return
-  lib.intendTagConfidence(TAG_CONFIDENCE_MIN * Math.exp((span * value) / 100))
+function onConfidence(position: number) {
+  // The default's own step is the default exactly, not a rounding beside it.
+  lib.intendTagConfidence(
+    position === CONFIDENCE_DEFAULT_POS
+      ? TAG_CONFIDENCE_DEFAULT
+      : TAG_CONFIDENCE_MIN * Math.exp((span * position) / CONFIDENCE_STEPS),
+  )
   pendingConfidence = lib.settings.tagConfidence
   clearTimeout(saveTimer)
   saveTimer = window.setTimeout(saveConfidence, 250)
@@ -659,6 +685,14 @@ const categoryKeys: Record<string, MessageKey[]> = {
     'settings.threadsLabel',
   ],
   search: [
+    'settings.faceMatch',
+    'settings.faceMatchHint',
+    'settings.faceClarity',
+    'settings.faceClarityHint',
+    'settings.searchBreadth',
+    'settings.searchBreadthHint',
+    'settings.useGPU',
+    'settings.useGPUHint',
     'settings.personMin',
     'settings.personMinHint',
     'settings.eventGap',
@@ -1217,26 +1251,18 @@ async function resetAll() {
                   :description="t('settings.threadsHint', { n: lib.settings.defaultCPUThreads })"
                 >
                   <template #default="{ labelledBy, describedBy }">
-                    <div class="slider-controls">
-                      <USlider
-                        id="cpu-threads"
-                        :model-value="threadsShown"
-                        :min="1"
-                        :max="lib.settings.maxCPUThreads"
-                        :step="1"
-                        :aria-labelledby="labelledBy"
-                        :aria-describedby="describedBy"
-                        @update:model-value="onThreadsInput"
-                        @change="setThreads"
-                      />
-                      <div class="slider-ends">
-                        <span>{{ t('settings.threadsFewer') }}</span>
-                        <span class="slider-value">{{
-                          t('settings.threads', { n: threadsShown, max: lib.settings.maxCPUThreads })
-                        }}</span>
-                        <span>{{ t('settings.threadsMore') }}</span>
-                      </div>
-                    </div>
+                    <RangeSlider
+                      id="cpu-threads"
+                      :value="lib.settings.cpuThreads"
+                      :min="1"
+                      :max="lib.settings.maxCPUThreads"
+                      :low="t('settings.threadsFewer')"
+                      :high="t('settings.threadsMore')"
+                      :text="(n) => t('settings.threads', { n, max: lib.settings.maxCPUThreads })"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @change="setThreads"
+                    />
                   </template>
                 </PrefRow>
               </div>
@@ -1259,6 +1285,49 @@ async function resetAll() {
                   :description="t('settings.peopleError', { error: lib.progress.ai.facesError })"
                   color="error"
                 />
+                <PrefRow
+                  v-if="row('search', 'settings.faceMatch', 'settings.faceMatchHint')"
+                  :label="t('settings.faceMatch')"
+                  :modified="lib.settings.faceMatch !== FACE_MATCH_DEFAULT"
+                  :description="t('settings.faceMatchHint')"
+                  :hint="hint('faceMatch')"
+                  :error="lib.settingErrors.faceMatch"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <RangeSlider
+                      id="face-match"
+                      :value="lib.settings.faceMatch"
+                      :min="FACE_MATCH_MIN"
+                      :max="FACE_MATCH_MAX"
+                      :low="t('settings.faceMatchLooser')"
+                      :high="t('settings.faceMatchStricter')"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @change="setFaceMatch"
+                    />
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('search', 'settings.faceClarity', 'settings.faceClarityHint')"
+                  :label="t('settings.faceClarity')"
+                  :modified="lib.settings.faceClarity !== FaceClarity.FaceClarityBalanced"
+                  :description="t('settings.faceClarityHint')"
+                  :hint="hint('faceClarity')"
+                  :error="lib.settingErrors.faceClarity"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <URadioGroup
+                      data-choice="face-clarity"
+                      :model-value="FACE_CLARITIES.find((value) => value === lib.settings.faceClarity)"
+                      :items="clarityItems"
+                      orientation="horizontal"
+                      class="appearance-choices"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="setFaceClarity"
+                    />
+                  </template>
+                </PrefRow>
                 <PrefRow
                   v-if="row('search', 'settings.personMin', 'settings.personMinHint')"
                   :label="t('settings.personMin')"
@@ -1307,27 +1376,61 @@ async function resetAll() {
                 <PrefRow
                   v-if="row('search', 'settings.confidence', 'settings.confidenceHint')"
                   :label="t('settings.confidence')"
-                  :modified="lib.settings.tagConfidence !== TAG_CONFIDENCE_DEFAULT"
+                  :modified="confidencePos !== CONFIDENCE_DEFAULT_POS"
                   :description="t('settings.confidenceHint')"
                   :hint="hint('tagConfidence')"
                   :error="lib.settingErrors.tagConfidence"
                 >
                   <template #default="{ labelledBy, describedBy }">
-                    <div class="slider-controls">
-                      <USlider
-                        id="confidence"
-                        :model-value="confidencePos"
-                        :min="0"
-                        :max="100"
-                        :aria-labelledby="labelledBy"
-                        :aria-describedby="describedBy"
-                        @update:model-value="onConfidence"
-                      />
-                      <div class="slider-ends">
-                        <span>{{ t('settings.confidenceMore') }}</span>
-                        <span>{{ t('settings.confidenceFewer') }}</span>
-                      </div>
-                    </div>
+                    <RangeSlider
+                      id="confidence"
+                      :value="confidencePos"
+                      :min="0"
+                      :max="CONFIDENCE_STEPS"
+                      :low="t('settings.confidenceMore')"
+                      :high="t('settings.confidenceFewer')"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @input="onConfidence"
+                    />
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('search', 'settings.searchBreadth', 'settings.searchBreadthHint')"
+                  :label="t('settings.searchBreadth')"
+                  :modified="lib.settings.searchBreadth !== SearchBreadth.SearchBalanced"
+                  :description="t('settings.searchBreadthHint')"
+                  :hint="hint('searchBreadth')"
+                  :error="lib.settingErrors.searchBreadth"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <URadioGroup
+                      data-choice="search-breadth"
+                      :model-value="SEARCH_BREADTHS.find((value) => value === lib.settings.searchBreadth)"
+                      :items="breadthItems"
+                      orientation="horizontal"
+                      class="appearance-choices"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="setSearchBreadth"
+                    />
+                  </template>
+                </PrefRow>
+                <PrefRow
+                  v-if="row('search', 'settings.useGPU', 'settings.useGPUHint')"
+                  :label="t('settings.useGPU')"
+                  :modified="!lib.settings.useGPU"
+                  :description="t('settings.useGPUHint')"
+                  :hint="hint('useGPU')"
+                  :error="lib.settingErrors.useGPU"
+                >
+                  <template #default="{ labelledBy, describedBy }">
+                    <USwitch
+                      :model-value="lib.settings.useGPU"
+                      :aria-labelledby="labelledBy"
+                      :aria-describedby="describedBy"
+                      @update:model-value="(value) => save('useGPU', () => lib.saveUseGPU(value))"
+                    />
                   </template>
                 </PrefRow>
               </div>
@@ -1671,21 +1774,6 @@ async function resetAll() {
   flex: 1 1 12rem;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.slider-controls {
-  width: min(20rem, 100%);
-  min-width: 10rem;
-}
-.slider-ends {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-top: 0.5rem;
-  color: var(--ui-text-dimmed);
-  font-size: 0.75rem;
-}
-.slider-value {
-  color: var(--ui-text);
 }
 .scale-controls {
   display: flex;

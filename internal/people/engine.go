@@ -50,7 +50,7 @@ func (e *Engine) Model() ai.FaceModel { return e.model }
 func (e *Engine) Nudge() { signal(e.nudge) }
 
 // Edited asks for clustering at once: the user corrected someone, or changed
-// how many photos make a person.
+// what makes a person.
 func (e *Engine) Edited() { signal(e.edit) }
 
 func signal(ch chan struct{}) {
@@ -127,15 +127,24 @@ func (e *Engine) release() { e.state = nil }
 // merges people found twice. It reports whether anything changed.
 func (e *Engine) recluster(ctx context.Context) (bool, error) {
 	t := time.Now()
-	c, count, err := e.decide(ctx)
+	grouping, err := e.store.FaceGrouping(ctx)
 	if err != nil {
 		return false, err
 	}
+	// A stricter choice first lets go of the people it no longer vouches for.
+	dissolved, err := e.store.DissolveAutoPeople(ctx, grouping)
+	if err != nil {
+		return false, err
+	}
+	c, count, err := e.decide(ctx)
+	if err != nil {
+		return dissolved, err
+	}
 	if len(c.Assign) == 0 && len(c.NewPeople) == 0 && len(c.Merges) == 0 {
-		return false, nil
+		return dissolved, nil
 	}
 	if err := e.store.ApplyClusters(ctx, c); err != nil {
-		return false, err
+		return dissolved, err
 	}
 	slog.Info("faces grouped", "faces", count, "placed", len(c.Assign), "new people", len(c.NewPeople),
 		"merged", len(c.Merges), "took", time.Since(t).Round(time.Millisecond))
@@ -145,15 +154,21 @@ func (e *Engine) recluster(ctx context.Context) (bool, error) {
 // decide retains the input snapshot, not the proposed changes. A concurrent
 // user correction or a refused merge is therefore picked up by the next read.
 func (e *Engine) decide(ctx context.Context) (store.ClusterChanges, int, error) {
-	least, err := e.store.PersonMinPhotos(ctx)
+	grouping, err := e.store.FaceGrouping(ctx)
 	if err != nil {
 		return store.ClusterChanges{}, 0, err
 	}
-	e.params.MinFaces = least
+	if p := ParamsFor(grouping); p != e.params {
+		if p.Threshold != e.params.Threshold {
+			// The kept links and pairs are those that reached the old one.
+			e.links, e.state = NewLinker(p), nil
+		}
+		e.params = p
+	}
 	if e.state == nil {
 		e.state = newClusterState(e.params)
 	}
-	e.state.params = e.params // only MinFaces ever changes, and no kept sum depends on it
+	e.state.params = e.params // no kept sum depends on what can still differ here
 	snapshot, err := e.store.ClusterSince(ctx, e.model.Version, e.state.cursor)
 	if err != nil {
 		return store.ClusterChanges{}, 0, err

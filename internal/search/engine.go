@@ -21,13 +21,12 @@ import (
 // Search tuning. SigLIP's probabilities are well calibrated for specific
 // captions but low for generic ones ("people in an office" peaks near 0.04
 // on a folder of office photos), so results are cut relative to the best
-// match, with an absolute floor so a query matching nothing returns nothing.
+// match, with an absolute floor so a query matching nothing returns nothing
+// (see reachOf).
 const (
-	searchFloor    = 0.0005 // minimum probability for any result
-	searchRelative = 100    // keep results whose odds are within this factor of the best one's
-	searchLimit    = 1000   // most results a search returns
-	maxTagsPerItem = 12     // most AI tags stored per asset
-	kindShare      = 0.5    // the best kind applies when its softmax share is above this
+	searchLimit    = 1000 // most results a search returns
+	maxTagsPerItem = 12   // most AI tags stored per asset
+	kindShare      = 0.5  // the best kind applies when its softmax share is above this
 	textIdle       = 5 * time.Minute
 	textBatch      = 32 // prompts embedded per run of the text model
 	queryCache     = 64 // recent query embeddings kept
@@ -37,6 +36,24 @@ const (
 	// costs slots: results are filtered by visibility again when shown.
 	unavailableTTL = 10 * time.Second
 )
+
+// reach is how far a search goes on from its best match.
+type reach struct {
+	floor    float32 // minimum probability for any result
+	relative float64 // keep results whose odds are within this factor of the best one's
+}
+
+// reachOf is the reach of a breadth the user chose. Balanced is the tuned one.
+func reachOf(b core.SearchBreadth) reach {
+	switch b {
+	case core.SearchClosest:
+		return reach{floor: 0.002, relative: 10}
+	case core.SearchBroad:
+		return reach{floor: 0.0001, relative: 1000}
+	case core.SearchBalanced:
+	}
+	return reach{floor: 0.0005, relative: 100}
+}
 
 // MaxQueryRunes bounds queries before named matching and AI tokenization.
 const MaxQueryRunes = 500
@@ -649,14 +666,19 @@ func (e *Engine) Search(ctx context.Context, query string, among []int64) (hits 
 	if err != nil {
 		return nil, false, err
 	}
-	hits, err = vectors.rank(ctx, vecs[0], e.model.Cosine(searchFloor), searchLimit+1, among, unavailable)
+	breadth, err := e.store.SearchBreadth(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	far := reachOf(breadth)
+	hits, err = vectors.rank(ctx, vecs[0], e.model.Cosine(far.floor), searchLimit+1, among, unavailable)
 	if err != nil {
 		return nil, false, err
 	}
 	if len(hits) == 0 {
 		return nil, true, nil
 	}
-	cut := hits[0].Score - float32(math.Log(searchRelative)/e.model.LogitScale)
+	cut := hits[0].Score - float32(math.Log(far.relative)/e.model.LogitScale)
 	n := len(hits)
 	for n > 0 && hits[n-1].Score < cut {
 		n--

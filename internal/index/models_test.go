@@ -3,6 +3,7 @@ package index
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,5 +77,39 @@ func TestModelIsReleasedOnlyAfterItsBatchFinishes(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("model release did not finish")
+	}
+}
+
+func TestAnExpiredModelIsLoadedAfreshForTheNextBatch(t *testing.T) {
+	loads, closed := 0, []int{}
+	m := &model[int]{
+		open:   func() (int, error) { loads++; return loads, nil },
+		close:  func(v int) { closed = append(closed, v) },
+		report: func(int, bool, error) {},
+	}
+	batch := func(during func()) int {
+		t.Helper()
+		v, release, err := m.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		during()
+		return v
+	}
+	m.expire() // nothing loaded yet: the first load is already the new one
+	if v := batch(func() {
+		m.expire()
+		if len(closed) != 0 {
+			t.Error("the model closed under a running batch")
+		}
+	}); v != 1 {
+		t.Fatalf("first batch ran on load %d", v)
+	}
+	if v := batch(func() {}); v != 2 || !slices.Equal(closed, []int{1}) {
+		t.Fatalf("after expiring, the batch ran on load %d with %v closed; want 2 and [1]", v, closed)
+	}
+	if v := batch(func() {}); v != 2 {
+		t.Fatalf("the model was loaded again (%d) though nothing changed", v)
 	}
 }

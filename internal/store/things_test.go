@@ -33,6 +33,8 @@ func downgradeToV18(t *testing.T, st *Store) {
 	for _, column := range []string{"is_me", "relation", "relation_label"} {
 		check(t, errOf(st.w.ExecContext(ctx, "ALTER TABLE people DROP COLUMN "+column)))
 	}
+	// It predates what people were grouped with (migration 0044).
+	check(t, errOf(st.w.ExecContext(ctx, "DROP TABLE face_grouping")))
 	// The kept counts (migration 0037) read tables this version lacks, so they
 	// go with their triggers.
 	for _, table := range []string{"day_counts", "tag_counts", "person_counts_faces", "person_counts", "job_counts", "count_rebuild", "trash_count"} {

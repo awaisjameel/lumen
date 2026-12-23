@@ -15,19 +15,7 @@ import (
 
 func TestDuplicateRevisionUpgradesAnExistingLibrary(t *testing.T) {
 	ctx, path := t.Context(), filepath.Join(t.TempDir(), "library.db")
-	legacy, err := sql.Open(driverName, path+"?_foreign_keys=1")
-	check(t, err)
-	t.Cleanup(func() { _ = legacy.Close() })
-	names, err := migrationFS.ReadDir("migrations")
-	check(t, err)
-	for _, name := range names {
-		if name.Name() >= "0033" {
-			break
-		}
-		body, err := migrationFS.ReadFile("migrations/" + name.Name())
-		check(t, err)
-		check(t, errOf(legacy.ExecContext(ctx, string(body))))
-	}
+	legacy := libraryBefore(t, path, "0033")
 	check(t, errOf(legacy.ExecContext(ctx, `INSERT INTO sources(id, path, added_at) VALUES (1, 'C:\Photos', 0);
 		INSERT INTO assets(id, content_hash, kind, ext, taken_at, added_at, phash, width, height, thumb_version)
 		VALUES (1, 'a', 'photo', '.jpg', 1, 0, 7, 1920, 1080, 1), (2, 'b', 'photo', '.jpg', 2, 0, 7, 1920, 1080, 1);

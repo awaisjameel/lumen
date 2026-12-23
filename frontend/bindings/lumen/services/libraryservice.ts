@@ -570,6 +570,23 @@ export function SetEventPinned(id: number, pinned: boolean): $CancellablePromise
 }
 
 /**
+ * SetFaceClarity sets how clear a face must be to start someone new, with the
+ * same care for people the user knows as SetFaceMatch.
+ */
+export function SetFaceClarity(clarity: core$0.FaceClarity): $CancellablePromise<void> {
+    return $Call.ByID(2626997410, clarity);
+}
+
+/**
+ * SetFaceMatch sets how alike faces must be to be one person. A stricter
+ * match groups afresh the people only the AI made; those the user named or
+ * corrected keep their photos.
+ */
+export function SetFaceMatch(match: number): $CancellablePromise<void> {
+    return $Call.ByID(3619240659, match);
+}
+
+/**
  * SetFavourite marks or unmarks a favourite.
  */
 export function SetFavourite(id: number, fav: boolean): $CancellablePromise<void> {
@@ -660,6 +677,14 @@ export function SetPreferences(p: core$0.Preferences): $CancellablePromise<core$
 }
 
 /**
+ * SetSearchBreadth sets how far a search by meaning goes on, from the next
+ * search.
+ */
+export function SetSearchBreadth(breadth: core$0.SearchBreadth): $CancellablePromise<void> {
+    return $Call.ByID(570777011, breadth);
+}
+
+/**
  * SetTagConfidence sets how sure the AI must be for a tag to apply. Stored
  * scores cover the whole range, so this takes effect at once.
  */
@@ -683,6 +708,14 @@ export function SetTakenAt(ids: number[] | null, takenAt: number): $CancellableP
  */
 export function SetThumbCacheMB(mb: number): $CancellablePromise<void> {
     return $Call.ByID(2577875554, mb);
+}
+
+/**
+ * SetUseGPU lets the AI run on the graphics card (the default), or keeps it
+ * on the processor.
+ */
+export function SetUseGPU(on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(601660544, on);
 }
 
 /**

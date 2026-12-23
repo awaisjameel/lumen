@@ -77,9 +77,15 @@ const (
 	// SettingPersonMinPhotos is an int: the photos someone unnamed must be in
 	// before People shows them.
 	SettingPersonMinPhotos = "person_min_photos"
-	SettingOCR             = "ocr_enabled" // bool: read text in screenshots and documents (off by default)
-	SettingXMP             = "xmp_enabled" // bool: write XMP sidecars beside photos (off by default)
-	SettingCPUThreads      = "cpu_threads" // int: CPU threads indexing may keep busy (unset: DefaultCPUThreads)
+	// SettingFaceMatch is an int, FaceMatchMin..FaceMatchMax: how alike faces
+	// must be to be one person.
+	SettingFaceMatch     = "face_match"
+	SettingFaceClarity   = "face_clarity"   // FaceClarity: how clear a face must be to start someone new
+	SettingSearchBreadth = "search_breadth" // SearchBreadth: how far a search by meaning goes on
+	SettingUseGPU        = "use_gpu"        // bool: run the AI on the graphics card where one can (on by default)
+	SettingOCR           = "ocr_enabled"    // bool: read text in screenshots and documents (off by default)
+	SettingXMP           = "xmp_enabled"    // bool: write XMP sidecars beside photos (off by default)
+	SettingCPUThreads    = "cpu_threads"    // int: CPU threads indexing may keep busy (unset: DefaultCPUThreads)
 	// What indexing gives way to, besides battery power (see WaitReason).
 	SettingPauseFullScreen = "pause_full_screen" // bool: wait while a game or full-screen app is in front (on by default)
 	SettingPauseBusy       = "pause_busy"        // bool: wait while other programs keep the PC busy (on by default)
@@ -94,7 +100,9 @@ const (
 
 // DefaultOn reports whether an on/off setting is on until the user turns it
 // off. Every other one starts off.
-func DefaultOn(key string) bool { return key == SettingPauseFullScreen || key == SettingPauseBusy }
+func DefaultOn(key string) bool {
+	return key == SettingPauseFullScreen || key == SettingPauseBusy || key == SettingUseGPU
+}
 
 // MaxCPUThreads is the most CPU threads indexing may be given: the machine's.
 func MaxCPUThreads() int { return runtime.NumCPU() }
@@ -113,9 +121,15 @@ type Settings struct {
 	ThumbCacheMB  int     `json:"thumbCacheMB"` // ThumbCacheMinMB..ThumbCacheMaxMB
 	// PersonMinPhotos is how many photos someone unnamed must be in before
 	// People shows them: PersonMinPhotosMin..Max.
-	PersonMinPhotos int  `json:"personMinPhotos"`
-	OCR             bool `json:"ocr"`
-	XMP             bool `json:"xmp"`
+	PersonMinPhotos int `json:"personMinPhotos"`
+	// FaceMatch is how alike faces must be to be one person:
+	// FaceMatchMin..FaceMatchMax.
+	FaceMatch     int           `json:"faceMatch"`
+	FaceClarity   FaceClarity   `json:"faceClarity"`
+	SearchBreadth SearchBreadth `json:"searchBreadth"`
+	UseGPU        bool          `json:"useGPU"` // run the AI on the graphics card where one can
+	OCR           bool          `json:"ocr"`
+	XMP           bool          `json:"xmp"`
 	// CPUThreads is how many CPU threads indexing may keep busy: 1 to
 	// MaxCPUThreads, DefaultCPUThreads unless the user chose. The machine's
 	// two come with it, for the setting's range and its hint.
@@ -255,10 +269,11 @@ const (
 )
 
 // Tag confidence: the default, and the range the setting may take. The
+// default is 65 on the setting's logarithmic slider from 0 to 100. The
 // lower bound is also the lowest score stored, so the slider never needs a
 // re-scan.
 const (
-	TagConfidenceDefault = 0.02
+	TagConfidenceDefault = 0.052
 	TagConfidenceMin     = 0.002
 	TagConfidenceMax     = 0.3
 )

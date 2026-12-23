@@ -122,6 +122,7 @@ type Indexer struct {
 	// recomputes progress, so an idle library costs no queries.
 	changes atomic.Uint32 // what changed in the library (changeBits; implies stale)
 	stale   atomic.Bool   // only the progress changed (scan counts, pause)
+	cpuOnly atomic.Bool   // the user keeps the AI off the graphics card (SetUseGPU)
 	last    core.Progress
 	working atomic.Uint32 // the stages with a batch in hand (workBits), set by runStage
 
@@ -166,7 +167,7 @@ func New(st *store.Store, paths core.Paths, cache *media.Cache, m Models, ev Eve
 	if m.Search != nil {
 		ix.encoder = &model[*ai.ImageEncoder]{
 			name: "image model", idle: modelIdle,
-			open:  func() (*ai.ImageEncoder, error) { return ai.OpenImageEncoder(m.Search.Model(), ai.GPU) },
+			open:  func() (*ai.ImageEncoder, error) { return ai.OpenImageEncoder(m.Search.Model(), ix.device()) },
 			close: (*ai.ImageEncoder).Close,
 			report: func(enc *ai.ImageEncoder, loaded bool, err error) {
 				ix.setAIState(func() {
@@ -185,7 +186,7 @@ func New(st *store.Store, paths core.Paths, cache *media.Cache, m Models, ev Eve
 	if m.People != nil {
 		ix.faces = &model[*ai.Faces]{
 			name: "face models", idle: modelIdle,
-			open: func() (*ai.Faces, error) { return ai.OpenFaces(m.People.Model(), ai.GPU, faceThreads) },
+			open: func() (*ai.Faces, error) { return ai.OpenFaces(m.People.Model(), ix.device(), faceThreads) },
 			close: func(f *ai.Faces) {
 				f.Close()
 				ix.pixels.clear() // idle, held or failed: nothing will take them soon
@@ -581,10 +582,9 @@ func (ix *Indexer) SetCPUThreads(n int) {
 	slog.Info("indexing threads changed", "threads", n)
 }
 
-// PersonMinPhotosChanged tells the people engine how many photos make a
-// person changed (the setting is stored already), and the UI that the list of
-// people did.
-func (ix *Indexer) PersonMinPhotosChanged() {
+// FaceGroupingChanged tells the people engine that what makes a person changed
+// (the settings are stored already), and the UI that the list of people did.
+func (ix *Indexer) FaceGroupingChanged() {
 	if ix == nil {
 		return
 	}
@@ -592,6 +592,30 @@ func (ix *Indexer) PersonMinPhotosChanged() {
 		ix.people.Edited()
 	}
 	ix.markChanged(core.Changes{People: true})
+}
+
+// device is where the AI should run: the graphics card, unless the user keeps
+// it for other programs. A PC without a usable one falls back by itself.
+func (ix *Indexer) device() ai.Device {
+	if ix.cpuOnly.Load() {
+		return ai.CPU
+	}
+	return ai.GPU
+}
+
+// SetUseGPU lets the AI run on the graphics card, or keeps it on the
+// processor. Loaded models move with their next batch.
+func (ix *Indexer) SetUseGPU(on bool) {
+	if ix == nil || ix.cpuOnly.Swap(!on) == !on {
+		return
+	}
+	if ix.encoder != nil {
+		ix.encoder.expire()
+	}
+	if ix.faces != nil {
+		ix.faces.expire()
+	}
+	slog.Info("AI device changed", "gpu", on)
 }
 
 // setHold changes what holds work back, then wakes every waiting worker to

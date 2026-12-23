@@ -204,4 +204,5 @@ func (ix *Indexer) loadPCSettings(ctx context.Context) {
 		idleOnly:        read(core.SettingIdleOnly),
 	}
 	ix.setHold(func() { ix.pcState = s })
+	ix.cpuOnly.Store(!read(core.SettingUseGPU))
 }

@@ -496,6 +496,7 @@ func (s *LibraryService) Settings(ctx context.Context) (core.Settings, error) {
 		core.SettingPauseFullScreen: &set.PauseFullScreen,
 		core.SettingPauseBusy:       &set.PauseBusy,
 		core.SettingIdleOnly:        &set.IdleOnly,
+		core.SettingUseGPU:          &set.UseGPU,
 	} {
 		on, err := s.store.Bool(ctx, key, core.DefaultOn(key))
 		if err != nil {
@@ -515,7 +516,7 @@ func (s *LibraryService) Settings(ctx context.Context) (core.Settings, error) {
 	if err != nil {
 		return core.Settings{}, err
 	}
-	personMin, err := s.store.PersonMinPhotos(ctx)
+	grouping, err := s.store.FaceGrouping(ctx)
 	if err != nil {
 		return core.Settings{}, err
 	}
@@ -524,7 +525,10 @@ func (s *LibraryService) Settings(ctx context.Context) (core.Settings, error) {
 		return core.Settings{}, err
 	}
 	set.TagConfidence, set.EventGapHours, set.ThumbCacheMB = conf, gap, cacheMB
-	set.PersonMinPhotos = personMin
+	set.PersonMinPhotos, set.FaceMatch, set.FaceClarity = grouping.MinPhotos, grouping.Match, grouping.Clarity
+	if set.SearchBreadth, err = s.store.SearchBreadth(ctx); err != nil {
+		return core.Settings{}, err
+	}
 	set.CPUThreads, set.MaxCPUThreads, set.DefaultCPUThreads = threads, core.MaxCPUThreads(), core.DefaultCPUThreads()
 	if set.ExcludedFormats, err = s.store.ExcludedFormats(ctx); err != nil {
 		return core.Settings{}, err
@@ -598,7 +602,7 @@ func (s *LibraryService) SetIdleOnly(ctx context.Context, on bool) error {
 	return s.setHold(ctx, core.SettingIdleOnly, on, s.ix.SetIdleOnly)
 }
 
-// setHold stores a setting that holds indexing back, then applies it at once.
+// setHold stores an on/off setting of the indexing, then applies it at once.
 func (s *LibraryService) setHold(ctx context.Context, key string, on bool, apply func(bool)) error {
 	if err := s.store.SetBool(ctx, key, on); err != nil {
 		return err
@@ -625,8 +629,41 @@ func (s *LibraryService) SetPersonMinPhotos(ctx context.Context, n int) error {
 	if err := s.store.SetPersonMinPhotos(ctx, n); err != nil {
 		return err
 	}
-	s.ix.PersonMinPhotosChanged()
+	s.ix.FaceGroupingChanged()
 	return nil
+}
+
+// SetFaceMatch sets how alike faces must be to be one person. A stricter
+// match groups afresh the people only the AI made; those the user named or
+// corrected keep their photos.
+func (s *LibraryService) SetFaceMatch(ctx context.Context, match int) error {
+	if err := s.store.SetFaceMatch(ctx, match); err != nil {
+		return err
+	}
+	s.ix.FaceGroupingChanged()
+	return nil
+}
+
+// SetFaceClarity sets how clear a face must be to start someone new, with the
+// same care for people the user knows as SetFaceMatch.
+func (s *LibraryService) SetFaceClarity(ctx context.Context, clarity core.FaceClarity) error {
+	if err := s.store.SetFaceClarity(ctx, clarity); err != nil {
+		return err
+	}
+	s.ix.FaceGroupingChanged()
+	return nil
+}
+
+// SetSearchBreadth sets how far a search by meaning goes on, from the next
+// search.
+func (s *LibraryService) SetSearchBreadth(ctx context.Context, breadth core.SearchBreadth) error {
+	return s.store.SetSearchBreadth(ctx, breadth)
+}
+
+// SetUseGPU lets the AI run on the graphics card (the default), or keeps it
+// on the processor.
+func (s *LibraryService) SetUseGPU(ctx context.Context, on bool) error {
+	return s.setHold(ctx, core.SettingUseGPU, on, s.ix.SetUseGPU)
 }
 
 // SetVideos turns video indexing on or off, then rescans so the change applies.
