@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, writeFileSync } from 'node:fs'
 import { basename, delimiter, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { close, go, launch, lib, search, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, go, launch, lib, reload, search, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { E2E, ROOT, suite } from '../lib/suite.mjs'
 
 const previous = process.env.LUMEN_PREVIOUS_EXE && resolve(process.env.LUMEN_PREVIOUS_EXE)
@@ -68,8 +68,7 @@ try {
   s.watch(app.page, { context: () => 'previous release' })
   await unthrottle(app.page)
   await lib(app.page, 'AddSources', [corpus])
-  await app.page.waitForNetworkIdle()
-  await app.page.reload()
+  await reload(app.page)
   await waitIndexed(app.page, { ai: true, atLeast: count, log: console.log })
   // Add the date fixtures after the existing selection has its IDs.
   const calendars = ['calendar.jpg', 'calendar.png']

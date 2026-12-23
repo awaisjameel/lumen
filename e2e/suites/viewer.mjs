@@ -5,7 +5,7 @@
 //   node suites/viewer.mjs
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { call, close, foreground, launch, lib, resize, sleep } from '../lib/app.mjs'
+import { call, close, foreground, launch, lib, reload, resize, sleep } from '../lib/app.mjs'
 import { until } from '../lib/controls.mjs'
 import { fixtureCopy } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
@@ -77,7 +77,7 @@ try {
     ...prefs,
     viewer: { ...prefs.viewer, filmstrip: false, autoplay: false, autoHide: true, slideshowSeconds: 1 },
   })
-  await page.reload()
+  await reload(page)
   await sleep(1200)
   const selection = await lib(page, 'Selection', view, [], false)
   const details = await Promise.all(selection.ids.map((id) => lib(page, 'Asset', id)))
@@ -356,7 +356,7 @@ try {
         info.tracks.some((t) => t.kind === 'subtitle' && t.supported),
       info.tracks,
     )
-    await page.reload()
+    await reload(page)
     await sleep(600)
     await page.click(`#cell-${d.id}`, { count: 2 })
     await page.waitForSelector('video')
@@ -524,7 +524,7 @@ try {
     hidden = true
   }
   check('blocked render RPC is refused', hidden)
-  await page.reload()
+  await reload(page)
   await sleep(600)
   await page.click(`#cell-${direct.id}`, { count: 2 })
   await page.waitForSelector('video')

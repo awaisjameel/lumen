@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, launch, lib, search, unthrottle, waitIndexed } from './app.mjs'
+import { close, launch, lib, reload, search, unthrottle, waitIndexed } from './app.mjs'
 import { BASE_PORT, CACHE, E2E, EXE, FFMPEG, ROOT, WORK } from './suite.mjs'
 
 const PYTHON = process.env.PYTHON ?? 'python'
@@ -69,7 +69,7 @@ export async function baseLibrary() {
     await unthrottle(page)
     await lib(page, 'AddSources', [corpus])
     // Off the Welcome screen at once, so nothing on it can be clicked.
-    await page.reload()
+    await reload(page)
     const progress = await waitIndexed(page, { ai: true, atLeast: PHOTOS, timeout: 3_600_000, log: console.log })
 
     const rule = { kind: '', favourites: false, from: '', to: '', tag: 0, person: 0 }

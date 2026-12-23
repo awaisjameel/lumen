@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, launch, lib, people, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, launch, lib, people, reload, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { button, diagnostic, until } from '../lib/controls.mjs'
 import { bindingID, mutationTrace } from '../lib/mutation-trace.mjs'
 import { E2E, suite } from '../lib/suite.mjs'
@@ -154,7 +154,7 @@ try {
   album = await lib(app.page, 'CreateAlbum', 'Navigation Album', 'manual', rule, ids)
   smart = await lib(app.page, 'CreateAlbum', 'Navigation Smart', 'smart', rule, [])
   await lib(app.page, 'CreateBlockPIN', PIN)
-  await app.page.reload()
+  await reload(app.page)
   await app.page.waitForSelector('.scroller .cell', { visible: true })
 
   phase = 'production destinations and controls'
@@ -241,7 +241,7 @@ try {
 
   phase = 'privacy and navigation-away relock'
   await lib(app.page, 'SetBlock', 'asset', first, '', 'photos')
-  await app.page.reload()
+  await reload(app.page)
   await unlock()
   await app.page.waitForSelector('[data-blocked="show"]', { visible: true })
   await app.page.waitForSelector('[data-block-cover] img', { visible: true })

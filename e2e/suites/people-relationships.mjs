@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, go, launch, lib, people, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, go, launch, lib, people, reload, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { E2E, suite } from '../lib/suite.mjs'
 
 const s = suite('people-relationships')
@@ -76,8 +76,7 @@ try {
   for (const [i, name] of ['Ali', 'Jane', 'Sara', 'Omar', 'Zoe', 'Sam'].entries())
     named[name] = await people(app.page, 'NameFaces', [faces[i]], name)
   // Read the seeded library once its initial bridge calls have finished.
-  await app.page.waitForNetworkIdle()
-  await app.page.reload()
+  await reload(app.page)
 
   // Me: offered on People until chosen, chosen with one click.
   await go(app.page, '/people')
@@ -132,7 +131,7 @@ try {
   // The editor in a narrow window, the dark theme, forced colours and reduced motion.
   const prefs = await lib(app.page, 'Preferences')
   await lib(app.page, 'SetPreferences', { ...prefs, theme: 'dark', motion: 'reduced' })
-  await app.page.reload()
+  await reload(app.page)
   await resize(app.page, 800, 700)
   const session = await app.page.createCDPSession()
   await session.send('Emulation.setEmulatedMedia', {
@@ -158,7 +157,7 @@ try {
   await session.send('Emulation.setEmulatedMedia', { features: [] })
   await session.detach()
   await lib(app.page, 'SetPreferences', prefs)
-  await app.page.reload()
+  await reload(app.page)
   await resize(app.page, 1280, 860)
 
   // Search: me, a relationship, a plural, an ambiguous singular and an unassigned phrase.

@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, go, launch, lib, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, go, launch, lib, reload, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { E2E, suite } from '../lib/suite.mjs'
 
 const s = suite('collection-recovery')
@@ -104,8 +104,7 @@ try {
   await lib(app.page, 'CreateBlockPIN', PIN)
   // Fixture writes can finish before the initial UI's migration/read calls.
   // Settle that page before replacing it with the configured library.
-  await app.page.waitForNetworkIdle()
-  await app.page.reload()
+  await reload(app.page)
   await app.page.waitForSelector('aside.sidebar')
 
   await s.guard('empty', async () => {
@@ -114,7 +113,7 @@ try {
       for (const theme of ['light', 'dark']) {
         const prefs = await lib(app.page, 'Preferences')
         await lib(app.page, 'SetPreferences', { ...prefs, theme })
-        await app.page.reload()
+        await reload(app.page)
         await resize(app.page, width, 900)
         for (const path of ['/things', '/places', '/events'])
           await recovery(app.page, path, `${path.slice(1)} ${width} ${theme}`)
@@ -213,8 +212,7 @@ try {
     phase = 'reload after automatic name Undo and correction'
     // Finish the correction's UI reads before deliberately replacing its page.
     await app.page.waitForFunction(name => document.querySelector('h1')?.textContent.trim() === name, {}, corrected.name)
-    await app.page.waitForNetworkIdle()
-    await app.page.reload()
+    await reload(app.page)
     phase = 'custom event name Undo'
     await rename(app.page, 'Our trip')
     await rename(app.page, 'Another title')

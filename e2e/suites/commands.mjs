@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, go, launch, lib, resize, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, go, launch, lib, reload, resize, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { button, diagnostic, dismissNotices, until } from '../lib/controls.mjs'
 import { bindingID, mutationTrace } from '../lib/mutation-trace.mjs'
 import { E2E, suite } from '../lib/suite.mjs'
@@ -121,8 +121,7 @@ try {
   const originalHash = hash(original)
   album = await lib(page, 'CreateAlbum', 'Command before', 'manual', { kind: '', favourites: false, from: '', to: '', tag: 0, person: 0 }, [photo.id])
   await lib(page, 'SetPreferences', { ...await prefs(), shortcuts: { 'legacy.action': 'Ctrl+L', 'go.people': 'Ctrl+G' } })
-  await page.waitForNetworkIdle()
-  await page.reload()
+  await reload(page)
   await page.waitForSelector('aside.sidebar')
 
   step('palette, focus and imported overrides')

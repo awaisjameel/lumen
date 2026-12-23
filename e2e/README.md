@@ -407,6 +407,7 @@ s.finish()                              // report.json and the exit code
 - `lib(page, 'Method', ...args)` calls a bound `LibraryService` method (also `media`, `search`, `people`, `system`).
 - `fixture(name)` returns a generated folder to read; `fixtureCopy` one to change; `libraryCopy(dir)` a copy of the base library.
 - Reload off the Welcome screen as soon as a source is added, so nothing on it can be clicked.
+- Reload with `reload(page)`, never `page.reload()`: it first lets the requests in flight finish. One cut short is recorded as an app error, and can keep every later `waitForNetworkIdle` from finishing.
 - A new library has videos off and waits for an idle PC: call `SetVideos(true)` and `unthrottle(page)` before expecting an index.
 - Call `foreground(app)` just before a step that enters fullscreen: WebView2 refuses fullscreen to a window that is not in front.
 - Say what was observed in a check's third argument: a failure should explain itself from the log.

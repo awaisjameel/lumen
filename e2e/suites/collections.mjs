@@ -3,7 +3,7 @@
 // following favourites, a custom Thing, and About's version.
 //   node suites/collections.mjs
 import { join } from 'node:path'
-import { close, go, launch, lib, resize, search, sleep, system } from '../lib/app.mjs'
+import { close, go, launch, lib, reload, resize, search, sleep, system } from '../lib/app.mjs'
 import { libraryCopy } from '../lib/fixtures.mjs'
 import { suite, version } from '../lib/suite.mjs'
 
@@ -44,7 +44,7 @@ try {
     (await lib(page, 'Albums')).some((a) => a.id === albumId && a.name === 'End to end album'),
   )
   await lib(page, 'SetAlbumItem', PHOTO, albumId, true)
-  await page.reload()
+  await reload(page)
   await page.waitForSelector('.scroller .cell')
   must(
     'manual album membership survives a reload and renders the photo',

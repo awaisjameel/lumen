@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { close, go, launch, lib, people, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, go, launch, lib, people, reload, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { EXE, ROOT, version } from '../lib/suite.mjs'
 
 // The framing of the other screenshots: 1440 × 900 CSS pixels at 125 % scaling,
@@ -91,7 +91,7 @@ try {
   await lib(page, 'SetPauseFullScreen', false)
   await lib(page, 'SetVideos', true)
   await lib(page, 'AddSources', [join(source, 'library')])
-  await page.reload()
+  await reload(page)
   await waitIndexed(page, { ai: true, atLeast: expected, timeout: 3_600_000, log: console.log })
   check(`all ${expected} sample files indexed`, (await lib(page, 'Progress')).total === expected)
 
@@ -122,7 +122,7 @@ try {
   const prefs = await lib(page, 'Preferences')
   await lib(page, 'SetPreferences', { ...prefs, theme: 'light', motion: 'reduced' })
   await page.setViewport(VIEWPORT)
-  await page.reload()
+  await reload(page)
   await go(page, `/people/${person}/faces`)
   await page.waitForSelector('[data-face]')
   await page.click('[data-face] .face-tile')

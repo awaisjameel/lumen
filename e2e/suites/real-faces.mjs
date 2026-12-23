@@ -1,7 +1,7 @@
 // Compare the actual model's clusters with the London Set's participant IDs.
 // No face, embedding or person is supplied to the engine by the fixture.
 import { basename, join } from 'node:path'
-import { close, go, launch, lib, people, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, go, launch, lib, people, reload, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { until } from '../lib/controls.mjs'
 import { E2E, suite } from '../lib/suite.mjs'
 
@@ -76,8 +76,7 @@ try {
   const id = observed.get('001')
   // The library was added through the service while Welcome was open.
   // Let the shell read it before following the People links.
-  await page.waitForNetworkIdle()
-  await page.reload()
+  await reload(page)
   await page.locator('aside a[href="/people"]').click()
   const groupLink = `a[href="/people/${id}"]`
   await page.waitForSelector('.unnamed-grid a')

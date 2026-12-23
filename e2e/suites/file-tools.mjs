@@ -3,7 +3,7 @@
 // inside a full-screen video too (the frame export).
 //   node suites/file-tools.mjs
 import { join } from 'node:path'
-import { close, foreground, launch, lib, resize, sleep } from '../lib/app.mjs'
+import { close, foreground, launch, lib, reload, resize, sleep } from '../lib/app.mjs'
 import { fixture } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
 
@@ -64,7 +64,7 @@ try {
     await sleep(500)
   }
   await lib(page, 'SetPaused', true)
-  await page.reload()
+  await reload(page)
   await page.waitForSelector('[id^="cell-"]')
   await page.click('[id^="cell-"]')
   // File tools is in the selection dock's More menu.

@@ -130,6 +130,17 @@ export async function close(app) {
   await sleep(500)
 }
 
+/**
+ * Reloads a page that has nothing left to load. A reload abandons the
+ * requests still in flight: the app reports each as a failed fetch, and Chrome
+ * may never say how they ended, so Puppeteer counts them for good and no later
+ * waitForNetworkIdle can finish.
+ */
+export async function reload(page) {
+  await page.waitForNetworkIdle()
+  return page.reload()
+}
+
 /** Calls a bound service method by name from the page, as the bridge does. */
 export function call(page, method, ...args) {
   return page.evaluate(

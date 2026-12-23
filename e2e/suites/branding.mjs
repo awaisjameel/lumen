@@ -3,7 +3,7 @@
 //   node suites/branding.mjs
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, launch, lib, resize, sleep } from '../lib/app.mjs'
+import { close, launch, lib, reload, resize, sleep } from '../lib/app.mjs'
 import { fixture } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
 
@@ -24,8 +24,7 @@ const shot = async (name) => {
 const prefs = async (patch) => {
   const p = await lib(page, 'Preferences')
   await lib(page, 'SetPreferences', { ...p, ...patch })
-  await page.waitForNetworkIdle()
-  await page.reload()
+  await reload(page)
   await page.waitForNetworkIdle()
 }
 const mark = (selector) =>
