@@ -817,7 +817,9 @@ function check(day: string, item: GridItem | null, event: MouseEvent) {
 
 async function onKey(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || shortcutsSuspended()) return
-  if (dispatchKey(e, 'grid')) return
+  // The dock hears the selection's keys too, but is not there for the one
+  // item focused while nothing is selected.
+  if (dispatchKey(e, 'grid') || dispatchKey(e, 'selection')) return
   if (e.ctrlKey || e.altKey || e.metaKey) return // leave shortcuts like Ctrl+F alone
   const sel = lib.selected
   const dir = arrows[e.key]

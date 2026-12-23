@@ -6,7 +6,8 @@ import type { SimpleMessageKey } from './i18n'
 
 export const commandGroups = ['media', 'view', 'library', 'navigate', 'app'] as const
 export type CommandGroup = (typeof commandGroups)[number]
-export const commandZones = ['global', 'grid', 'viewer'] as const
+/** Where a shortcut is heard; 'selection' is anywhere on a page with items selected (its SelectionDock). */
+export const commandZones = ['global', 'grid', 'selection', 'viewer'] as const
 export type CommandZone = (typeof commandZones)[number]
 export interface ShortcutDefaults {
   readonly keys?: string
@@ -19,6 +20,11 @@ export interface CommandMetadata {
   readonly icon?: IconName
   readonly zone?: CommandZone
   readonly shortcut?: ShortcutDefaults
+  /**
+   * Answers to the keys of this other command, whatever they are set to: the
+   * same key on another page, where the other one is never available.
+   */
+  readonly sharesKeysOf?: 'library.trashSelection'
   readonly repeatable?: boolean
   readonly danger?: boolean
   readonly compression?: true
@@ -58,6 +64,12 @@ const definitions = [
   }),
   definition('library.batch', 'media', 'files.batch', { icon: 'check', zone: 'grid', shortcut: {} }),
   definition('library.open', 'media', 'files.open', { icon: 'external', zone: 'grid', shortcut: {} }),
+  definition('library.trashSelection', 'media', 'trash.move', {
+    icon: 'trash',
+    danger: true,
+    zone: 'selection',
+    shortcut: { keys: 'Delete' },
+  }),
   definition('viewer.close', 'view', 'common.close', {
     icon: 'close',
     zone: 'viewer',
@@ -116,7 +128,7 @@ const definitions = [
     zone: 'viewer',
     shortcut: {},
   }),
-  definition('viewer.trash', 'media', 'trash.move', { icon: 'trash', zone: 'viewer', shortcut: {} }),
+  definition('viewer.trash', 'media', 'trash.move', { icon: 'trash', zone: 'viewer', shortcut: { keys: 'Delete' } }),
   definition('viewer.compress', 'media', 'compression.action', {
     icon: 'files',
     zone: 'viewer',
@@ -143,7 +155,6 @@ const definitions = [
   definition('library.favouriteSelection', 'media', 'details.favourite', { icon: 'heart' }),
   definition('library.albumSelection', 'media', 'library.album', { icon: 'albums' }),
   definition('library.exportSelection', 'media', 'library.export', { icon: 'download' }),
-  definition('library.trashSelection', 'media', 'trash.move', { icon: 'trash', danger: true }),
   definition('library.unfavouriteSelection', 'media', 'details.unfavourite', { icon: 'heart' }),
   definition('library.tagSelection', 'media', 'details.addTag', { icon: 'tag' }),
   definition('library.removeAlbumSelection', 'media', 'files.removeAlbum', { icon: 'albums' }),
@@ -179,7 +190,11 @@ const definitions = [
   definition('places.refresh', 'view', 'places.refresh', { icon: 'refresh' }),
   definition('blocked.lock', 'view', 'blocked.lock', { icon: 'lock' }),
   definition('blocked.covered.back', 'view', 'covered.back', { icon: 'arrow-left' }),
-  definition('blocked.covered.trash', 'media', 'trash.move', { icon: 'trash' }),
+  definition('blocked.covered.trash', 'media', 'trash.move', {
+    icon: 'trash',
+    zone: 'selection',
+    sharesKeysOf: 'library.trashSelection',
+  }),
   definition('blocked.covered.clear', 'view', 'blocked.clearSelection', {}),
   definition('settings.addFolder', 'library', 'settings.addFolder', { icon: 'folder-add' }),
   definition('settings.rescan', 'library', 'settings.rescan', { icon: 'refresh' }),
@@ -189,7 +204,12 @@ const definitions = [
   definition('trash.restoreAll', 'library', 'trash.restoreAll', { icon: 'restore' }),
   definition('trash.deleteAll', 'library', 'trash.deleteAll', { icon: 'recycle', danger: true }),
   definition('trash.restore', 'media', 'trash.restore', { icon: 'restore' }),
-  definition('trash.recycle', 'media', 'trash.deleteFromDisk', { icon: 'recycle', danger: true }),
+  definition('trash.recycle', 'media', 'trash.deleteFromDisk', {
+    icon: 'recycle',
+    danger: true,
+    zone: 'selection',
+    sharesKeysOf: 'library.trashSelection',
+  }),
 ] as const
 
 const navigationGroups = [...new Set(routes.flatMap((route) => ('group' in route.meta ? [route.meta.group] : [])))]

@@ -581,6 +581,19 @@ func (ix *Indexer) SetCPUThreads(n int) {
 	slog.Info("indexing threads changed", "threads", n)
 }
 
+// PersonMinPhotosChanged tells the people engine how many photos make a
+// person changed (the setting is stored already), and the UI that the list of
+// people did.
+func (ix *Indexer) PersonMinPhotosChanged() {
+	if ix == nil {
+		return
+	}
+	if ix.people != nil {
+		ix.people.Edited()
+	}
+	ix.markChanged(core.Changes{People: true})
+}
+
 // setHold changes what holds work back, then wakes every waiting worker to
 // re-check. Without an indexer (a service under test) there is nothing to hold.
 func (ix *Indexer) setHold(change func()) {

@@ -92,6 +92,9 @@ func (s *LibraryService) ResetPreferences(ctx context.Context, categories []core
 		if err := s.SetTagConfidence(ctx, core.TagConfidenceDefault); err != nil {
 			return err
 		}
+		if err := s.SetPersonMinPhotos(ctx, core.PersonMinPhotosDefault); err != nil {
+			return err
+		}
 	}
 	if slices.Contains(categories, core.PrefFiles) {
 		return s.SetEventGapHours(ctx, core.EventGapDefault)

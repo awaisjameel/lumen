@@ -286,17 +286,16 @@ useCommands([refreshCommand])
             })
           }}</span>
         </div>
-        <CardGrid
-          ><PlaceCard
-            v-for="place in group.items"
-            :key="place.id"
-            :place="place"
-            :refresh-command="refreshCommand"
-            :active="place.id === activePlace?.id"
-            @hover="hovered = place.id"
-            @preview="openPreview(place)"
-            @block="blockPlace(place)"
-        /></CardGrid>
+        <CardGrid :items="group.items"
+          ><template #card="{ item: place }"
+            ><PlaceCard
+              :place="place"
+              :refresh-command="refreshCommand"
+              :active="place.id === activePlace?.id"
+              @hover="hovered = place.id"
+              @preview="openPreview(place)"
+              @block="blockPlace(place)" /></template
+        ></CardGrid>
       </section>
       <FeatureState
         v-if="loaded && !list.length && !error"

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"lumen/internal/core"
@@ -25,6 +26,7 @@ func peopleFixture(t *testing.T) (st *Store, ctx context.Context, a, b, c int64)
 	if err != nil {
 		t.Fatal(err)
 	}
+	check(t, st.SetPersonMinPhotos(ctx, 1)) // list everyone: nobody is in more than two photos
 	// Covers need thumbnails.
 	if err := st.SaveThumbnails(ctx, "t1", []ThumbResult{{AssetID: a}, {AssetID: b}, {AssetID: c}}); err != nil {
 		t.Fatal(err)
@@ -147,6 +149,71 @@ func TestClusteringNeverOverridesTheUser(t *testing.T) {
 	_, _, rejections, _ := st.ClusterData(ctx, "f1")
 	if len(rejections) != 1 || rejections[0] != (Rejection{Face: fb[0].ID, Person: p}) {
 		t.Errorf("rejections = %+v", rejections)
+	}
+}
+
+func TestPeopleInFewPhotosWaitUnlessTheUserHadASay(t *testing.T) {
+	st, ctx, a, b, c := peopleFixture(t)
+	fa, fb, fc := facesOf(t, st, a), facesOf(t, st, b), facesOf(t, st, c)
+	listed := func() (ids []int64) {
+		t.Helper()
+		people, err := st.People(ctx)
+		check(t, err)
+		for _, p := range people {
+			ids = append(ids, p.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	personOf := func(asset int64, i int) int64 { return facesOf(t, st, asset)[i].Person }
+
+	// Found by the AI: one in two photos and one in a single photo.
+	check(t, st.ApplyClusters(ctx, ClusterChanges{NewPeople: [][]int64{{fa[0].ID, fb[0].ID}, {fc[0].ID}}}))
+	twice, once := personOf(a, 0), personOf(c, 0)
+	for _, tc := range []struct {
+		least int
+		want  []int64
+	}{{core.PersonMinPhotosDefault, nil}, {2, []int64{twice}}, {1, []int64{twice, once}}, {99, nil}} {
+		check(t, st.SetPersonMinPhotos(ctx, tc.least))
+		if got := listed(); !slices.Equal(got, tc.want) {
+			t.Errorf("people at a minimum of %d = %v, want %v", tc.least, got, tc.want)
+		}
+	}
+	// They are only hidden: a photo still says who is in it.
+	if got := personOf(c, 0); got != once {
+		t.Errorf("the hidden person's face is %d's, want %d", got, once)
+	}
+
+	// Taken out of the first person: both they and whoever it becomes wait for
+	// a name, though each is in one photo.
+	check(t, st.RejectFaces(ctx, twice, []int64{fb[0].ID}))
+	check(t, st.ApplyClusters(ctx, ClusterChanges{NewPeople: [][]int64{{fb[0].ID}}}))
+	if got, want := listed(), []int64{twice, personOf(b, 0)}; !slices.Equal(got, want) {
+		t.Errorf("people after a rejection = %v, want %v", got, want)
+	}
+	if people, err := st.People(ctx); err != nil || people[0].ID != personOf(b, 0) {
+		t.Errorf("first to be named = %+v (%v), want the face just taken out", people, err)
+	}
+	// Named, or split off by hand, is the user's own say too.
+	check(t, st.NamePerson(ctx, once, "Sara"))
+	split, err := st.NameFaces(ctx, []int64{fa[1].ID}, "")
+	check(t, err)
+	if got, want := listed(), []int64{twice, once, personOf(b, 0), split}; !slices.Equal(got, want) {
+		t.Errorf("people after naming and splitting = %v, want %v", got, want)
+	}
+}
+
+func TestPersonMinPhotosIsHeldToItsRange(t *testing.T) {
+	st, ctx := openTest(t), t.Context()
+	for set, want := range map[int]int{-1: core.PersonMinPhotosMin, 5: 5, 1000: core.PersonMinPhotosMax} {
+		check(t, st.SetPersonMinPhotos(ctx, set))
+		if got, err := st.PersonMinPhotos(ctx); err != nil || got != want {
+			t.Errorf("minimum set to %d reads %d (%v), want %d", set, got, err, want)
+		}
+	}
+	check(t, st.SetInt(ctx, core.SettingPersonMinPhotos, 0)) // edited by hand
+	if got, err := st.PersonMinPhotos(ctx); err != nil || got != core.PersonMinPhotosDefault {
+		t.Errorf("an impossible minimum reads %d (%v), want the default", got, err)
 	}
 }
 

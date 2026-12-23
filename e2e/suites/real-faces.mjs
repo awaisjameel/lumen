@@ -1,7 +1,7 @@
 // Compare the actual model's clusters with the London Set's participant IDs.
 // No face, embedding or person is supplied to the engine by the fixture.
 import { basename, join } from 'node:path'
-import { close, launch, lib, people, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, go, launch, lib, people, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { until } from '../lib/controls.mjs'
 import { E2E, suite } from '../lib/suite.mjs'
 
@@ -93,6 +93,43 @@ try {
     return thumbs.length === count && thumbs.every((img) => img.complete && img.naturalWidth > 0)
   }, { timeout: 30_000 }, poses)
   s.check('the named person opens with all six face thumbnails decoded', true)
+
+  // A face that is not theirs waits in People for a name, from one photo.
+  const wrong = (await people(page, 'PersonFaceReview', id)).faces[0].id
+  await page.locator(`[data-face="${wrong}"] .face-tile`).click()
+  await page.locator('[data-action="reject"]').click()
+  let stranger
+  await until(async () => {
+    stranger = (await people(page, 'People')).find((person) => !person.name && person.count === 1)
+    return stranger
+  }, 'the face taken out did not become someone to name')
+  s.check('a face taken out of someone comes back as an unnamed person holding that face alone',
+    (await people(page, 'PersonFaceReview', stranger.id)).faces.map((face) => face.id).join() === String(wrong), stranger)
+  await go(page, '/people')
+  await until(() => page.evaluate((href) => document.querySelector('.unnamed-grid a')?.getAttribute('href') === href, `/people/${stranger.id}`),
+    'the face taken out was not the first of the people to be named')
+  s.check('that person is the first of the people to be named', true)
+
+  // The minimum of photos is the user's: above every group's size it leaves
+  // only the people they named or corrected.
+  const minimum = async (n) => {
+    await go(page, '/settings?section=search')
+    const input = await page.waitForSelector('.person-min input', { visible: true })
+    await input.click({ count: 3 })
+    await page.keyboard.type(String(n))
+    await page.keyboard.press('Tab')
+    await until(async () => (await lib(page, 'Settings')).personMinPhotos === n, 'the minimum of photos was not saved')
+  }
+  const listed = async () => (await people(page, 'People')).map((person) => person.id).sort((a, b) => a - b)
+  const everyone = await listed()
+  const theirs = [id, stranger.id, ...needsNaming.map((subject) => observed.get(subject))].sort((a, b) => a - b)
+  await minimum(poses + 1)
+  s.check('a higher minimum hides the other groups, not the people the user named or corrected', (await listed()).join() === theirs.join(), await listed())
+  await minimum(3)
+  s.check('lowering the minimum brings them back', (await listed()).join() === everyone.join(), await listed())
+
+  // Naming the face puts it back with its person, on the user's word.
+  await people(page, 'NameFaces', [wrong], label)
   await s.settleErrors()
   await close(app)
   app = undefined

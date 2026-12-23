@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { call, close, foreground, launch, lib, resize, sleep } from '../lib/app.mjs'
+import { until } from '../lib/controls.mjs'
 import { fixtureCopy } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
 
@@ -240,6 +241,26 @@ try {
   await cells[1].click()
   await page.keyboard.up('Control')
   check('Ctrl-click keeps two selections', (await page.$$('.cell[aria-selected=true]')).length === 2)
+  await page.waitForFunction(() => {
+    const media = document.querySelector('.cell[aria-selected=true] .media-tile .media')
+    return media && Math.abs(new DOMMatrix(getComputedStyle(media).transform).a - 0.86) < 0.001
+  })
+  check(
+    'a selected photo draws in smoothly inside a tile that stays put',
+    await page.$eval('.cell[aria-selected=true] .media-tile', (tile) => {
+      const media = getComputedStyle(tile.querySelector('.media'))
+      return getComputedStyle(tile).transform === 'none' && media.transitionProperty === 'transform' && media.transitionDuration !== '0s'
+    }),
+  )
+  // Delete works wherever the focus is on the page: here on the dock's button.
+  await page.focus('[aria-label="Clear selection"]')
+  await page.keyboard.press('Delete')
+  await until(async () => (await lib(page, 'TrashCount')) === 2, 'Delete did not move the selection to the Trash')
+  check('Delete moves the selected items to the Trash', (await page.$$('.cell[aria-selected=true]')).length === 0)
+  await page.locator('[data-notification] button::-p-text(Undo)').click()
+  await until(async () => (await lib(page, 'TrashCount')) === 0, 'Undo did not bring the items back')
+  await page.waitForNetworkIdle()
+  await (await page.$('.scroller .cell[role=option]')).click()
   await menuItem('Selection options', 'Select all results')
   await page.waitForFunction(
     (n) => document.querySelector('.selection-dock [aria-live]')?.textContent.includes(String(n)),

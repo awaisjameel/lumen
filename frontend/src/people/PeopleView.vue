@@ -57,9 +57,15 @@ const unnamed = computed(() => {
 })
 const hasMe = computed(() => people.list.some((p) => p.me))
 /** Who the Me prompt offers: the most photographed, as the user often is. */
-const meCandidates = computed(() => people.list.slice(0, 6))
+const meCandidates = computed(() =>
+  [...people.list].sort((a, b) => Number(!a.name) - Number(!b.name) || b.count - a.count).slice(0, 6),
+)
 const namedLimit = ref(48)
 const unnamedLimit = ref(6)
+const shownNamed = computed(() => named.value.slice(0, namedLimit.value))
+const shownUnnamed = computed(() => unnamed.value.slice(0, unnamedLimit.value))
+/** Who the page offers something to do with: a big library has thousands more. */
+const shown = computed(() => [...new Set([...meCandidates.value, ...shownNamed.value, ...shownUnnamed.value])])
 const facesError = computed(() => lib.progress?.ai.facesError ?? '')
 const looking = computed(() => lib.progress?.faces ?? 0)
 const rename = useRename<number>()
@@ -104,7 +110,7 @@ async function namedPerson(p: Person, shown: number, name: string) {
   await refresh()
 }
 const personItems = useItemCommands(
-  () => people.list,
+  shown,
   (p) => p.id,
   (p) => [
     {
@@ -250,40 +256,40 @@ useCommands([
           <h2 class="section-heading">{{ t('people.named') }}</h2>
           <span>{{ formatNumber(named.length) }}</span><span class="section-note">{{ t('people.mostPhotos') }}</span>
         </div>
-        <CardGrid class="people-grid">
-          <CollectionCard
-            v-for="p in named.slice(0, namedLimit)"
-            :key="p.id"
-            :data-person="p.id"
-            :to="destination({ name: 'person', params: { id: p.id } })"
-            :title="p.name"
-            :subtitle="roleText(p) || undefined"
-            :count="t('person.photos', { n: p.count })"
-            icon="people"
-            round
-          >
-            <template #cover><FaceThumb :face="p.cover" :size="96" round /></template>
-            <template #title
-              ><UButton v-if="editing === p.id" color="neutral" variant="ghost" @click="rename.close()">{{
-                t('common.cancel')
-              }}</UButton
-              ><RouterLink
-                v-else
-                :to="destination({ name: 'person', params: { id: p.id } })"
-                :title="p.name"
-                class="person-name"
-                ><bdi>{{ p.name }}</bdi></RouterLink
-              ></template
+        <CardGrid :items="shownNamed" class="people-grid">
+          <template #card="{ item: p }">
+            <CollectionCard
+              :data-person="p.id"
+              :to="destination({ name: 'person', params: { id: p.id } })"
+              :title="p.name"
+              :subtitle="roleText(p) || undefined"
+              :count="t('person.photos', { n: p.count })"
+              icon="people"
+              round
             >
-            <UDropdownMenu :items="personItems(p.id)"
-              ><IconButton
-                :ref="menuRef(p.id)"
-                :icon="icons.more"
-                :label="t('people.actions', { name: p.name })"
-                color="neutral"
-                variant="subtle"
-            /></UDropdownMenu>
-          </CollectionCard>
+              <template #cover><FaceThumb :face="p.cover" :size="96" round /></template>
+              <template #title
+                ><UButton v-if="editing === p.id" color="neutral" variant="ghost" @click="rename.close()">{{
+                  t('common.cancel')
+                }}</UButton
+                ><RouterLink
+                  v-else
+                  :to="destination({ name: 'person', params: { id: p.id } })"
+                  :title="p.name"
+                  class="person-name"
+                  ><bdi>{{ p.name }}</bdi></RouterLink
+                ></template
+              >
+              <UDropdownMenu :items="personItems(p.id)"
+                ><IconButton
+                  :ref="menuRef(p.id)"
+                  :icon="icons.more"
+                  :label="t('people.actions', { name: p.name })"
+                  color="neutral"
+                  variant="subtle"
+              /></UDropdownMenu>
+            </CollectionCard>
+          </template>
         </CardGrid>
         <PersonNameEditor
           v-if="editingPerson?.name"
@@ -303,49 +309,49 @@ useCommands([
           <h2 class="section-heading">{{ t('people.notNamed') }}</h2>
           <span>{{ formatNumber(unnamed.length) }}</span><span class="section-note">{{ t('people.mergeHint') }}</span>
         </div>
-        <CardGrid class="people-grid unnamed-grid">
-          <CollectionCard
-            v-for="p in unnamed.slice(0, unnamedLimit)"
-            :key="p.id"
-            :data-person="p.id"
-            :class="{ editing: editing === p.id }"
-            :to="destination({ name: 'person', params: { id: p.id } })"
-            :title="t('people.openPerson', { name: t('person.unnamed'), count: t('person.photos', { n: p.count }) })"
-            :subtitle="roleText(p) || undefined"
-            :count="t('person.photos', { n: p.count })"
-            icon="people"
-            round
-          >
-            <template #cover><FaceThumb :face="p.cover" :size="96" round /></template>
-            <template #title>
-              <PersonNameEditor
-                v-if="editing === p.id"
-                :person="p"
-                @busy="saving = $event"
-                @cancel="rename.close()"
-                @saved="(shown, name) => namedPerson(p, shown, name)"
-              />
-              <UButton
-                v-else
-                :ref="rename.triggerRef(p.id)"
-                :icon="icons.plus"
-                color="neutral"
-                variant="ghost"
-                data-action="name"
-                :disabled="saving"
-                @click="rename.open(p.id, '')"
-                >{{ t('person.addName') }}</UButton
-              >
-            </template>
-            <UDropdownMenu :items="personItems(p.id)"
-              ><IconButton
-                :ref="relate.triggerRef(p.id)"
-                :icon="icons.more"
-                :label="t('people.actions', { name: t('person.unnamed') })"
-                color="neutral"
-                variant="subtle"
-            /></UDropdownMenu>
-          </CollectionCard>
+        <CardGrid :items="shownUnnamed" class="people-grid unnamed-grid">
+          <template #card="{ item: p }">
+            <CollectionCard
+              :data-person="p.id"
+              :class="{ editing: editing === p.id }"
+              :to="destination({ name: 'person', params: { id: p.id } })"
+              :title="t('people.openPerson', { name: t('person.unnamed'), count: t('person.photos', { n: p.count }) })"
+              :subtitle="roleText(p) || undefined"
+              :count="t('person.photos', { n: p.count })"
+              icon="people"
+              round
+            >
+              <template #cover><FaceThumb :face="p.cover" :size="96" round /></template>
+              <template #title>
+                <PersonNameEditor
+                  v-if="editing === p.id"
+                  :person="p"
+                  @busy="saving = $event"
+                  @cancel="rename.close()"
+                  @saved="(shown, name) => namedPerson(p, shown, name)"
+                />
+                <UButton
+                  v-else
+                  :ref="rename.triggerRef(p.id)"
+                  :icon="icons.plus"
+                  color="neutral"
+                  variant="ghost"
+                  data-action="name"
+                  :disabled="saving"
+                  @click="rename.open(p.id, '')"
+                  >{{ t('person.addName') }}</UButton
+                >
+              </template>
+              <UDropdownMenu :items="personItems(p.id)"
+                ><IconButton
+                  :ref="relate.triggerRef(p.id)"
+                  :icon="icons.more"
+                  :label="t('people.actions', { name: t('person.unnamed') })"
+                  color="neutral"
+                  variant="subtle"
+              /></UDropdownMenu>
+            </CollectionCard>
+          </template>
         </CardGrid>
         <UButton v-if="unnamed.length > unnamedLimit" color="neutral" variant="outline" @click="unnamedLimit += 24">{{
           t('people.more', { n: Math.min(24, unnamed.length - unnamedLimit) })
@@ -377,7 +383,7 @@ useCommands([
       kind="empty"
       icon="people"
       :title="t('people.empty')"
-      :text="t('people.emptyHint')"
+      :text="t('people.emptyHint', { n: lib.settings.personMinPhotos })"
     >
       <p class="w-full text-sm text-muted">{{ t('people.privacy') }}</p>
       <UButton :to="destination({ name: 'settings', query: { section: 'library' } })" color="primary" variant="solid">{{

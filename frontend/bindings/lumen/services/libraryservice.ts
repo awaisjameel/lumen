@@ -635,6 +635,15 @@ export function SetPaused(paused: boolean): $CancellablePromise<void> {
 }
 
 /**
+ * SetPersonMinPhotos sets how many photos someone unnamed must be in before
+ * People shows them. A higher number hides people without forgetting them; a
+ * lower one also makes people of faces that were waiting for more photos.
+ */
+export function SetPersonMinPhotos(n: number): $CancellablePromise<void> {
+    return $Call.ByID(1736310715, n);
+}
+
+/**
  * SetPlaybackPosition records history only when the preference permits it.
  */
 export function SetPlaybackPosition(id: number, position: number): $CancellablePromise<void> {

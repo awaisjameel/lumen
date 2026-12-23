@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
 import { createTestNavigation } from '../shared/navigation/testing'
-import { Device, engine, Filter, onLibraryChanged, WaitReason } from '../bridge'
+import { BatchAction, Device, engine, Filter, onLibraryChanged, WaitReason } from '../bridge'
 import type * as Bridge from '../bridge'
 import type { Changes, Event, Progress } from '../bridge'
 import { runCommand } from '../shared/commands'
@@ -21,6 +21,7 @@ vi.mock('../bridge', async (importOriginal) => ({
     topPlaces: vi.fn<typeof Bridge.engine.topPlaces>().mockResolvedValue([]),
     days: vi.fn<typeof Bridge.engine.days>().mockResolvedValue([]),
     trashSelection: vi.fn<typeof Bridge.engine.trashSelection>(),
+    applyBatch: vi.fn<typeof Bridge.engine.applyBatch>(),
     focus: vi.fn<typeof Bridge.engine.focus>().mockResolvedValue(undefined),
   },
   onLibraryChanged: vi.fn<typeof Bridge.onLibraryChanged>(),
@@ -469,6 +470,26 @@ it('keeps view controls below the search header and hides the dock until selecti
   expect(wrapper.find('[data-command="library.exportSelection"]').exists()).toBe(true)
   await wrapper.get('[aria-label="Clear selection"]').trigger('click')
   expect(lib.selectedIDs.size).toBe(0)
+  wrapper.unmount()
+})
+
+it('moves the selection, or else the focused item, to the Trash on Delete', async () => {
+  vi.mocked(engine.applyBatch).mockImplementation((ids) =>
+    Promise.resolve(ids.map((id) => ({ id, code: '', error: '' }))),
+  )
+  const { wrapper, lib } = await mountedLibrary()
+  lib.selectVisible([1, 2])
+  await flushPromises()
+  // The focus is on a toolbar button, as after choosing "Select all".
+  await wrapper.get('header button').trigger('keydown', { key: 'Delete' })
+  await flushPromises()
+  expect(engine.applyBatch).toHaveBeenCalledExactlyOnceWith([1, 2], BatchAction.BatchTrash, 0)
+  expect(lib.selectedIDs.size).toBe(0)
+
+  lib.selected = { day: '2026-10-03', id: 3 }
+  await wrapper.get('.scroller').trigger('keydown', { key: 'Delete' })
+  await flushPromises()
+  expect(engine.applyBatch).toHaveBeenLastCalledWith([3], BatchAction.BatchTrash, 0)
   wrapper.unmount()
 })
 

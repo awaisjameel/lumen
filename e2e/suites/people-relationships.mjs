@@ -88,6 +88,16 @@ try {
   s.must('choosing yourself marks that person as Me', (await byName()).Ali.me === true)
   await app.page.screenshot({ path: join(s.out, 'people-with-me.png') })
 
+  // One card's actions at a time: only those of the card under the pointer.
+  await app.page.waitForFunction((n) => document.querySelectorAll('.people-grid .collection-card').length === n, {}, PHOTOS)
+  const showing = () => [...document.querySelectorAll('.people-grid .acts')].flatMap((acts, i) => (getComputedStyle(acts).opacity === '1' ? [i] : []))
+  await app.page.mouse.move(2, 2)
+  await until(() => [...document.querySelectorAll('.people-grid .acts')].every((acts) => getComputedStyle(acts).opacity === '0'), null, 'a card kept its actions')
+  await (await app.page.$$('.people-grid .collection-card'))[2].hover()
+  await until(() => [...document.querySelectorAll('.people-grid .acts')].some((acts) => getComputedStyle(acts).opacity === '1'), null, 'no card showed its actions')
+  const shown = await app.page.evaluate(showing)
+  s.check('hovering a person shows the menu of that card alone', shown.length === 1 && shown[0] === 2, shown)
+
   // A relationship by keyboard alone: open, filter, arrow, Enter; focus returns.
   await personPage(named.Jane)
   await app.page.focus('[data-person-role="relation"]')

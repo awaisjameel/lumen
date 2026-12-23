@@ -30,13 +30,20 @@ export const shortcutCatalogue: readonly EditableShortcut[] = staticCommands.fla
       ]
     : [],
 )
-const conflictCatalogue: readonly ShortcutEntry[] = staticCommands.map((command) => ({
-  id: command.id,
-  group: command.group,
-  title: command.label,
-  ...('shortcut' in command ? command.shortcut : {}),
-  zone: 'zone' in command ? command.zone : undefined,
-}))
+// A command that shares another's keys never competes for them.
+const conflictCatalogue: readonly ShortcutEntry[] = staticCommands.flatMap((command) =>
+  'sharesKeysOf' in command
+    ? []
+    : [
+        {
+          id: command.id,
+          group: command.group,
+          title: command.label,
+          ...('shortcut' in command ? command.shortcut : {}),
+          zone: 'zone' in command ? command.zone : undefined,
+        },
+      ],
+)
 
 /** Where a shortcut works, in the order the settings list them. */
 export const shortcutZones = commandZones

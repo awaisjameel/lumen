@@ -73,11 +73,4 @@ img {
   background: var(--lumen-bg-raised);
   cursor: pointer;
 }
-:global(.media-tile.selected) img {
-  transform: scale(0.86);
-  border-radius: var(--lumen-r-sm);
-}
-img {
-  transition: transform var(--lumen-d-base) var(--lumen-ease-out);
-}
 </style>

@@ -83,6 +83,8 @@ the list stays empty until you reopen the box and it can read the library again.
 2. Open **Review faces** (also the **Faces** tab). The least alike faces appear
    first. Select an incorrect face and choose **Not Ali**. The photo stays in
    the Library; the AI must not put that face back into Ali's group.
+   A face that looks like no one else then waits in People, first under **Who
+   are these?**, for you to say who it is.
 3. If you know who it is, select it and choose **Move to someone…**, then enter
    an existing name or create another person. Selecting one face also allows
    **Use as their picture**.
@@ -93,8 +95,10 @@ the list stays empty until you reopen the box and it can read the library again.
 
 ![The Faces tab of a person named Sample astronaut, with one face selected and the Not Sample astronaut, Move to someone and Use as their picture actions](screenshots/faces.webp)
 
-New automatic groups need clear faces in at least three photos. Small, blurred
-or turned-away faces can remain unassigned. Details can offer **Who is this?**
+New automatic groups need clear faces in at least three photos. **Photos before
+someone new appears**, under **Settings › AI and search**, changes that number:
+a lower one finds more people, and more strangers. People you named or corrected
+always show. Small, blurred or turned-away faces can remain unassigned. Details can offer **Who is this?**
 for those faces. User assignments and names take precedence over clustering.
 **Hide from People…** hides the identity while leaving photos visible;
 **Block this person…** can hide their photos too. Review the block mode before
@@ -243,7 +247,7 @@ best-copy suggestion favours resolution and other quality signals; inspect it
 yourself. Similar images can be different moments. Confirm the removal only
 after choosing which copies to keep.
 
-**Move to Trash** hides a library item and offers Undo; it does not immediately
+**Move to Trash** (`Delete`, with items selected) hides a library item and offers Undo; it does not immediately
 remove the source from disk. In **Trash**, restore it or choose **Delete from
 disk** and confirm to send it to the **Windows Recycle Bin**. Nothing is emptied
 automatically or permanently deleted by Lumen. Do not empty Windows' Recycle
@@ -299,7 +303,8 @@ replacement and Undo are deferred.
 
 - **Appearance:** light/dark/system, accent, density, text size and thumbnail fit.
 - **Library and folders:** sources, video indexing and excluded formats.
-- **AI and search:** tag confidence and **Find text in screenshots and documents** (off by default).
+- **AI and search:** tag confidence, how many photos make someone new a person,
+  and **Find text in screenshots and documents** (off by default).
 - **Indexing and performance:** battery/busy/full-screen pauses, CPU threads,
   manual pause and indexing only while away.
 - **Viewing and playback:** fit, wheel behaviour, slideshow, video controls

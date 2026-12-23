@@ -3,9 +3,11 @@ package people
 import (
 	"cmp"
 	"context"
+	"runtime"
 	"slices"
 
 	"lumen/internal/ai"
+	"lumen/internal/parallel"
 	"lumen/internal/store"
 )
 
@@ -138,18 +140,30 @@ func (s *clusterState) update(ctx context.Context, snapshot store.ClusterSnapsho
 			delete(s.pairs, pair)
 		}
 	}
+	// Every changed person against everyone. After a start that is all of
+	// them, and a low minimum of photos can make thousands of people.
+	changed := make([]int64, 0, len(dirty))
 	for id := range dirty {
-		a := s.people[id]
-		if a == nil {
-			continue
+		if s.people[id] != nil {
+			changed = append(changed, id)
 		}
+	}
+	near := make([][]personPair, len(changed))
+	parallel.For(ctx, len(changed), runtime.NumCPU(), func(k int) {
+		id := changed[k]
+		a := s.people[id]
 		for other, b := range s.people {
 			if other == id || (dirty[other] && other < id) {
 				continue
 			}
 			if ai.Dot(a.mean, b.mean) >= s.params.Threshold {
-				s.pairs[personPair{min(id, other), max(id, other)}] = true
+				near[k] = append(near[k], personPair{min(id, other), max(id, other)})
 			}
+		}
+	})
+	for _, pairs := range near {
+		for _, pair := range pairs {
+			s.pairs[pair] = true
 		}
 	}
 	s.cursor = snapshot.Cursor

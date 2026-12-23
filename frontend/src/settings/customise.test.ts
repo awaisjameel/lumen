@@ -37,6 +37,7 @@ const settings: Bridge.Settings = {
   aiOnBattery: false,
   tagConfidence: 0.02,
   eventGapHours: 12,
+  personMinPhotos: 3,
   thumbCacheMB: 2048,
   ocr: false,
   xmp: false,

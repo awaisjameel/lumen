@@ -52,12 +52,33 @@ var recountPersonCountsSQL = `DELETE FROM person_counts_faces;
 	SELECT f.id, f.person_id, f.asset_id, f.w * a.width * f.h * a.height * f.score, a.thumb_version > 0` + countedFacesFrom + `;
 	UPDATE person_counts SET count = (SELECT count(DISTINCT asset_id) FROM person_counts_faces WHERE person_id = person_counts.person_id);`
 
+// PersonMinPhotos is how many photos someone unnamed must be in before People
+// lists them, and before clustering makes them a person at all. A stored value
+// out of range (edited by hand) reads as the default, as Settings shows it.
+func (s *Store) PersonMinPhotos(ctx context.Context) (int, error) {
+	n, err := s.Int(ctx, core.SettingPersonMinPhotos, core.PersonMinPhotosDefault)
+	if n < core.PersonMinPhotosMin || n > core.PersonMinPhotosMax {
+		n = core.PersonMinPhotosDefault
+	}
+	return n, err
+}
+
+// SetPersonMinPhotos stores PersonMinPhotos, held to the allowed range.
+func (s *Store) SetPersonMinPhotos(ctx context.Context, n int) error {
+	return s.SetInt(ctx, core.SettingPersonMinPhotos, min(max(n, core.PersonMinPhotosMin), core.PersonMinPhotosMax))
+}
+
 // People lists everyone who appears in a visible photo: named people first,
-// then by how many photos they are in.
+// then by how many photos they are in. Someone unnamed in fewer photos than
+// PersonMinPhotos is left out, unless the user had a say in who they are.
 func (s *Store) People(ctx context.Context) ([]core.Person, error) {
+	least, err := s.PersonMinPhotos(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var people []core.Person
-	err := s.read(ctx, func(tx *sql.Tx) (err error) {
-		people, err = peopleKept(ctx, tx)
+	err = s.read(ctx, func(tx *sql.Tx) (err error) {
+		people, err = peopleKept(ctx, tx, least)
 		if err != nil {
 			return err
 		}
@@ -123,12 +144,30 @@ func (s *Store) PersonFacts(ctx context.Context, id int64, n int) (core.PersonFa
 }
 
 // peopleKept reads the counts in the caller's snapshot; covers use it too.
-// The user comes first, then named people.
-func peopleKept(ctx context.Context, tx *sql.Tx) ([]core.Person, error) {
+// The user comes first, then named people, then faces taken out of someone,
+// who wait for the right name. Someone unnamed needs least photos (see People).
+func peopleKept(ctx context.Context, tx *sql.Tx, least int) ([]core.Person, error) {
 	return queryAll(ctx, tx, scanPerson, `SELECT `+personFields+`, c.count
 		FROM people p JOIN person_counts c ON c.person_id = p.id
 		WHERE c.count > 0 AND NOT `+labelBlocked(core.BlockPerson, "p.id")+`
-		ORDER BY p.is_me DESC, p.name IS NULL, c.count DESC, `+byName("p.name")+`, p.id`)
+			AND (c.count >= ? OR p.name IS NOT NULL OR `+userKnown("p")+` OR `+userSorted("p.id")+`)
+		ORDER BY p.is_me DESC, p.name IS NULL, p.name IS NULL AND `+takenOut("p.id")+` DESC, c.count DESC, `+byName("p.name")+`, p.id`, least)
+}
+
+// userSorted is true when the user moved faces to, or out of, the person with
+// this id (an SQL expression), or took one of their faces out of someone else.
+// Such a person is waiting for a name however few photos they are in: hiding
+// them would make a corrected face vanish.
+func userSorted(person string) string {
+	return `(EXISTS (SELECT 1 FROM face_rejections WHERE person_id = ` + person + `)
+		OR ` + takenOut(person) + `
+		OR EXISTS (SELECT 1 FROM faces WHERE person_id = ` + person + ` AND assigned_by = 'user'))`
+}
+
+// takenOut is true when the person with this id has a face the user took out
+// of someone else. The list is read once, from the few rejections there are.
+func takenOut(person string) string {
+	return `(` + person + ` IN (SELECT f.person_id FROM face_rejections r JOIN faces f ON f.id = r.face_id WHERE f.person_id IS NOT NULL))`
 }
 
 // addKeptCovers seeks the user's eligible pick or the first ranked candidate.

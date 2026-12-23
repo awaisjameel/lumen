@@ -580,47 +580,47 @@ useCommands([
               <div class="lumen-skeleton mt-3 h-4 w-2/3" /></div
           ></CardGrid>
         </template>
-        <CardGrid v-if="visibleAlbums.length" class="album-grid">
-          <CollectionCard
-            v-for="album in visibleAlbums"
-            :key="album.id"
-            :to="destination({ name: 'album', params: { id: album.id } })"
-            :title="album.name"
-            :subtitle="album.kind === AlbumKind.AlbumSmart ? ruleSummary(album.rule) : undefined"
-            :count="
-              t('albums.summary', {
-                items: t('status.items', { n: album.count }),
-                kind: t(album.kind === AlbumKind.AlbumSmart ? 'albums.smart' : 'albums.manual'),
-              })
-            "
-            :cover="album.cover && album.coverThumb ? thumbUrl(album.cover, album.coverThumb) : undefined"
-            :icon="album.kind === AlbumKind.AlbumSmart ? 'smart' : 'albums'"
-          >
-            <template #title>
-              <div class="album-title">
-                <RouterLink
-                  :to="destination({ name: 'album', params: { id: album.id } })"
-                  class="album-name"
-                  :title="album.name"
-                  >{{ album.name }}</RouterLink><UBadge
-                  v-if="album.kind === AlbumKind.AlbumSmart"
-                  :icon="icons.smart"
-                  color="neutral"
-                  variant="soft"
-                  size="xs"
-                  >{{ t('albums.smartBadge') }}</UBadge
-                >
-              </div>
-            </template>
-            <UDropdownMenu :items="albumItems(album.id)" :content="{ onCloseAutoFocus: keepEditorFocus }">
-              <IconButton
-                :icon="icons.more"
-                :label="t('albums.actions', { name: album.name })"
-                @pointerdown="rememberTrigger"
-                @keydown="rememberTrigger"
-              />
-            </UDropdownMenu>
-          </CollectionCard>
+        <CardGrid v-if="visibleAlbums.length" :items="visibleAlbums" class="album-grid">
+          <template #card="{ item: album }">
+            <CollectionCard
+              :to="destination({ name: 'album', params: { id: album.id } })"
+              :title="album.name"
+              :subtitle="album.kind === AlbumKind.AlbumSmart ? ruleSummary(album.rule) : undefined"
+              :count="
+                t('albums.summary', {
+                  items: t('status.items', { n: album.count }),
+                  kind: t(album.kind === AlbumKind.AlbumSmart ? 'albums.smart' : 'albums.manual'),
+                })
+              "
+              :cover="album.cover && album.coverThumb ? thumbUrl(album.cover, album.coverThumb) : undefined"
+              :icon="album.kind === AlbumKind.AlbumSmart ? 'smart' : 'albums'"
+            >
+              <template #title>
+                <div class="album-title">
+                  <RouterLink
+                    :to="destination({ name: 'album', params: { id: album.id } })"
+                    class="album-name"
+                    :title="album.name"
+                    >{{ album.name }}</RouterLink><UBadge
+                    v-if="album.kind === AlbumKind.AlbumSmart"
+                    :icon="icons.smart"
+                    color="neutral"
+                    variant="soft"
+                    size="xs"
+                    >{{ t('albums.smartBadge') }}</UBadge
+                  >
+                </div>
+              </template>
+              <UDropdownMenu :items="albumItems(album.id)" :content="{ onCloseAutoFocus: keepEditorFocus }">
+                <IconButton
+                  :icon="icons.more"
+                  :label="t('albums.actions', { name: album.name })"
+                  @pointerdown="rememberTrigger"
+                  @keydown="rememberTrigger"
+                />
+              </UDropdownMenu>
+            </CollectionCard>
+          </template>
         </CardGrid>
         <FeatureState
           v-else-if="albums.loaded && !albums.error && !error"

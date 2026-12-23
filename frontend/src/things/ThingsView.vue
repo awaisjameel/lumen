@@ -361,23 +361,23 @@ useCommands([
             })
           }}</span>
         </div>
-        <CardGrid>
-          <ThingCard
-            v-for="x in group.items"
-            :key="x.id"
-            :tag="x"
-            :icon="x.kind === TagKind.TagBuiltin ? 'things' : 'tag'"
-            :deletable="x.kind !== TagKind.TagBuiltin"
-            :in-album="usedByAlbum.has(x.id)"
-            :working="working.has(x.id)"
-            :fresh="created?.id === x.id"
-            :error="failedRename === x.id ? error : ''"
-            :rename="rename"
-            @pin="pin(x)"
-            @block="blockTag(x)"
-            @remove="remove(x)"
-            @editing="editingChanged(x.id, $event)"
-          />
+        <CardGrid :items="group.items">
+          <template #card="{ item: x }">
+            <ThingCard
+              :tag="x"
+              :icon="x.kind === TagKind.TagBuiltin ? 'things' : 'tag'"
+              :deletable="x.kind !== TagKind.TagBuiltin"
+              :in-album="usedByAlbum.has(x.id)"
+              :working="working.has(x.id)"
+              :fresh="created?.id === x.id"
+              :error="failedRename === x.id ? error : ''"
+              :rename="rename"
+              @pin="pin(x)"
+              @block="blockTag(x)"
+              @remove="remove(x)"
+              @editing="editingChanged(x.id, $event)"
+            />
+          </template>
         </CardGrid>
       </section>
       <FeatureState

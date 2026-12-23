@@ -1,4 +1,10 @@
-import { afterAll } from 'vitest'
+import { afterAll, vi } from 'vitest'
+import { readonly, ref } from 'vue'
+
+// Long lists mount their cards over several frames (shared/frameTurn.ts). What
+// a page shows is not about when, so in tests every card mounts with its page;
+// the turns themselves are tested in shared/frameTurn.test.ts.
+vi.mock('./shared/frameTurn', () => ({ useFrameTurn: () => readonly(ref(true)) }))
 
 // @wailsio/runtime, once imported, polls the window every 50 ms until its
 // drag handlers are set up, which happens on the first tick in a desktop

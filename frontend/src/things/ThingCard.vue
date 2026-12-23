@@ -259,23 +259,11 @@ function renameTitle() {
   outline: 2px solid var(--ui-primary);
   outline-offset: 2px;
 }
-/* The card's actions show on hover or focus, and always without hover. */
+/* CollectionCard shows and hides them. */
 .card-actions {
   display: flex;
   flex: none;
   align-items: center;
-  opacity: 0;
-  transition: opacity var(--lumen-d-fast) var(--lumen-ease-out);
-}
-.thing-card:hover .card-actions,
-.thing-card:focus-within .card-actions,
-.card-actions:has([aria-expanded='true']) {
-  opacity: 1;
-}
-@media (hover: none) {
-  .card-actions {
-    opacity: 1;
-  }
 }
 .rename {
   display: flex;

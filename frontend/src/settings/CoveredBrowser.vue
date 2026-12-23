@@ -36,9 +36,9 @@ onMounted(() => {
   })
 })
 function onKey(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.defaultPrevented || shortcutsSuspended()) return
-  if (props.covered.selected.size) props.covered.clearSelection()
-  else props.covered.close()
+  // With a selection, Escape clears that first, which is the dock's to do.
+  if (event.key !== 'Escape' || event.defaultPrevented || props.covered.selected.size || shortcutsSuspended()) return
+  props.covered.close()
   event.preventDefault()
 }
 onMounted(() => window.addEventListener('keydown', onKey))

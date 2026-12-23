@@ -275,6 +275,35 @@ func TestRejectedFaceStaysOut(t *testing.T) {
 	}
 }
 
+// Saying "not them" says the face is someone else worth naming, so it must
+// not disappear for want of more photos, however unclear it is.
+func TestARejectedFaceBecomesSomeoneToName(t *testing.T) {
+	w := newWorld(4, 2)
+	faces := w.faces(0, 5)
+	for i := range faces {
+		faces[i].Person = 7
+	}
+	f, stranger := w.face(0, 0), w.face(1, 0)
+	f.Sharpness = 2
+	in := Input{Faces: append(faces, f, stranger), People: []store.ClusterPerson{{ID: 7, Confirmed: true}},
+		Rejections: []store.Rejection{{Face: f.ID, Person: 7}}}
+	got := cluster(in, DefaultParams)
+	if !reflect.DeepEqual(got.NewPeople, [][]int64{{f.ID}}) || len(got.Assign) != 0 {
+		t.Errorf("after rejecting %d: %+v, want them alone as someone new", f.ID, got)
+	}
+
+	// Someone it is like comes first.
+	other := w.faces(0, 3)
+	for i := range other {
+		other[i].Person = 9
+	}
+	in.Faces = append(in.Faces, other...)
+	in.People = append(in.People, store.ClusterPerson{ID: 9, Confirmed: true})
+	if got := cluster(in, DefaultParams); got.Assign[f.ID] != 9 || len(got.NewPeople) != 0 {
+		t.Errorf("rejected face beside their look-alike: %+v, want it with 9", got)
+	}
+}
+
 func TestSplitPeopleMergeUnlessBothConfirmed(t *testing.T) {
 	w := newWorld(5, 1)
 	as, bs := w.faces(0, 5), w.faces(0, 5) // one identity, found as two people

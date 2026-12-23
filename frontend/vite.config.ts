@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import ui from '@nuxt/ui/vite'
 import vue from '@vitejs/plugin-vue'
@@ -7,6 +8,11 @@ import { routes } from './src/shared/navigation/contract.ts'
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // The folder as the disk spells it, not as the shell does. Nuxt UI resolves
+  // its files to their real paths, so from a prompt opened at d:\ rather than
+  // D:\ every package both sides use, vue-router first, is bundled twice, and
+  // links then find no router.
+  root: realpathSync.native(import.meta.dirname),
   server: {
     host: '127.0.0.1',
     port: Number(process.env.WAILS_VITE_PORT) || 9245,

@@ -88,6 +88,12 @@ the file when their own metadata is needed.
 
 **Damaged cache files.** A thumbnail or viewing copy that a power cut left empty or zeroed counts as missing and is made again from the original.
 
+**Missing thumbnails.** A thumbnail the cache does not hold is made when a page
+asks for it. Full-size originals are decoded a few at a time (`rebuildLimit` in
+`internal/media/cache.go`: half the CPU budget, at most four), so a page of
+missing covers cannot take every core and gigabytes of memory. A request the
+page abandons gives up its place in the queue.
+
 **Viewing copies.** A cache hit validates the JPEG header and opens the same
 file for serving or export. Hits do not take the render worker's turn. A
 miss rechecks the current source and cached copy after admission. The
@@ -217,7 +223,7 @@ the target. Privacy invalidation clears names and destinations before I/O;
 failed reads clear them too,
 expose retry and never restore old metadata. Place links use the existing place route.
 
-**People.** The following figures are historical tuning evidence, not a promise of recognition accuracy on another library. Clustering joins groups of faces while their average cosine similarity is at least 0.42 (Phase 0 found every group at that threshold held one person). A new person needs clear faces in three photos: sharpness (variance of the Laplacian of the aligned face) at least 15, head turn at most 0.45 eye distances. On 204 office photos with 1,000 faces, 92% were placed into 28 people, each checked by eye to hold one person; the rest wait, unplaced, for more photos of them. The faces stage and clustering never undo the user: see `internal/people/cluster.go`.
+**People.** The following figures are historical tuning evidence, not a promise of recognition accuracy on another library. Clustering joins groups of faces while their average cosine similarity is at least 0.42 (Phase 0 found every group at that threshold held one person). A new person needs clear faces in three photos by default (`core.PersonMinPhotosDefault`; the engine reads the user's own number on each run, and `Store.People` hides unnamed people below it), or one face the user took out of someone. Clear means sharpness (variance of the Laplacian of the aligned face) at least 15, head turn at most 0.45 eye distances. On 204 office photos with 1,000 faces, 92% were placed into 28 people, each checked by eye to hold one person; the rest wait, unplaced, for more photos of them. The faces stage and clustering never undo the user: see `internal/people/cluster.go`.
 
 The face review keeps up to one MiB of ranked IDs for the most recently
 reviewed person. The existing ranking revision covers assignments, vectors,
