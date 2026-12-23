@@ -182,7 +182,12 @@ Function ${prefix}RemoveRuntime
     IntOp $R8 $R8 + 1
     Goto checkChars
     checkedChars:
-    GetFullPathName $R3 "$INSTDIR\$R2"
+    # Windows' own call: NSIS's GetFullPathName answers "" for a file that is
+    # gone, and lumen-update has just removed the runtime generations. What an
+    # interrupted Setup removed is gone too.
+    StrCpy $R3 "$INSTDIR\$R2"
+    System::Call 'kernel32::GetFullPathNameW(w R3, i ${NSIS_MAX_STRLEN}, w .R3, p 0) i.R4'
+    StrCmp $R4 0 invalid
     StrCpy $R4 $R3 $R6
     StrCmp $R4 $R5 0 invalid
     StrCpy $R8 $R3
