@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, launch, lib, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, launch, lib, reload, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { button, diagnostic, dismissNotices, option, until } from '../lib/controls.mjs'
 import { copyLibrary } from '../lib/fixtures.mjs'
 import { bindingID, mutationTrace } from '../lib/mutation-trace.mjs'
@@ -81,7 +81,7 @@ async function start(label, baseline) {
   await app.page.waitForFunction(() => [...document.querySelectorAll('.scroller img')].every(image => image.complete && image.naturalWidth > 0))
   await app.page.waitForNetworkIdle()
   trace = await mutationTrace(app.page, baseline, reads, writes)
-  await app.page.reload()
+  await reload(app.page)
   await app.page.waitForSelector('.scroller .cell', { visible: true })
   await app.page.bringToFront()
   await resize(app.page, 1440, 1000)

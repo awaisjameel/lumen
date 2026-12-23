@@ -4,7 +4,7 @@
 //   node suites/tour.mjs
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, go, launch, lib, people, resize, search, sleep } from '../lib/app.mjs'
+import { close, go, launch, lib, people, reload, resize, search, sleep } from '../lib/app.mjs'
 import { libraryCopy } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
 
@@ -82,7 +82,7 @@ await page.evaluateOnNewDocument(() => {
 // them, and the app rightly logs a call that failed.
 await page.waitForSelector('.shell', { timeout: 60000 })
 await page.waitForNetworkIdle({ idleTime: 1000, timeout: 60000 })
-await page.reload()
+await reload(page)
 await sleep(2500)
 
 async function record(name) {

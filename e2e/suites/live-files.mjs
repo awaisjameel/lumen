@@ -5,7 +5,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, launch, lib, resize, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, launch, lib, reload, resize, sleep, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { fixture } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
 
@@ -84,7 +84,7 @@ try {
   await resize(page, 1200, 800)
   await unthrottle(page)
   await lib(page, 'AddSources', [files])
-  await page.reload()
+  await reload(page)
   await page.waitForSelector('.scroller .cell')
   await indexed()
   const first = await shown()
@@ -170,7 +170,7 @@ try {
   await s.guard('viewing', async () => {
     copyFileSync(join(fixture('media'), tiff), at('a/shown.tif'))
     const tif = await becomes('a TIFF is indexed', (now) => now.get('a/shown.tif')?.thumb && now.get('a/shown.tif'))
-    await page.reload()
+    await reload(page)
     await page.waitForSelector(`#cell-${tif.id}`)
     await page.evaluate((id) => document.getElementById(`cell-${id}`).scrollIntoView({ block: 'center' }), tif.id)
     await page.locator(`#cell-${tif.id}`).click({ count: 2 })

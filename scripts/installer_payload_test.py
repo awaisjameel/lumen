@@ -93,6 +93,28 @@ class InstallerPayloadTest(unittest.TestCase):
         self.assertFalse((self.installed / "models" / "old-é.bin").exists())
         self.assertEqual((self.installed / "models" / "new.bin").read_text(encoding="utf-8"), "new model")
 
+    def test_cleanup_goes_on_past_files_that_are_already_gone(self) -> None:
+        # Setup has lumen-update remove the runtime generations first, and the
+        # inventory still lists their files; an interrupted cleanup leaves the same.
+        for gone in ["one file", "a folder", "everything"]:
+            with self.subTest(gone=gone):
+                self.assertEqual(self.run_installer(install=True).returncode, 0)
+                (self.installed / "models" / "old-é.bin").unlink()
+                if gone != "one file":
+                    (self.installed / "models").rmdir()
+                if gone == "everything":
+                    (self.installed / "lib.dll").unlink()
+                self.assertEqual(self.run_installer(install=False).returncode, 0)
+                self.assertEqual(list(self.installed.iterdir()), [])
+
+    def test_cleanup_stops_at_a_file_it_cannot_remove(self) -> None:
+        self.assertEqual(self.run_installer(install=True).returncode, 0)
+        with (self.installed / "lib.dll").open("rb"):  # open files cannot be deleted on Windows
+            self.assertEqual(self.run_installer(install=False).returncode, 4)
+        self.assertTrue((self.installed / ".lumen-runtime-files.txt").exists())
+        self.assertEqual(self.run_installer(install=False).returncode, 0)
+        self.assertEqual(list(self.installed.iterdir()), [])
+
     def test_inventory_cannot_delete_outside_the_installation_or_use_wildcards(self) -> None:
         outside = self.root / "outside.txt"
         outside.write_text("keep", encoding="utf-8")

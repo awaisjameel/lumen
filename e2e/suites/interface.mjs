@@ -5,7 +5,7 @@
 // with what was observed. SECTIONS=themes,video runs only those sections.
 //   node suites/interface.mjs
 import { join } from 'node:path'
-import { close, launch, lib, resize, search, sleep } from '../lib/app.mjs'
+import { close, launch, lib, reload, resize, search, sleep } from '../lib/app.mjs'
 import { fixture, libraryCopy } from '../lib/fixtures.mjs'
 import { suite } from '../lib/suite.mjs'
 
@@ -41,7 +41,7 @@ const media = async (features) => {
 const prefs = () => lib(page, 'Preferences')
 const setPrefs = async (patch) => {
   await lib(page, 'SetPreferences', { ...(await prefs()), ...patch })
-  await page.reload()
+  await reload(page)
   await sleep(2000)
 }
 const byText = (selector, text) =>
@@ -169,7 +169,7 @@ await guard('themes', async () => {
   check('"system" follows Windows while running', sysDark && !sysLight, `dark=${sysDark} light=${sysLight}`)
   await media([])
   await lib(page, 'SetPreferences', start)
-  await page.reload()
+  await reload(page)
   await sleep(2000)
 })
 
@@ -648,7 +648,7 @@ await guard('video', async () => {
     if (!p.scanning && p.metadata + p.thumbnail === 0) break
     await sleep(1000)
   }
-  await page.reload()
+  await reload(page)
   await sleep(2000)
   await go('/videos')
   await sleep(2500)

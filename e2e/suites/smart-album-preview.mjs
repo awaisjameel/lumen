@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { close, launch, lib, people, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, launch, lib, people, reload, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { button, option as chooseOption, until } from '../lib/controls.mjs'
 import { copyLibrary } from '../lib/fixtures.mjs'
 import { bindingID, mutationTrace } from '../lib/mutation-trace.mjs'
@@ -52,7 +52,7 @@ async function start(label, baselineDir) {
   await unthrottle(app.page)
   await settled(app.page, 10) // The new image proves the startup scan finished before metadata injection.
   trace = await mutationTrace(app.page, baselineDir, readMethods)
-  if (baselineDir) await app.page.reload()
+  if (baselineDir) await reload(app.page)
   await resize(app.page, 1440, 1000)
 }
 async function stop() {

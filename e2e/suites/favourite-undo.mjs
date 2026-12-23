@@ -2,7 +2,7 @@
 // the candidate's unchanged favourite service/store. No user media is read.
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { close, launch, lib, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
+import { close, launch, lib, reload, resize, search, unthrottle, waitIndexed } from '../lib/app.mjs'
 import { copyLibrary } from '../lib/fixtures.mjs'
 import { mutationTrace } from '../lib/mutation-trace.mjs'
 import { button, dismissNotices, selectAllResults, undoNotice, until } from '../lib/controls.mjs'
@@ -86,7 +86,7 @@ async function measure(label, baselineDir) {
   await app.page.waitForNetworkIdle()
   trace = await mutationTrace(app.page, baselineDir)
   if (baselineDir) {
-    await app.page.reload()
+    await reload(app.page)
     await app.page.waitForSelector('.scroller .cell')
     await app.page.waitForNetworkIdle()
   }

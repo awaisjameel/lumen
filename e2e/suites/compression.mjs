@@ -10,6 +10,7 @@ import {
   launch,
   lib,
   media,
+  reload,
   resize,
   sleep,
   unthrottle,
@@ -113,8 +114,7 @@ try {
   await lib(page, "AddSources", [photos]);
   await waitIndexed(page, { atLeast: 6, timeout: 300_000, log: console.log });
   // Direct service setup does not refresh the Welcome screen's source list.
-  await page.waitForNetworkIdle();
-  await page.reload();
+  await reload(page);
   await page.waitForSelector(".scroller");
   const days = await lib(page, "Days", "0001-01-01", "9999-12-31", {
     filter: "",

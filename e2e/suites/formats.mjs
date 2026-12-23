@@ -5,7 +5,7 @@
 //   node suites/formats.mjs
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { close, launch, lib, media as mediaService, resize, sleep } from '../lib/app.mjs'
+import { close, launch, lib, media as mediaService, reload, resize, sleep } from '../lib/app.mjs'
 import { fixture } from '../lib/fixtures.mjs'
 import { ROOT, suite } from '../lib/suite.mjs'
 
@@ -59,8 +59,7 @@ for (;;) {
 }
 const indexSeconds = Math.round((Date.now() - started) / 1000)
 // The last thumbnails are still arriving: a reload would abort their requests.
-await page.waitForNetworkIdle()
-await page.reload()
+await reload(page)
 await sleep(2500)
 
 const days = await lib(page, 'Days', '0001-01-01', '9999-12-31', { filter: '' })
