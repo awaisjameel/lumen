@@ -209,6 +209,7 @@ function renameTitle() {
         </form>
         <div class="count-row">
           <span>{{ tag.count ? t('status.items', { n: tag.count }) : t('things.noPhotos') }}</span><UBadge
+            v-if="tag.pinned"
             color="neutral"
             variant="soft"
             size="sm"

@@ -810,7 +810,6 @@ useCommands([
         <h3>{{ t('details.metadata') }}</h3>
         <MetaRow
           :label="t('details.dimensionsLabel')"
-          icon="image"
           :value="
             detail.width && detail.height
               ? t('details.dimensionValue', {
@@ -824,7 +823,6 @@ useCommands([
         <MetaRow :label="t('details.size')" :value="detail.size ? bytes(detail.size) : t('details.missing')" />
         <MetaRow
           :label="t('details.format')"
-          :icon="detail.kind === Kind.KindVideo ? 'video' : 'image'"
           :value="
             t('common.labelValue', {
               label: t(detail.kind === Kind.KindVideo ? 'details.video' : 'details.photo'),
@@ -835,7 +833,6 @@ useCommands([
         <template v-if="detail.video">
           <MetaRow
             :label="t('details.duration')"
-            icon="clock"
             :value="detail.video.duration ? duration(detail.video.duration) : t('details.missing')"
           />
           <MetaRow :label="t('details.videoCodec')" :value="detail.video.codec || t('details.missing')" />
@@ -1050,7 +1047,7 @@ useCommands([
         </template>
         <CommandButton :icon="icons.folder" command="inspector.folder">{{ t('common.showInFolder') }}</CommandButton>
       </div>
-      <UAlert v-if="shownError" role="alert" color="error" variant="subtle" :title="shownError" />
+      <UAlert v-if="shownError" role="alert" color="error" :title="shownError" />
     </div>
   </InspectorContent>
   <DateDialog v-if="detail && dateOpen" v-model:open="dateOpen" :assets="[detail]" @changed="correctionsChanged" />
@@ -1076,7 +1073,6 @@ useCommands([
         v-if="nameTooLong(newTag)"
         role="alert"
         color="error"
-        variant="subtle"
         :title="t('error.invalidName', { max: MAX_NAME_LEN })" /><UAlert
         v-if="error"
         color="error"
@@ -1125,7 +1121,6 @@ useCommands([
         v-if="nameTooLong(newAlbum)"
         role="alert"
         color="error"
-        variant="subtle"
         :title="t('error.invalidName', { max: MAX_NAME_LEN })" /><UAlert
         v-if="error"
         color="error"

@@ -295,9 +295,20 @@ function parseKeys(keys: string): Chord | undefined {
   }
 }
 
-/** The shortcut's keys as separate caps, for display: "Ctrl+K" gives ["Ctrl", "K"]. */
+// The keys whose name in a browser is not what a keyboard has on them.
+const CAPS = new Map([
+  ['arrowleft', '←'],
+  ['arrowright', '→'],
+  ['arrowup', '↑'],
+  ['arrowdown', '↓'],
+  ['escape', 'Esc'],
+  ['pageup', 'Page Up'],
+  ['pagedown', 'Page Down'],
+])
+
+/** The shortcut's keys as separate caps, for display: "Ctrl+ArrowLeft" gives ["Ctrl", "←"]. */
 export function keyCaps(keys: string): string[] {
-  return keys.split('+')
+  return keys.split('+').map((key) => CAPS.get(key.toLowerCase()) ?? key)
 }
 
 /** The caps of a registered command's shortcut in force, for a tooltip; undefined if it has none. */

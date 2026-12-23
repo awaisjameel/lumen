@@ -196,7 +196,7 @@ useCommands([
               </ul>
               <p>{{ t('welcome.scanHint') }}</p>
             </template>
-            <UAlert v-if="error" :description="error" color="error" variant="subtle" role="alert"
+            <UAlert v-if="error" :description="error" color="error" role="alert"
               ><template v-if="step === 0" #actions
                 ><UButton color="neutral" variant="ghost" @click="discover">{{ t('welcome.retry') }}</UButton></template
               ></UAlert

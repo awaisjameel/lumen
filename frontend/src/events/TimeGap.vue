@@ -166,9 +166,7 @@ async function retryReload() {
             <UButton size="sm" variant="ghost" @click="preview(draft)">{{ t('common.retry') }}</UButton>
           </template>
           <template v-else>
-            <strong v-if="shown !== null">{{
-              t(shown === 1 ? 'events.groupCountOne' : 'events.groupCount', { n: formatNumber(shown) })
-            }}</strong>
+            <strong v-if="shown !== null">{{ t('events.groupCount', { n: formatNumber(shown) }) }}</strong>
             <span>{{ previewText }}</span>
           </template>
         </div>

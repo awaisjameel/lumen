@@ -105,6 +105,31 @@ await guard('themes', async () => {
     JSON.stringify(dark),
   )
   await shot('theme-dark-compact-teal-120')
+  await page.mouse.move(2, 2)
+  await sleep(400)
+  const fitted = await page.evaluate(() => {
+    const title = document.querySelector('.page-header h1')
+    const left = (selector) => document.querySelector(selector).getBoundingClientRect().left
+    return {
+      clipped: title.scrollHeight - title.clientHeight,
+      heading: left('.day-header h2') - left('.scroller .cell'),
+      margin: left('.page-header h1') - left('.scroller .cell'),
+    }
+  })
+  check(
+    'with larger text the title is whole and lines up with the day headings and the photos',
+    fitted.clipped <= 0 && Math.abs(fitted.heading) < 1 && Math.abs(fitted.margin) < 1,
+    JSON.stringify(fitted),
+  )
+  await go('/settings?section=updates')
+  const notice = await page.$eval('[data-update-status] [data-slot="root"]', (e) => {
+    const probe = document.createElement('canvas').getContext('2d')
+    probe.fillStyle = getComputedStyle(e).backgroundColor
+    probe.fillRect(0, 0, 1, 1)
+    return [...probe.getImageData(0, 0, 1, 1).data]
+  })
+  check('a notice on a dark page is not a light block', Math.max(...notice.slice(0, 3)) < 128 || notice[3] < 64, JSON.stringify(notice))
+  await go('/')
 
   // Portalled content follows the theme: the palette's dialog is dark too.
   await page.keyboard.down('Control')
@@ -319,6 +344,8 @@ await guard('selection details', async () => {
     /Showing 2 of 2/.test(second) && secondFile !== firstFile && !!(await page.$('[data-edit-date]')),
     `${firstFile} -> ${secondFile}`,
   )
+  const dock = await page.$eval('.selection-dock', (e) => ({ icons: e.classList.contains('icons-only'), over: e.scrollWidth - e.clientWidth }))
+  check('beside the panel the selection bar gives up its labels rather than scroll', dock.icons && dock.over <= 0, JSON.stringify(dock))
   check('stepping keeps the selection', (await page.$$('.scroller .cell[aria-selected="true"]')).length === 2)
   await shot('selection-details')
   await page.focus('.scroller')

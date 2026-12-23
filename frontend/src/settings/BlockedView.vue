@@ -650,7 +650,7 @@ watch(
     </div>
     <CoveredBrowser v-else-if="covered.block" :covered="covered" />
     <div v-else class="manager">
-      <UAlert v-if="error" data-blocked-error color="error" variant="subtle" :title="error" role="alert"
+      <UAlert v-if="error" data-blocked-error color="error" :title="error" role="alert"
         ><template #actions
           ><UButton :disabled="busy" @click="retryList">{{ t('blocked.retry') }}</UButton></template
         ></UAlert
@@ -764,7 +764,7 @@ watch(
           t('blocked.back')
         }}</UButton>
       </FeatureState>
-      <UAlert color="neutral" variant="subtle" :icon="icons.info" :title="t('blocked.privacy')" />
+      <UAlert color="neutral" :icon="icons.info" :title="t('blocked.privacy')" />
       <footer>
         <p>{{ t('blocked.modeHint') }}</p>
         <UButton :icon="icons.key" color="neutral" variant="ghost" :disabled="busy" @click="openReset">{{

@@ -45,7 +45,6 @@ async function recheck() {
     class="sources-notice"
     data-sources-notice
     color="warning"
-    variant="subtle"
     :icon="icons.warning"
     :title="title"
     :description="t('sources.unavailableHint')"

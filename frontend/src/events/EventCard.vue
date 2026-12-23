@@ -193,17 +193,27 @@ function renameTitle() {
     >
       <template #cover>
         <div v-if="images.length > 1" class="mosaic">
-          <img v-for="item in images" :key="item.id" :src="thumbUrl(item.id, item.t)" alt="" loading="lazy" /><img
+          <img
+            v-for="item in images"
+            :key="item.id"
+            :src="thumbUrl(item.id, item.t)"
+            alt=""
+            decoding="async"
+            loading="lazy"
+          /><img
             v-if="images[3]"
             class="alternate"
             :src="thumbUrl(images[3].id, images[3].t)"
             alt=""
+            loading="lazy"
+            decoding="async"
           />
         </div>
         <img
           v-else-if="event.cover && event.coverThumb"
           :src="thumbUrl(event.cover, event.coverThumb)"
           alt=""
+          decoding="async"
           loading="lazy"
         />
         <span v-else class="no-preview"><Icon name="events" :size="32" />{{ t('events.noPreview') }}</span>

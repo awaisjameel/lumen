@@ -427,7 +427,6 @@ function undoToast() {
         <h3>Missing drive and startup recovery</h3>
         <UAlert
           :color="connected ? 'success' : 'warning'"
-          variant="subtle"
           :title="connected ? 'D:\Photos is available again' : 'D:\Photos can’t be found.'"
           :description="
             connected

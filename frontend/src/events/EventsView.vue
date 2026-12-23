@@ -161,9 +161,7 @@ useCommands([
 <template>
   <Page>
     <template #header
-      ><PageHeader
-        :title="t('nav.events')"
-        :subtitle="t(list.length === 1 ? 'events.captionOne' : 'events.caption', { n: formatNumber(list.length) })"
+      ><PageHeader :title="t('nav.events')" :subtitle="t('events.caption', { n: formatNumber(list.length) })"
         ><IconButton
           :icon="icons.refresh"
           :label="t('events.refresh')"
@@ -200,7 +198,6 @@ useCommands([
         role="alert"
         orientation="horizontal"
         color="warning"
-        variant="subtle"
         :icon="icons.error"
         :title="pageError || error"
         ><template #actions
@@ -224,7 +221,7 @@ useCommands([
         <div class="section-head" :class="{ pinned: group.pinned }">
           <h2><Icon v-if="group.pinned" name="pin" :size="16" />{{ group.title }}</h2>
           <span>{{
-            t(group.items.length === 1 ? 'events.groupCountOne' : 'events.groupCount', {
+            t('events.groupCount', {
               n: formatNumber(group.items.length),
             })
           }}</span>

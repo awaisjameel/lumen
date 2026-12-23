@@ -525,9 +525,4 @@ useCommands([
 .picture-hint > span {
   flex: 1;
 }
-@container (max-width: 56.25rem) {
-  .dock-label {
-    display: none;
-  }
-}
 </style>

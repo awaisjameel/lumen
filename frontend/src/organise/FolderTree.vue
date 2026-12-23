@@ -102,7 +102,9 @@ h3 {
 .tree :deep(button) {
   min-height: 2rem;
 }
+/* The folder it names can be a path with nowhere to break. */
 .caption {
+  overflow-wrap: anywhere;
   margin: 0.5rem 0.5rem 0.25rem;
   color: var(--ui-text-dimmed);
   font-size: 0.75rem;

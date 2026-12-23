@@ -423,7 +423,7 @@ useCommands([
   min-width: 0;
   padding: 0;
   color: var(--ui-text-highlighted);
-  font: 600 2.25rem/1.2 var(--font-display);
+  font: 600 2.25rem/1.35 var(--font-display);
   letter-spacing: -0.02em;
   text-align: left;
 }

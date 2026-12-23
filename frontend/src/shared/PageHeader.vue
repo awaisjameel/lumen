@@ -77,7 +77,8 @@ h1 {
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--ui-text-highlighted);
-  font: 600 1.5rem/1.2 var(--font-display);
+  /* A tighter line would clip the tail of a “y”. */
+  font: 600 1.5rem/1.35 var(--font-display);
   letter-spacing: -0.015em;
 }
 /* Inside a parent, the page's own name is the smaller second crumb: the

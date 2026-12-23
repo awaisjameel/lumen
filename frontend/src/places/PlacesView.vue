@@ -151,8 +151,8 @@ useCommands([refreshCommand])
         :title="t('nav.places')"
         :subtitle="
           t('places.caption', {
-            cities: t(list.length === 1 ? 'places.cityCountOne' : 'places.cityCount', { n: formatNumber(list.length) }),
-            countries: t(countries.length === 1 ? 'places.countryCountOne' : 'places.countryCount', {
+            cities: t('places.cityCount', { n: formatNumber(list.length) }),
+            countries: t('places.countryCount', {
               n: formatNumber(countries.length),
             }),
           })
@@ -187,7 +187,7 @@ useCommands([refreshCommand])
     <div class="places-content">
       <p v-if="list.length" class="intro">{{ t('places.intro') }}</p>
       <p v-if="refreshing && loaded" role="status">{{ t('places.refreshing') }}</p>
-      <UAlert v-if="error && loaded" role="alert" color="warning" variant="subtle" :title="error">
+      <UAlert v-if="error && loaded" role="alert" color="warning" :title="error">
         <template #actions
           ><CommandButton variant="outline" color="neutral" size="sm" command="places.refresh">{{
             t('common.retry')
@@ -215,6 +215,8 @@ useCommands([refreshCommand])
               v-if="activePlace.cover && activePlace.coverThumb"
               :src="thumbUrl(activePlace.cover, activePlace.coverThumb)"
               alt=""
+              loading="lazy"
+              decoding="async"
             /><Icon v-else name="places" :size="32" />
           </button>
           <div class="flex min-w-0 items-baseline gap-2">
@@ -270,7 +272,11 @@ useCommands([refreshCommand])
             :aria-label="t('places.openPhoto', { n: formatNumber(item.id) })"
             @click="openPhoto(item).catch(reportError)"
           >
-            <img v-if="item.t" :src="thumbUrl(item.id, item.t)" alt="" /><Icon v-else name="photos" :size="24" />
+            <img v-if="item.t" :src="thumbUrl(item.id, item.t)" alt="" loading="lazy" decoding="async" /><Icon
+              v-else
+              name="photos"
+              :size="24"
+            />
           </button>
         </div>
       </section>
@@ -279,7 +285,7 @@ useCommands([refreshCommand])
           <h2>{{ group.name }}</h2>
           <span>{{
             t('places.groupCaption', {
-              cities: t(group.items.length === 1 ? 'places.cityCountOne' : 'places.cityCount', {
+              cities: t('places.cityCount', {
                 n: formatNumber(group.items.length),
               }),
               n: formatNumber(group.items.reduce((total, p) => total + p.count, 0)),

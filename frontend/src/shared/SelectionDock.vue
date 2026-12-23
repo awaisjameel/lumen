@@ -6,19 +6,20 @@ import CommandButton from './CommandButton.vue'
 // them, and the rest in a menu. It sits at the foot of the page, in the
 // flow under the content, so it never covers what it acts on. Its actions
 // are commands (shared/commands.ts), so the dock, menus, the palette and
-// shortcuts share one name, icon and rule. On a narrow page the labels
+// shortcuts share one name, icon and rule. Where they do not fit, the labels
 // give way to icons, whose names stay as tooltips. While it is up, the
 // selection's keys work wherever the focus is on the page: Escape clears it,
 // and Delete moves it to the Trash.
 import UDropdownMenu from './navigation/NavDropdownMenu.vue'
 import UTooltip from '@nuxt/ui/components/Tooltip.vue'
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { icons } from '../design/icons'
 import { capsOf, commandById, dispatchKey, isEnabled, menuItems } from './commands'
 import type { CommandReference, ExecutableCommand } from './commands'
 import { t } from './i18n'
 import IconButton from './IconButton.vue'
 import { isTyping } from './keys'
+import { observeResize } from './observeResize'
 import { shortcutsSuspended } from './overlay'
 
 const props = defineProps<{
@@ -42,6 +43,20 @@ const actions = computed(() =>
 )
 const tip = (c: ExecutableCommand) => (isEnabled(c) ? c.title() : (c.reason() ?? c.title()))
 
+// Whether the labels fit depends on the page, the panel beside it, the text
+// size and the actions, so the dock is laid out with them and measured. That
+// happens before the frame is painted.
+const dock = useTemplateRef('dock')
+const iconsOnly = ref(false)
+async function fit() {
+  iconsOnly.value = false
+  await nextTick()
+  if (dock.value) iconsOnly.value = dock.value.scrollWidth > dock.value.clientWidth
+}
+watch([dock, actions, () => props.summary], (_now, _before, onCleanup) => {
+  if (dock.value?.parentElement) onCleanup(observeResize([dock.value.parentElement], () => void fit()))
+})
+
 function onKey(e: KeyboardEvent) {
   if (!props.count || e.defaultPrevented || isTyping(e) || shortcutsSuspended()) return
   if (dispatchKey(e, 'selection') || e.key !== 'Escape') return
@@ -54,7 +69,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 <template>
   <Transition name="dock">
-    <div v-if="count > 0" class="selection-dock lumen-float" role="toolbar" :aria-label="summary">
+    <div
+      v-if="count > 0"
+      ref="dock"
+      class="selection-dock lumen-float"
+      :class="{ 'icons-only': iconsOnly }"
+      role="toolbar"
+      :aria-label="summary"
+    >
       <span class="count">
         <IconButton
           :icon="icons.close"
@@ -123,11 +145,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .selection-dock :deep(button) {
   flex: none;
 }
-/* Narrow pages: icons only; each name stays as its tooltip and label. */
-@container (max-width: 900px) {
-  .dock-label {
-    display: none;
-  }
+/* Icons only; each name stays as its tooltip and label. */
+.icons-only :deep(.dock-label) {
+  display: none;
 }
 
 /* It rises from the page's foot with a little spring, and leaves faster. */

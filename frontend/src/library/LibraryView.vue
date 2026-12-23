@@ -87,7 +87,6 @@ import { useSelectionActions } from './selectionActions'
 import { BatchTools, FileTools } from '../media/lazy'
 import { compressionCommand } from '../shared/compression'
 
-const PAD = 24 // horizontal padding of the grid
 const TRASH_CAPTION_H = 48 // a Trash tile's file name and size, under it
 
 const lib = useLibrary()
@@ -356,15 +355,19 @@ const examples = computed(() => [t('search.example.sunset'), t('search.example.c
 // --- Layout and virtualization --------------------------------------------
 
 const scroller = ref<HTMLElement | null>(null)
+// The photos' own box, inside the page's margin: its width is what a row can
+// fill, whatever the spacing and the text size make that margin.
+const gridBox = ref<HTMLElement | null>(null)
 const width = ref(0)
 const viewportH = ref(0)
 const scrollTop = ref(0)
 let stopResize: (() => void) | undefined
 
 onMounted(() => {
-  stopResize = observeResize(scroller.value ? [scroller.value] : [], () => {
-    if (!scroller.value) return
-    width.value = scroller.value.clientWidth - PAD * 2
+  const boxes = [scroller.value, gridBox.value].filter((box) => box !== null)
+  stopResize = observeResize(boxes, () => {
+    if (!scroller.value || !gridBox.value) return
+    width.value = gridBox.value.clientWidth
     viewportH.value = scroller.value.clientHeight
   })
 })
@@ -1036,7 +1039,6 @@ function resultsHead(day: string): [string, string] {
           :title="t('library.daysFailed')"
           :description="`${t('library.disconnected')} ${lib.daysError}`"
           color="error"
-          variant="subtle"
           orientation="horizontal"
           role="alert"
         >
@@ -1115,7 +1117,6 @@ function resultsHead(day: string): [string, string] {
           class="batch-banner"
           :title="work.caption.value"
           :color="work.failed.value.length ? 'warning' : 'neutral'"
-          variant="subtle"
           role="status"
         >
           <template #actions>
@@ -1214,110 +1215,116 @@ function resultsHead(day: string): [string, string] {
             }}</UButton>
           </FeatureState>
 
-          <UContextMenu :key="fileMenuKey" :items="fileMenu">
-            <div
-              class="rows"
-              :style="{ height: virtualizer.getTotalSize() + 'px' }"
-              @contextmenu.capture="selectFileMenuTarget"
-            >
+          <div ref="gridBox" class="grid-box">
+            <UContextMenu :key="fileMenuKey" :items="fileMenu">
               <div
-                v-for="v in visible"
-                :key="v.key"
-                class="row"
-                :style="{ transform: `translateY(${v.top}px)`, height: v.height + 'px', padding: `0 ${PAD}px` }"
+                class="rows"
+                :style="{ height: virtualizer.getTotalSize() + 'px' }"
+                @contextmenu.capture="selectFileMenuTarget"
               >
-                <!-- Each cell says its day, so the headings are for the eye only. -->
-                <div v-if="v.row.kind === 'header'" class="day-header" :class="{ selecting: lib.selectedIDs.size > 0 }">
-                  <!-- The Trash groups by the day items were moved there, and
-                offers its day's selection in words, as its tiles are files. -->
-                  <template v-if="lib.inTrash">
-                    <h2>{{ t('trash.movedOn', { day: dateLabel(v.row.day) }) }}</h2>
-                    <UButton
-                      class="day-select"
-                      color="neutral"
-                      variant="ghost"
-                      size="sm"
-                      :aria-label="
-                        t(dayStates.get(v.row.day) === true ? 'trash.clearDay' : 'trash.selectDay', {
-                          day: dateLabel(v.row.day),
-                        })
-                      "
-                      data-trash-select-day
-                      @click="lib.selectDay(v.row.day)"
-                      >{{ t(dayStates.get(v.row.day) === true ? 'selection.clear' : 'trash.selectAll') }}</UButton
-                    >
-                  </template>
-                  <template v-else-if="isResults(v.row.day)">
-                    <h2>{{ resultsHead(v.row.day)[0] }}</h2>
-                    <span class="results-hint">{{ resultsHead(v.row.day)[1] }}</span>
-                    <span class="day-count">{{ t('search.groupCount', { n: v.row.count }) }}</span>
-                  </template>
-                  <template v-else>
-                    <UCheckbox
-                      class="day-check"
-                      :ui="{ base: 'size-6' }"
-                      :model-value="dayStates.get(v.row.day) ?? false"
-                      :aria-label="t('library.selectDay', { day: dayLabel(v.row.day) })"
-                      @update:model-value="lib.selectDay(v.row.day)"
-                    />
-                    <h2>{{ dayLabel(v.row.day) }}</h2>
-                    <span v-if="lib.dayPlaces.get(v.row.day)" class="day-place" data-day-place
-                      ><Icon name="places" :size="14" />{{ lib.dayPlaces.get(v.row.day) }}</span
-                    >
-                    <span class="day-count">{{ t('library.dayCount', { n: v.row.count }) }}</span>
-                  </template>
-                </div>
-                <div v-else class="cells" role="presentation" :style="{ gap: GAP + 'px' }">
+                <div
+                  v-for="v in visible"
+                  :key="v.key"
+                  class="row"
+                  :style="{ transform: `translateY(${v.top}px)`, height: v.height + 'px' }"
+                >
+                  <!-- Each cell says its day, so the headings are for the eye only. -->
                   <div
-                    v-for="(it, k) in v.items"
-                    :id="it ? cellId(it.id) : undefined"
-                    :key="it?.id ?? `p${k}`"
-                    class="cell"
-                    :class="{ selected: isSelected(it), shown: isShown(it) }"
-                    :style="{ width: layout.cell + 'px', height: layout.cell + layout.caption + 'px' }"
-                    :role="it ? 'option' : undefined"
-                    :aria-label="it ? cellLabel(v.row.day, it) : undefined"
-                    :aria-selected="it ? isSelected(it) : undefined"
-                    :aria-hidden="it ? undefined : 'true'"
-                    :data-menu-day="it ? v.row.day : undefined"
-                    @click="select(v.row.day, it, $event)"
-                    @dblclick="open(v.row.day, it)"
+                    v-if="v.row.kind === 'header'"
+                    class="day-header"
+                    :class="{ selecting: lib.selectedIDs.size > 0 }"
                   >
-                    <MediaTile
-                      :id="it?.id ?? 0"
-                      :style="{ height: layout.cell + 'px' }"
-                      :thumb="it?.t ?? 0"
-                      :video="it?.v"
-                      :duration-ms="it?.d"
-                      :favourite="it?.f"
-                      :selected="isSelected(it)"
-                      :checkable="!!it"
-                      :selecting="lib.selectedIDs.size > 0 || lib.inTrash"
-                      @check="check(v.row.day, it, $event)"
+                    <!-- The Trash groups by the day items were moved there, and
+                  offers its day's selection in words, as its tiles are files. -->
+                    <template v-if="lib.inTrash">
+                      <h2>{{ t('trash.movedOn', { day: dateLabel(v.row.day) }) }}</h2>
+                      <UButton
+                        class="day-select"
+                        color="neutral"
+                        variant="ghost"
+                        size="sm"
+                        :aria-label="
+                          t(dayStates.get(v.row.day) === true ? 'trash.clearDay' : 'trash.selectDay', {
+                            day: dateLabel(v.row.day),
+                          })
+                        "
+                        data-trash-select-day
+                        @click="lib.selectDay(v.row.day)"
+                        >{{ t(dayStates.get(v.row.day) === true ? 'selection.clear' : 'trash.selectAll') }}</UButton
+                      >
+                    </template>
+                    <template v-else-if="isResults(v.row.day)">
+                      <h2>{{ resultsHead(v.row.day)[0] }}</h2>
+                      <span class="results-hint">{{ resultsHead(v.row.day)[1] }}</span>
+                      <span class="day-count">{{ t('search.groupCount', { n: v.row.count }) }}</span>
+                    </template>
+                    <template v-else>
+                      <UCheckbox
+                        class="day-check"
+                        :ui="{ base: 'size-6' }"
+                        :model-value="dayStates.get(v.row.day) ?? false"
+                        :aria-label="t('library.selectDay', { day: dayLabel(v.row.day) })"
+                        @update:model-value="lib.selectDay(v.row.day)"
+                      />
+                      <h2>{{ dayLabel(v.row.day) }}</h2>
+                      <span v-if="lib.dayPlaces.get(v.row.day)" class="day-place" data-day-place
+                        ><Icon name="places" :size="14" />{{ lib.dayPlaces.get(v.row.day) }}</span
+                      >
+                      <span class="day-count">{{ t('library.dayCount', { n: v.row.count }) }}</span>
+                    </template>
+                  </div>
+                  <div v-else class="cells" role="presentation" :style="{ gap: GAP + 'px' }">
+                    <div
+                      v-for="(it, k) in v.items"
+                      :id="it ? cellId(it.id) : undefined"
+                      :key="it?.id ?? `p${k}`"
+                      class="cell"
+                      :class="{ selected: isSelected(it), shown: isShown(it) }"
+                      :style="{ width: layout.cell + 'px', height: layout.cell + layout.caption + 'px' }"
+                      :role="it ? 'option' : undefined"
+                      :aria-label="it ? cellLabel(v.row.day, it) : undefined"
+                      :aria-selected="it ? isSelected(it) : undefined"
+                      :aria-hidden="it ? undefined : 'true'"
+                      :data-menu-day="it ? v.row.day : undefined"
+                      @click="select(v.row.day, it, $event)"
+                      @dblclick="open(v.row.day, it)"
                     >
-                      <template v-if="it && !lib.inTrash" #actions>
-                        <button
-                          type="button"
-                          :aria-label="t(it.f ? 'details.unfavourite' : 'details.favourite')"
-                          :aria-pressed="!!it.f"
-                          :title="t(it.f ? 'details.unfavourite' : 'details.favourite')"
-                          @click.stop="lib.toggleFavourite({ day: v.row.day, id: it.id })"
-                          @dblclick.stop
-                        >
-                          <Icon name="heart" :size="16" :filled="it.f" />
-                        </button>
-                      </template>
-                      <template v-if="it && it.t" #media>
-                        <LibraryThumb v-if="!it.v" :id="it.id" :thumb="it.t" :size="thumbSize(it)" />
-                        <VideoThumb v-else :key="it.id" :item="it" :cell="layout.cell" :size="thumbSize(it)" />
-                      </template>
-                    </MediaTile>
-                    <TrashCaption v-if="lib.inTrash && it" :item="it" @info="showInfo(v.row.day, it)" />
+                      <MediaTile
+                        :id="it?.id ?? 0"
+                        :style="{ height: layout.cell + 'px' }"
+                        :thumb="it?.t ?? 0"
+                        :video="it?.v"
+                        :duration-ms="it?.d"
+                        :favourite="it?.f"
+                        :selected="isSelected(it)"
+                        :checkable="!!it"
+                        :selecting="lib.selectedIDs.size > 0 || lib.inTrash"
+                        @check="check(v.row.day, it, $event)"
+                      >
+                        <template v-if="it && !lib.inTrash" #actions>
+                          <button
+                            type="button"
+                            :aria-label="t(it.f ? 'details.unfavourite' : 'details.favourite')"
+                            :aria-pressed="!!it.f"
+                            :title="t(it.f ? 'details.unfavourite' : 'details.favourite')"
+                            @click.stop="lib.toggleFavourite({ day: v.row.day, id: it.id })"
+                            @dblclick.stop
+                          >
+                            <Icon name="heart" :size="16" :filled="it.f" />
+                          </button>
+                        </template>
+                        <template v-if="it && it.t" #media>
+                          <LibraryThumb v-if="!it.v" :id="it.id" :thumb="it.t" :size="thumbSize(it)" />
+                          <VideoThumb v-else :key="it.id" :item="it" :cell="layout.cell" :size="thumbSize(it)" />
+                        </template>
+                      </MediaTile>
+                      <TrashCaption v-if="lib.inTrash && it" :item="it" @info="showInfo(v.row.day, it)" />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          </UContextMenu>
+            </UContextMenu>
+          </div>
         </div>
 
         <TimelineScrubber
@@ -1520,6 +1527,10 @@ function resultsHead(day: string): [string, string] {
     0 0 0 4px var(--ui-primary);
 }
 
+.grid-box {
+  margin: 0 var(--lumen-page-x);
+}
+
 .rows {
   position: relative;
   width: 100%;
@@ -1533,6 +1544,7 @@ function resultsHead(day: string): [string, string] {
 }
 
 .day-header {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -1620,8 +1632,15 @@ function resultsHead(day: string): [string, string] {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
+/* The day's checkbox waits behind its heading, which lines up with the photos
+   and makes room when the checkbox is wanted. */
 .day-check {
+  position: absolute;
   opacity: 0;
+  transition: opacity var(--lumen-d-fast) var(--lumen-ease-out);
+}
+.day-check ~ :not(.day-count) {
+  transition: transform var(--lumen-d-fast) var(--lumen-ease-out);
 }
 .day-select {
   margin-left: auto;
@@ -1630,6 +1649,11 @@ function resultsHead(day: string): [string, string] {
 .day-header:focus-within .day-check,
 .day-header.selecting .day-check {
   opacity: 1;
+}
+.day-header:hover .day-check ~ :not(.day-count),
+.day-header:focus-within .day-check ~ :not(.day-count),
+.day-header.selecting .day-check ~ :not(.day-count) {
+  transform: translateX(2rem);
 }
 .batch-banner {
   margin: 0 var(--lumen-page-x) 0.5rem;
@@ -1672,6 +1696,9 @@ function resultsHead(day: string): [string, string] {
 @media (pointer: coarse) {
   .day-check {
     opacity: 1;
+  }
+  .day-check ~ :not(.day-count) {
+    transform: translateX(2rem);
   }
 }
 </style>

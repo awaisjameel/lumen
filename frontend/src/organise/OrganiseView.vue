@@ -28,6 +28,7 @@ import { FileTools } from '../media/lazy'
 import Chip from '../shared/Chip.vue'
 import ViewBar from '../shared/ViewBar.vue'
 import Segmented from '../shared/Segmented.vue'
+import Steps from '../shared/Steps.vue'
 import { confirm } from '../shared/confirm'
 import FeatureState from '../shared/FeatureState.vue'
 import { reasonText } from '../shared/fileReasons'
@@ -503,33 +504,14 @@ useCommands(() =>
       </section>
     </section>
     <div v-show="tool === 'scheme'" ref="workspace" data-organise-workspace class="organise-workspace">
-      <nav class="steps" :aria-label="t('organise.steps')">
-        <template v-for="(label, index) in steps" :key="label"
-          ><span
-            class="step"
-            :class="{ current: step === index, complete: step > index }"
-            :aria-current="step === index ? 'step' : undefined"
-            ><span class="step-number">{{ index + 1 }}</span
-            >{{ t(label) }}</span
-          ><span v-if="index < steps.length - 1" class="step-line" :class="{ complete: step > index }"
-        /></template>
-      </nav>
+      <Steps :label="t('organise.steps')" :steps="steps" :current="step" />
       <p class="safety"><Icon name="blocked" :size="16" />{{ t('organise.intro') }}</p>
 
-      <UAlert
-        v-if="error"
-        data-organise-error
-        color="error"
-        variant="subtle"
-        :icon="icons.error"
-        :title="error"
-        role="alert"
-      />
+      <UAlert v-if="error" data-organise-error color="error" :icon="icons.error" :title="error" role="alert" />
       <UAlert
         v-if="loadError && !moving"
         data-organise-load-error
         color="warning"
-        variant="subtle"
         :icon="icons.warning"
         :title="t('organise.loadErrorTitle')"
         :description="t('organise.loadErrorKept', { reason: loadError })"
@@ -540,7 +522,6 @@ useCommands(() =>
         v-else-if="busy && !moving"
         data-organise-busy
         color="neutral"
-        variant="subtle"
         :icon="icons.info"
         :title="t('organise.busyTitle')"
         :description="t('organise.busy')"
@@ -843,7 +824,6 @@ useCommands(() =>
         v-if="ending === 'partial'"
         data-organise-partial
         color="warning"
-        variant="subtle"
         :icon="icons.warning"
         role="status"
         :title="
@@ -871,7 +851,6 @@ useCommands(() =>
       <section v-if="ending === 'stopped'" data-organise-stopped class="stopped">
         <UAlert
           color="warning"
-          variant="subtle"
           :icon="icons.warning"
           role="alert"
           :title="t('organise.stoppedTitle')"
@@ -1002,53 +981,6 @@ p {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-}
-.steps {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding-block: 0.75rem;
-}
-.step {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--ui-text-dimmed);
-  font-size: 0.8125rem;
-  white-space: nowrap;
-}
-.step.current {
-  color: var(--ui-text-highlighted);
-  font-weight: 600;
-}
-.step-number {
-  display: grid;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 1px solid var(--ui-border-accented);
-  border-radius: 50%;
-  font-size: 0.6875rem;
-  font-variant-numeric: tabular-nums;
-}
-.current .step-number {
-  color: var(--ui-primary);
-  border-color: var(--ui-primary);
-  box-shadow: 0 0 0 0.25rem var(--lumen-primary-soft);
-}
-.complete .step-number {
-  color: var(--lumen-on-primary);
-  border-color: var(--ui-primary);
-  background: var(--ui-primary);
-}
-.step-line {
-  flex: 1;
-  min-width: 0.5rem;
-  height: 1px;
-  background: var(--ui-border);
-}
-.step-line.complete {
-  background: var(--ui-primary);
 }
 .safety {
   display: flex;
@@ -1439,10 +1371,6 @@ p {
 @container (max-width: 44rem) {
   .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .step {
-    gap: 0.25rem;
-    font-size: 0.75rem;
   }
   .section-head {
     flex-wrap: wrap;

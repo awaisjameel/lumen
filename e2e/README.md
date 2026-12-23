@@ -30,7 +30,7 @@ Install the pinned fixture tooling with `python -m pip install -r e2e/requiremen
 | --- | --- | --- |
 | `onboarding` | Opens Lumen for the first time: the Welcome screen, nothing added by itself | an empty library |
 | `tour` | Visits every screen at four window widths: no sideways overflow, no errors, no request leaving the PC | base library |
-| `interface` | Themes and preferences, command palette, keyboard in grid and viewer, Escape, reduced motion, forced colours, DPI, narrow windows, video playback (direct and converted), PIN-locked blocks | base library + `videos` |
+| `interface` | Themes and preferences, larger text, command palette, keyboard in grid and viewer, Escape, reduced motion, forced colours, DPI, narrow windows, video playback (direct and converted), PIN-locked blocks | base library + `videos` |
 | `collections` | Makes an album, trashes and restores from the viewer, smart albums, custom Things, About | base library |
 | `collection-recovery` | Uses empty Things, Places and Events recovery links by keyboard in both themes at 1440 and 800 px, unblocks behind the PIN, undoes event name edits and restarts | twelve generated photos in its own library |
 | `real-faces` | Detects 72 labelled faces, checks cluster membership against the participant IDs, names a person, takes a face out of them and finds it waiting for a name, changes the minimum of photos in Settings and restarts | offline London Set portraits |
